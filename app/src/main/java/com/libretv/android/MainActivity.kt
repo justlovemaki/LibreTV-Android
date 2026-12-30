@@ -66,6 +66,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.MainDestination
+import com.libretv.android.ui.components.CastDialog
 import com.libretv.android.ui.player.GlassVideoPlayer
 import com.libretv.android.ui.rememberAdaptiveMetrics
 import com.libretv.android.ui.screens.HomeScreen
@@ -124,6 +125,7 @@ private fun MainRootScaffold(
     metrics: AdaptiveMetrics,
 ) {
     val state by vm.uiState.collectAsState()
+    val castState by vm.castState.collectAsState()
     val filteredChannels by vm.filteredChannels.collectAsState()
     var visibleToast by remember { mutableStateOf<String?>(null) }
 
@@ -159,6 +161,8 @@ private fun MainRootScaffold(
                 onSwitchRoute = { vm.cyclePlaybackRoute() },
                 onSwitchSource = if (!fullscreenPlayback.isLive && state.vodSourceVariants.size > 1) ({ vm.cycleNextVodSource() }) else null,
                 onSelectFastestSource = if (!fullscreenPlayback.isLive && state.vodSourceVariants.size > 1) ({ vm.selectFastestVodSource() }) else null,
+                onCast = { vm.openCastDialog() },
+                isCasting = castState.connectedDevice != null,
                 osdChannels = if (fullscreenPlayback.isLive) filteredChannels else emptyList(),
                 osdGroups = if (fullscreenPlayback.isLive) state.channelGroups else emptyList(),
                 currentChannelUrl = state.currentChannel?.url,
@@ -171,6 +175,9 @@ private fun MainRootScaffold(
                     .align(Alignment.TopCenter)
                     .padding(top = 18.dp, start = 20.dp, end = 20.dp),
             )
+            if (state.showCastDialog) {
+                CastDialog(vm = vm, onDismiss = { vm.closeCastDialog() })
+            }
         }
         return
     }
@@ -245,6 +252,10 @@ private fun MainRootScaffold(
                 .statusBarsPadding()
                 .padding(top = 12.dp, start = 20.dp, end = 20.dp),
         )
+
+        if (state.showCastDialog) {
+            CastDialog(vm = vm, onDismiss = { vm.closeCastDialog() })
+        }
     }
 }
 

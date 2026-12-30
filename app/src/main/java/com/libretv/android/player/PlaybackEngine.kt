@@ -8,6 +8,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.rtmp.RtmpDataSource
@@ -107,6 +108,10 @@ class PlaybackEngine(
     private val httpDataSourceFactory: OkHttpDataSource.Factory =
         OkHttpDataSource.Factory(mediaHttpClient).setUserAgent(MEDIA_UA)
 
+    /** 统一数据源（包裹 OkHttpDataSource + FileDataSource）：同时支持 http(s) 在线流与 file:// 本地离线缓存 */
+    private val unifiedDataSourceFactory: DefaultDataSource.Factory =
+        DefaultDataSource.Factory(context.applicationContext, httpDataSourceFactory)
+
     /** 兼容型 HttpURLConnection 数据源：专治 OkHttp 遇非标 IPTV / udpxy / HTTP-TS / ICY 流抛 java.io.IOException */
     private val compatHttpDataSourceFactory: DefaultHttpDataSource.Factory =
         DefaultHttpDataSource.Factory()
@@ -118,13 +123,13 @@ class PlaybackEngine(
     private val loadErrorPolicy = DefaultLoadErrorHandlingPolicy(3)
 
     private val defaultMediaSourceFactory: DefaultMediaSourceFactory =
-        DefaultMediaSourceFactory(httpDataSourceFactory).setLoadErrorHandlingPolicy(loadErrorPolicy)
+        DefaultMediaSourceFactory(unifiedDataSourceFactory).setLoadErrorHandlingPolicy(loadErrorPolicy)
 
     private val compatMediaSourceFactory: DefaultMediaSourceFactory =
         DefaultMediaSourceFactory(compatHttpDataSourceFactory).setLoadErrorHandlingPolicy(loadErrorPolicy)
 
     private val hlsMediaSourceFactory: HlsMediaSource.Factory =
-        HlsMediaSource.Factory(httpDataSourceFactory)
+        HlsMediaSource.Factory(unifiedDataSourceFactory)
             .setAllowChunklessPreparation(true)
             .setLoadErrorHandlingPolicy(loadErrorPolicy)
 

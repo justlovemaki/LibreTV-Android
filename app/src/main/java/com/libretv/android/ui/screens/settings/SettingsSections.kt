@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LightMode
@@ -75,6 +76,7 @@ import com.libretv.android.viewmodel.MainViewModel
 enum class SettingsSection(val title: String, val icon: ImageVector) {
     SERVER("服务端", Icons.Rounded.CloudDone),
     WEB_PUSH("网页推送", Icons.Rounded.QrCode2),
+    DOWNLOADS("下载管理", Icons.Rounded.DownloadForOffline),
     SUBS("订阅与同步", Icons.Rounded.Download),
     LIVE("直播源", Icons.Rounded.LiveTv),
     VOD("点播源", Icons.Rounded.Movie),
@@ -245,6 +247,10 @@ internal fun SettingsSectionContent(
 
                 SettingsSection.WEB_PUSH -> {
                     WebPushSettingsSection(vm = vm)
+                }
+
+                SettingsSection.DOWNLOADS -> {
+                    DownloadManagerSection(vm = vm)
                 }
 
                 SettingsSection.SUBS -> {

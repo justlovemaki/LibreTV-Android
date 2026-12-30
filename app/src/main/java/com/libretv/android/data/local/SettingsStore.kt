@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.libretv.android.data.model.DownloadTask
 import com.libretv.android.data.model.LiveSourceConfig
 import com.libretv.android.data.model.ServerConnectionConfig
 import com.libretv.android.data.model.SourceConfig
@@ -34,6 +35,7 @@ class SettingsStore(private val context: Context) {
         private val KEY_FAVORITE_CHANNELS = stringPreferencesKey("favorite_channels")
         private val KEY_WATCH_HISTORY = stringPreferencesKey("watch_history")
         private val KEY_SEARCH_HISTORY = stringPreferencesKey("search_history")
+        private val KEY_DOWNLOAD_TASKS = stringPreferencesKey("download_tasks")
 
         const val MAX_SEARCH_HISTORY = 10
 
@@ -98,6 +100,12 @@ class SettingsStore(private val context: Context) {
         } ?: emptyList()
     }
 
+    val downloadTasksFlow: Flow<List<DownloadTask>> = context.dataStore.data.map { prefs ->
+        prefs[KEY_DOWNLOAD_TASKS]?.let { raw ->
+            runCatching { json.decodeFromString<List<DownloadTask>>(raw) }.getOrNull()
+        } ?: emptyList()
+    }
+
     suspend fun saveServerConfig(config: ServerConnectionConfig) {
         context.dataStore.edit { it[KEY_SERVER_CONFIG] = json.encodeToString(config) }
     }
@@ -125,6 +133,10 @@ class SettingsStore(private val context: Context) {
     suspend fun saveSearchHistory(items: List<String>) {
         val cleaned = items.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(MAX_SEARCH_HISTORY)
         context.dataStore.edit { it[KEY_SEARCH_HISTORY] = json.encodeToString(cleaned) }
+    }
+
+    suspend fun saveDownloadTasks(tasks: List<DownloadTask>) {
+        context.dataStore.edit { it[KEY_DOWNLOAD_TASKS] = json.encodeToString(tasks) }
     }
 
     // ==================== Local M3U File Persistence ====================

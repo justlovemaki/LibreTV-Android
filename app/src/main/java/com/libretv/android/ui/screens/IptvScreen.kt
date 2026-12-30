@@ -31,6 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.MenuOpen
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
@@ -89,6 +91,7 @@ fun IptvScreen(
     bottomPadding: PaddingValues,
 ) {
     val state by vm.uiState.collectAsState()
+    val castState by vm.castState.collectAsState()
     val liveSources by vm.allLiveSources.collectAsState()
     val favorites by vm.favoriteChannels.collectAsState()
     val filteredChannels by vm.filteredChannels.collectAsState()
@@ -200,6 +203,19 @@ fun IptvScreen(
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
+                            GlassIconButton(
+                                size = 36.dp,
+                                selected = castState.connectedDevice != null,
+                                subtle = castState.connectedDevice == null,
+                                onClick = { vm.openCastDialog() },
+                            ) {
+                                Icon(
+                                    if (castState.connectedDevice != null) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                                    contentDescription = "多协议投屏",
+                                    tint = if (castState.connectedDevice != null) p.accent else p.textPrimary,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
                             if (livePlayback.candidates.size > 1) {
                                 LiquidButton(
                                     compact = true,
@@ -300,6 +316,7 @@ private fun LivePlayerStage(
     inlinePreviewMode: Boolean = false,
 ) {
     val state by vm.uiState.collectAsState()
+    val castState by vm.castState.collectAsState()
     val p = LocalGlassPalette.current
     val livePlayback = state.playback?.takeIf { it.isLive }
     val shape = RoundedCornerShape(cornerRadius)
@@ -317,6 +334,8 @@ private fun LivePlayerStage(
                 onPrev = { vm.switchChannelRelative(-1) },
                 onNext = { vm.switchChannelRelative(1) },
                 onSwitchRoute = { vm.cyclePlaybackRoute() },
+                onCast = { vm.openCastDialog() },
+                isCasting = castState.connectedDevice != null,
                 inlinePreviewMode = inlinePreviewMode,
                 modifier = Modifier.fillMaxSize(),
             )

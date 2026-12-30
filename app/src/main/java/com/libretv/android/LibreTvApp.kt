@@ -3,10 +3,12 @@ package com.libretv.android
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import com.libretv.android.cast.MultiProtocolCastManager
 import com.libretv.android.data.local.SettingsStore
 import com.libretv.android.data.remote.LibreTvApiClient
 import com.libretv.android.domain.ConfigSyncManager
 import com.libretv.android.domain.VodSpeedTester
+import com.libretv.android.download.VideoDownloadManager
 
 class LibreTvApp : Application(), ImageLoaderFactory {
 
@@ -22,12 +24,20 @@ class LibreTvApp : Application(), ImageLoaderFactory {
     lateinit var vodSpeedTester: VodSpeedTester
         private set
 
+    lateinit var castManager: MultiProtocolCastManager
+        private set
+
+    lateinit var downloadManager: VideoDownloadManager
+        private set
+
     override fun onCreate() {
         super.onCreate()
         apiClient = LibreTvApiClient()
         settingsStore = SettingsStore(this)
         configSyncManager = ConfigSyncManager(settingsStore)
         vodSpeedTester = VodSpeedTester(apiClient)
+        castManager = MultiProtocolCastManager(this, apiClient.okHttpClient)
+        downloadManager = VideoDownloadManager(this, settingsStore, apiClient.okHttpClient)
     }
 
     override fun newImageLoader(): ImageLoader {

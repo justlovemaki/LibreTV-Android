@@ -4,8 +4,13 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.libretv.android.LibreTvApp
+import com.libretv.android.cast.CastDevice
+import com.libretv.android.cast.CastProtocol
+import com.libretv.android.cast.CastUiState
 import com.libretv.android.data.local.SettingsStore
 import com.libretv.android.data.model.BangumiCalendarDay
+import com.libretv.android.data.model.DownloadStatus
+import com.libretv.android.data.model.DownloadTask
 import com.libretv.android.data.model.LiveChannel
 import com.libretv.android.data.model.LiveEpgResponse
 import com.libretv.android.data.model.LiveProbeOutcome
@@ -115,8 +120,9 @@ data class MainUiState(
     val episodeDescending: Boolean = false,   // 选集列表展示顺序：false=正序, true=倒序
     val playOrderReverse: Boolean = false,    // 连播方向：false=向右(+1), true=向左(-1)
 
-    // Active Player & Navigation
+    // Active Player, Cast & Navigation
     val playback: ActivePlayback? = null,
+    val showCastDialog: Boolean = false,
     val hasTabBackStack: Boolean = false,
     val settingsSectionKey: String = "SERVER",
     val toastMessage: String? = null,
@@ -129,6 +135,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val store = app.settingsStore
     private val configSync = app.configSyncManager
     private val vodSpeedTester = app.vodSpeedTester
+    private val castManager = app.castManager
+    private val downloadManager = app.downloadManager
+
+    val castState: StateFlow<CastUiState> = castManager.state
+    val downloadTasks: StateFlow<List<DownloadTask>> = downloadManager.tasks
 
     private val _uiState = MutableStateFlow(MainUiState(bangumiWeekday = todayWeekday()))
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -2008,6 +2019,146 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             store.saveWatchHistory(emptyList())
             showToast("已清空观看历史")
         }
+    }
+
+    // ==================== DLNA Cast ====================
+
+    fun openCastDialog() {
+        _uiState.update { it.copy(showCastDialog = true) }
+        if (castState.value.devices.isEmpty() && !castState.value.scanning) {
+            castManager.startDiscovery()
+        }
+    }
+
+    fun closeCastDialog() {
+        _uiState.update { it.copy(showCastDialog = false) }
+    }
+
+    fun refreshCastDevices() {
+        castManager.startDiscovery()
+    }
+
+    fun addManualCastDevice(
+        protocol: CastProtocol,
+        host: String,
+        port: String,
+        name: String,
+        pin: String = "",
+    ): String = castManager.addManualDevice(protocol, host, port, name, pin)
+
+    fun castActivePlaybackTo(device: CastDevice) {
+        val pb = _uiState.value.playback
+        if (pb == null) {
+            showToast("当前没有正在播放的视频")
+            return
+        }
+        val mediaUrl = pb.rawUrl.takeIf { it.startsWith("http", true) } ?: pb.playableUrl
+        if (!mediaUrl.startsWith("http", true)) {
+            showToast("本地离线文件暂不支持直接局域网投屏，请使用系统投屏")
+            return
+        }
+        val title = listOf(pb.title, pb.subtitle).filter { it.isNotBlank() }.joinToString(" · ")
+        if (device.protocol != CastProtocol.CHROMECAST) {
+            playbackEngine.pauseForBackground()
+        }
+        castManager.castMedia(device = device, mediaUrl = mediaUrl, title = title, isLive = pb.isLive)
+    }
+
+    fun toggleCastPlayPause() = castManager.togglePlayPause()
+    fun seekCastRelative(deltaSec: Int) = castManager.seekRelative(deltaSec)
+    fun adjustCastVolume(delta: Int) = castManager.adjustVolume(delta)
+    fun stopCasting() = castManager.stopCasting()
+
+    // ==================== Offline Download & Cache ====================
+
+    fun downloadCurrentVodEpisode() {
+        val st = _uiState.value
+        val item = st.selectedVodItem
+        val detail = st.currentVodDetail
+        val eps = detail?.normalizedEpisodes().orEmpty()
+        val idx = st.currentEpisodeIndex
+        val ep = eps.getOrNull(idx)
+        if (item == null || ep == null) {
+            showToast("请先选择一集可播放的视频")
+            return
+        }
+        val title = detail?.videoInfo?.title?.takeIf { it.isNotBlank() } ?: item.name
+        val epName = ep.name?.takeIf { it.isNotBlank() } ?: "第${idx + 1}集"
+        val cover = detail?.videoInfo?.cover?.takeIf { it.isNotBlank() } ?: item.pic.orEmpty()
+        val msg = downloadManager.enqueue(
+            title = title,
+            episodeName = epName,
+            rawUrl = ep.url,
+            cover = cover,
+            sourceName = item.sourceName,
+        )
+        showToast(msg)
+    }
+
+    fun downloadVodEpisodes(indices: Collection<Int>) {
+        val st = _uiState.value
+        val item = st.selectedVodItem ?: return
+        val detail = st.currentVodDetail ?: return
+        val eps = detail.normalizedEpisodes()
+        val title = detail.videoInfo.title?.takeIf { it.isNotBlank() } ?: item.name
+        val cover = detail.videoInfo.cover?.takeIf { it.isNotBlank() } ?: item.pic.orEmpty()
+        var queued = 0
+        indices.sorted().forEach { idx ->
+            val ep = eps.getOrNull(idx) ?: return@forEach
+            val epName = ep.name?.takeIf { it.isNotBlank() } ?: "第${idx + 1}集"
+            downloadManager.enqueue(
+                title = title,
+                episodeName = epName,
+                rawUrl = ep.url,
+                cover = cover,
+                sourceName = item.sourceName,
+            )
+            queued++
+        }
+        if (queued > 0) showToast("已将 $queued 集加入离线缓存队列")
+    }
+
+    fun pauseDownload(taskId: String) = downloadManager.pause(taskId)
+    fun pauseAllDownloads() {
+        downloadManager.pauseAll()
+        showToast("已暂停全部下载任务")
+    }
+    fun resumeDownload(taskId: String) = downloadManager.resume(taskId)
+    fun deleteDownload(taskId: String) {
+        downloadManager.delete(taskId)
+        showToast("已删除缓存任务与本地文件")
+    }
+    fun clearCompletedDownloads() {
+        downloadManager.clearCompleted()
+        showToast("已清空已完成缓存")
+    }
+
+    fun playDownloadedTask(task: DownloadTask) {
+        if (task.status != DownloadStatus.COMPLETED || task.localPlayPath.isBlank()) {
+            showToast("该任务尚未缓存完成")
+            return
+        }
+        _uiState.update {
+            it.copy(
+                playback = ActivePlayback(
+                    title = task.title,
+                    subtitle = "${task.episodeName} · 离线缓存",
+                    rawUrl = task.localPlayPath,
+                    playableUrl = task.localPlayPath,
+                    isLive = false,
+                    routeBadge = "本地离线",
+                    candidates = listOf(task.localPlayPath to "本地离线"),
+                    candidateIndex = 0,
+                    isFullscreen = true,
+                ),
+            )
+        }
+        playbackEngine.load(
+            playableUrl = task.localPlayPath,
+            isLive = false,
+            startPositionMs = 0L,
+            forceReload = true,
+        )
     }
 
     private fun formatBriefTime(ms: Long): String {

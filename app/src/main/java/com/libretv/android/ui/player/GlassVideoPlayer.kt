@@ -33,6 +33,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
@@ -108,6 +110,8 @@ fun GlassVideoPlayer(
     onSelectFastestSource: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
     onCloseFullscreen: (() -> Unit)? = null,
+    onCast: (() -> Unit)? = null,
+    isCasting: Boolean = false,
     inlinePreviewMode: Boolean = false,
     previewFocusRequester: FocusRequester? = null,
     osdChannels: List<LiveChannel> = emptyList(),
@@ -569,6 +573,31 @@ fun GlassVideoPlayer(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                    }
+
+                    // 多协议投屏按钮（DLNA / AirPlay / Kodi / LibreTV / 系统投屏）
+                    if (onCast != null && !playback.rawUrl.startsWith("file://", ignoreCase = true)) {
+                        LiquidGlassBox(
+                            modifier = Modifier.height(30.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            selected = isCasting,
+                            onClick = onCast,
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.align(Alignment.Center),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    if (isCasting) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                                    contentDescription = "投屏",
+                                    tint = if (isCasting) palette.accent else Color.White,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(if (isCasting) "投屏中" else "投屏", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            }
                         }
                     }
 

@@ -33,7 +33,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
@@ -64,10 +68,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.libretv.android.data.model.DownloadStatus
 import com.libretv.android.data.model.SearchResultItem
 import com.libretv.android.data.model.VodSourceSpeedOutcome
 import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.player.GlassVideoPlayer
+import com.libretv.android.ui.screens.settings.BatchDownloadDialog
 import com.libretv.android.ui.screens.vod.SearchResultSuggestionStrip
 import com.libretv.android.ui.screens.vod.TvBoxSearchHub
 import com.libretv.android.ui.theme.CinemaPosterCard
@@ -90,6 +96,8 @@ fun VodScreen(
     val disabledKeys by vm.disabledVodKeys.collectAsState()
     val vodGroups by vm.vodGroups.collectAsState()
     val searchHistory by vm.searchHistory.collectAsState()
+    val downloadTasks by vm.downloadTasks.collectAsState()
+    val activeDlCount = downloadTasks.count { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
     val p = LocalGlassPalette.current
 
     if (state.selectedVodItem != null) {
@@ -156,6 +164,30 @@ fun VodScreen(
             }
             LiquidButton(primary = true, compact = true, onClick = { vm.searchVod() }, modifier = Modifier.height(42.dp)) {
                 Text(if (state.vodSearching) "搜索中" else "搜索", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+            LiquidGlassBox(
+                modifier = Modifier.height(42.dp),
+                shape = RoundedCornerShape(999.dp),
+                subtle = true,
+                selected = activeDlCount > 0,
+                onClick = { vm.openSettingsSection("DOWNLOADS") },
+                contentPadding = PaddingValues(horizontal = 11.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxHeight(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.DownloadForOffline,
+                        contentDescription = "下载管理",
+                        tint = if (activeDlCount > 0) p.accent else p.textSecondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    if (activeDlCount > 0) {
+                        Text("$activeDlCount", color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
             LiquidGlassBox(
                 modifier = Modifier.height(42.dp),
@@ -302,6 +334,8 @@ private fun VodDetailScreen(
     bottomPadding: PaddingValues,
 ) {
     val state by vm.uiState.collectAsState()
+    val castState by vm.castState.collectAsState()
+    val downloadTasks by vm.downloadTasks.collectAsState()
     val p = LocalGlassPalette.current
     val item = state.selectedVodItem ?: return
     val detail = state.currentVodDetail
@@ -311,6 +345,17 @@ private fun VodDetailScreen(
         if (state.episodeDescending) indexed.reversed() else indexed
     }
     val vodPlayback = state.playback?.takeIf { !it.isLive }
+    var showBatchDownload by remember { mutableStateOf(false) }
+
+    if (showBatchDownload && episodes.isNotEmpty()) {
+        BatchDownloadDialog(
+            filmTitle = detail?.videoInfo?.title ?: item.name,
+            episodes = episodes,
+            existingUrls = downloadTasks.map { it.rawUrl }.toSet(),
+            onConfirm = { vm.downloadVodEpisodes(it) },
+            onDismiss = { showBatchDownload = false },
+        )
+    }
 
     if (metrics.isLandscapeOrWide) {
         // 横屏 / 平板 / TV 专属详情页：左 62% 极简一键全屏预览窗 + 底部常驻 TV 快捷栏 + 右 38% 选集/片源/简介侧栏
@@ -408,6 +453,33 @@ private fun VodDetailScreen(
                                     contentDescription = if (engineState.isPlaying) "暂停" else "播放",
                                     tint = p.textPrimary,
                                     modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            GlassIconButton(
+                                size = 36.dp,
+                                selected = castState.connectedDevice != null,
+                                subtle = castState.connectedDevice == null,
+                                onClick = { vm.openCastDialog() },
+                            ) {
+                                Icon(
+                                    if (castState.connectedDevice != null) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                                    contentDescription = "多协议投屏",
+                                    tint = if (castState.connectedDevice != null) p.accent else p.textPrimary,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                            GlassIconButton(
+                                size = 36.dp,
+                                subtle = true,
+                                onClick = {
+                                    if (episodes.size > 1) showBatchDownload = true else vm.downloadCurrentVodEpisode()
+                                },
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Download,
+                                    contentDescription = "离线缓存",
+                                    tint = p.textPrimary,
+                                    modifier = Modifier.size(17.dp),
                                 )
                             }
                         }
@@ -558,6 +630,8 @@ private fun VodDetailScreen(
                         onSwitchRoute = { vm.cyclePlaybackRoute() },
                         onSwitchSource = if (state.vodSourceVariants.size > 1) ({ vm.cycleNextVodSource() }) else null,
                         onSelectFastestSource = if (state.vodSourceVariants.size > 1) ({ vm.selectFastestVodSource() }) else null,
+                        onCast = { vm.openCastDialog() },
+                        isCasting = castState.connectedDevice != null,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -612,6 +686,37 @@ private fun VodDetailScreen(
                                 maxLines = if (descExpanded) 12 else 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                    }
+                }
+
+                if (episodes.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LiquidButton(
+                            compact = true,
+                            onClick = { vm.downloadCurrentVodEpisode() },
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Text("缓存本集", fontSize = 12.sp)
+                        }
+                        if (episodes.size > 1) {
+                            LiquidButton(
+                                compact = true,
+                                onClick = { showBatchDownload = true },
+                            ) {
+                                Text("批量缓存", fontSize = 12.sp)
+                            }
+                        }
+                        LiquidButton(
+                            compact = true,
+                            onClick = { vm.openSettingsSection("DOWNLOADS") },
+                        ) {
+                            Icon(Icons.Rounded.DownloadForOffline, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Text("下载管理", fontSize = 12.sp)
                         }
                     }
                 }

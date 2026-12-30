@@ -1,6 +1,8 @@
 package com.libretv.android.server
 
 import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import com.libretv.android.BuildConfig
 import com.libretv.android.data.local.SettingsStore
@@ -98,12 +100,43 @@ class LanConfigController(
     val state: StateFlow<WebPushState> = _state.asStateFlow()
 
     private val server = LanConfigHttpServer { req -> routeRequest(req) }
+    private var nsdRegistrationListener: NsdManager.RegistrationListener? = null
 
     private fun generatePin(): String = Random.nextInt(1000, 10000).toString()
+
+    private fun registerMdnsService(port: Int) {
+        unregisterMdnsService()
+        runCatching {
+            val nsdMgr = context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return
+            val info = NsdServiceInfo().apply {
+                serviceName = "LibreTV-${Build.MODEL}".take(32)
+                serviceType = "_libretv._tcp."
+                setPort(port)
+            }
+            val listener = object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(serviceInfo: NsdServiceInfo?) = Unit
+                override fun onRegistrationFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) = Unit
+                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo?) = Unit
+                override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) = Unit
+            }
+            nsdMgr.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+            nsdRegistrationListener = listener
+        }
+    }
+
+    private fun unregisterMdnsService() {
+        val listener = nsdRegistrationListener ?: return
+        nsdRegistrationListener = null
+        runCatching {
+            val nsdMgr = context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
+            nsdMgr?.unregisterService(listener)
+        }
+    }
 
     fun startServer() {
         runCatching {
             val port = server.start()
+            registerMdnsService(port)
             val ips = LanConfigHttpServer.detectLanIpv4Addresses()
             val mainIp = ips.firstOrNull() ?: "127.0.0.1"
             val baseUrl = "http://$mainIp:$port"
@@ -129,6 +162,7 @@ class LanConfigController(
     }
 
     fun stopServer() {
+        unregisterMdnsService()
         server.stop()
         _state.update {
             it.copy(

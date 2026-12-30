@@ -348,3 +348,35 @@ data class BangumiRawImages(
 data class BangumiRawRating(
     val score: Double? = null,
 )
+
+// ==================== Offline Download & Cache Models ====================
+
+@Serializable
+enum class DownloadStatus {
+    QUEUED,
+    DOWNLOADING,
+    PAUSED,
+    COMPLETED,
+    FAILED,
+}
+
+@Serializable
+data class DownloadTask(
+    val id: String,
+    val title: String,
+    val episodeName: String,
+    val cover: String = "",
+    val sourceName: String = "",
+    val rawUrl: String,
+    val status: DownloadStatus = DownloadStatus.QUEUED,
+    val progress: Float = 0f,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val completedSegments: Int = 0,
+    val totalSegments: Int = 0,
+    val speedBytesPerSec: Long = 0L,
+    val isHls: Boolean = false,
+    val localPlayPath: String = "",
+    val errorMessage: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+)
