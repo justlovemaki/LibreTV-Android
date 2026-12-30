@@ -512,17 +512,8 @@ private fun SourceVariantSection(
     val bestKey = remember(speedOutcomes) {
         speedOutcomes.values.filter { it.ok }.minByOrNull { it.rankScore() }?.variantKey
     }
-    val sortedVariants = remember(variants, speedOutcomes) {
-        if (speedOutcomes.isEmpty()) variants
-        else variants.sortedBy { v ->
-            val key = "${v.sourceKey}_${v.vodId}"
-            val out = speedOutcomes[key]
-            when {
-                out == null -> Long.MAX_VALUE - 2
-                out.ok -> out.rankScore()
-                else -> Long.MAX_VALUE
-            }
-        }
+    val sortedVariants = remember(variants, selected, speedOutcomes) {
+        sortVodVariants(variants, selected, speedOutcomes)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)) {
@@ -697,16 +688,8 @@ private fun LandscapeSourceListPanel(
     val bestKey = remember(speedOutcomes) {
         speedOutcomes.values.filter { it.ok }.minByOrNull { it.rankScore() }?.variantKey
     }
-    val sortedVariants = remember(variants, speedOutcomes) {
-        if (speedOutcomes.isEmpty()) variants
-        else variants.sortedBy { v ->
-            val out = speedOutcomes["${v.sourceKey}_${v.vodId}"]
-            when {
-                out == null -> Long.MAX_VALUE - 2
-                out.ok -> out.rankScore()
-                else -> Long.MAX_VALUE
-            }
-        }
+    val sortedVariants = remember(variants, selected, speedOutcomes) {
+        sortVodVariants(variants, selected, speedOutcomes)
     }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -818,4 +801,25 @@ private fun LandscapeSourceListPanel(
             }
         }
     }
+}
+
+/** 统一片源排序：当前已选中片源永远排在最前，其余按测速最速 → 待测速 → 不可用排序 */
+private fun sortVodVariants(
+    variants: List<SearchResultItem>,
+    selected: SearchResultItem,
+    speedOutcomes: Map<String, VodSourceSpeedOutcome>,
+): List<SearchResultItem> {
+    return variants.sortedWith(
+        compareBy<SearchResultItem>(
+            { !(it.sourceKey == selected.sourceKey && it.vodId == selected.vodId) },
+            {
+                val out = speedOutcomes["${it.sourceKey}_${it.vodId}"]
+                when {
+                    out == null -> Long.MAX_VALUE - 2
+                    out.ok -> out.rankScore()
+                    else -> Long.MAX_VALUE
+                }
+            },
+        )
+    )
 }
