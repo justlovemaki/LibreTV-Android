@@ -467,9 +467,9 @@ private fun ChannelBrowserSection(
 
         // 一体化横向筛选胶囊：全部 / 收藏 / 可用 + 所有分组
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp),
-            modifier = Modifier.padding(bottom = 4.dp),
+            modifier = Modifier.padding(bottom = 2.dp),
         ) {
             item {
                 GlassPillTab(

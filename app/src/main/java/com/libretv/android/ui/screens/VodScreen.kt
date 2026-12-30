@@ -376,7 +376,7 @@ private fun VodDetailScreen(
                             LazyVerticalGrid(
                                 columns = GridCells.Adaptive(minSize = 72.dp),
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(4.dp),
+                                contentPadding = PaddingValues(6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 verticalArrangement = Arrangement.spacedBy(7.dp),
                             ) {
@@ -673,7 +673,7 @@ private fun SourceVariantSection(
         }
         LazyRow(
             state = rowState,
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             itemsIndexed(sortedVariants, key = { _, v -> "sv_${v.sourceKey}_${v.vodId}" }) { _, variant ->
@@ -813,7 +813,7 @@ private fun LandscapeSourceListPanel(
         LazyColumn(
             state = colState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 7.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             itemsIndexed(sortedVariants, key = { _, v -> "lsv_${v.sourceKey}_${v.vodId}" }) { _, variant ->

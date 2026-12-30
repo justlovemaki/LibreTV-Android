@@ -92,7 +92,7 @@ internal val SOURCE_SEGMENTS = listOf(
 
 @Composable
 internal fun SubCategoryStrip(vm: MainViewModel, state: MainUiState) {
-    val stripPad = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+    val stripPad = PaddingValues(horizontal = 6.dp, vertical = 7.dp)
     when (state.recommendSource) {
         "hot-list" -> LazyRow(contentPadding = stripPad, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             items(HOT_LIST_TABS) { (id, label) ->
@@ -245,7 +245,7 @@ internal fun ContinueWatchingTheaterRow(
             }
         }
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
         ) {
             itemsIndexed(history.take(20), key = { idx, item -> "cw_${idx}_${item.sourceKey}_${item.vodId}" }) { _, item ->

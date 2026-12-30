@@ -354,16 +354,16 @@ fun LiquidGlassBox(
     }
 
     val blurRadius = when {
-        isFocused && onClick != null -> 14.dp
-        selected -> 11.dp
-        strong -> 12.dp
-        subtle -> 6.dp
-        else -> 9.dp
+        isFocused && onClick != null -> 8.dp
+        selected -> 6.dp
+        strong -> 9.dp
+        subtle -> 4.dp
+        else -> 6.dp
     }
     val shadowColor = when {
-        isFocused && onClick != null -> p.focusRing.copy(alpha = 0.65f)
-        selected -> p.accent.copy(alpha = 0.48f)
-        else -> if (p.isDark) Color(0x88000000) else Color(0x280F172A)
+        isFocused && onClick != null -> p.focusRing.copy(alpha = 0.45f)
+        selected -> p.accent.copy(alpha = 0.28f)
+        else -> if (p.isDark) Color(0x66000000) else Color(0x220F172A)
     }
 
     val baseMod = modifier
@@ -400,7 +400,7 @@ fun GlassPillTab(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.05f else 1f,
+        targetValue = if (isFocused) 1.03f else 1f,
         label = "pillScale",
     )
     val bg by animateColorAsState(
@@ -419,14 +419,14 @@ fun GlassPillTab(
     )
     val shape = RoundedCornerShape(999.dp)
     val blurRadius = when {
-        isFocused -> 12.dp
-        selected -> 10.dp
-        else -> 6.dp
+        isFocused -> 6.dp
+        selected -> 5.dp
+        else -> 4.dp
     }
     val shadowColor = when {
-        isFocused -> p.focusRing.copy(alpha = 0.65f)
-        selected -> if (p.isDark) Color(0x55FFFFFF) else p.accent.copy(alpha = 0.45f)
-        else -> if (p.isDark) Color(0x77000000) else Color(0x240F172A)
+        isFocused -> p.focusRing.copy(alpha = 0.45f)
+        selected -> if (p.isDark) Color(0x55000000) else p.accent.copy(alpha = 0.28f)
+        else -> if (p.isDark) Color(0x55000000) else Color(0x1E0F172A)
     }
 
     Row(
@@ -494,13 +494,13 @@ fun GlassSegmentedControl(
                 }
                 val shape = RoundedCornerShape(999.dp)
                 val pillBlur = when {
-                    isFocused -> 10.dp
-                    active -> 7.dp
+                    isFocused -> 3.dp
+                    active -> 2.5.dp
                     else -> 0.dp
                 }
                 val pillShadowColor = when {
-                    isFocused -> p.focusRing.copy(alpha = 0.65f)
-                    active -> if (p.isDark) Color(0x50FFFFFF) else p.accent.copy(alpha = 0.42f)
+                    isFocused -> p.focusRing.copy(alpha = 0.40f)
+                    active -> Color(0x38000000)
                     else -> Color.Transparent
                 }
                 Box(
@@ -547,7 +547,7 @@ fun LiquidButton(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isFocused && enabled) 1.04f else 1f,
+        targetValue = if (isFocused && enabled) 1.03f else 1f,
         label = "liquidBtnScale",
     )
     val shape = RoundedCornerShape(999.dp)
@@ -565,16 +565,16 @@ fun LiquidButton(
     }
     val blurRadius = when {
         !enabled -> 0.dp
-        isFocused -> 14.dp
-        primary -> 11.dp
-        danger -> 9.dp
-        else -> 8.dp
+        isFocused -> 8.dp
+        primary -> 6.dp
+        danger -> 6.dp
+        else -> 5.dp
     }
     val shadowColor = when {
-        isFocused -> p.focusRing.copy(alpha = 0.70f)
-        danger -> p.danger.copy(alpha = 0.45f)
-        primary -> if (p.isDark) Color(0x55FFFFFF) else p.accent.copy(alpha = 0.45f)
-        else -> if (p.isDark) Color(0x80000000) else Color(0x280F172A)
+        isFocused -> p.focusRing.copy(alpha = 0.48f)
+        danger -> p.danger.copy(alpha = 0.30f)
+        primary -> if (p.isDark) Color(0x55000000) else p.accent.copy(alpha = 0.30f)
+        else -> if (p.isDark) Color(0x66000000) else Color(0x220F172A)
     }
 
     Row(

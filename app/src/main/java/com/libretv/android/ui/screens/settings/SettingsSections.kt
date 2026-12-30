@@ -290,7 +290,7 @@ internal fun SettingsSectionContent(
                     if (state.serverDefaultSubscriptions.isNotEmpty()) {
                         Text("服务端预置订阅（点击一键导入）", color = p.textSecondary, fontSize = 12.sp)
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 7.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             items(state.serverDefaultSubscriptions) { sub ->

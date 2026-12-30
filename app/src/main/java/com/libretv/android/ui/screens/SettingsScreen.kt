@@ -75,12 +75,13 @@ fun SettingsScreen(
                     .fillMaxHeight(),
                 shape = RoundedCornerShape(22.dp),
                 subtle = true,
-                contentPadding = PaddingValues(10.dp),
+                contentPadding = PaddingValues(6.dp),
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 5.dp, vertical = 5.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
@@ -162,7 +163,7 @@ fun SettingsScreen(
             }
             item {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 7.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(SettingsSection.entries) { sec ->
