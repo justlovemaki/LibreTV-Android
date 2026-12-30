@@ -932,10 +932,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun importConfigJsonText(rawJson: String) {
+    fun importConfigJsonText(rawJson: String, fileName: String? = null) {
         val trimmed = rawJson.trim()
         if (trimmed.isBlank()) {
-            showToast("请先粘贴配置 JSON 文本")
+            showToast("文件内容为空")
+            return
+        }
+        // 自动识别本地 M3U/M3U8 直播文件：直接加载频道并跳转到直播页
+        if (trimmed.startsWith("#EXTM3U", ignoreCase = true) || trimmed.contains("#EXTINF:", ignoreCase = true)) {
+            val playlist = com.libretv.android.data.remote.M3uAndCmsParser.parseM3u(trimmed, null)
+            if (playlist.channels.isEmpty()) {
+                showToast("M3U 文件中未解析到有效频道")
+                return
+            }
+            val groups = playlist.groups.ifEmpty {
+                playlist.channels.mapNotNull { it.group }.distinct().sorted()
+            }
+            _uiState.update {
+                it.copy(
+                    currentTab = MainDestination.IPTV,
+                    selectedLiveSourceUrl = "local://${fileName ?: "local.m3u"}",
+                    channels = playlist.channels,
+                    channelGroups = groups,
+                    selectedGroup = "__all__",
+                    liveLoading = false,
+                    liveError = null,
+                    probeOutcomes = emptyMap(),
+                )
+            }
+            showToast("已导入本地 M3U：${playlist.channels.size} 个频道")
             return
         }
         viewModelScope.launch {
@@ -944,9 +969,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }.onSuccess { payload ->
                 mergeImportedPayload(payload)
             }.onFailure { err ->
-                showToast("JSON 解析失败：${err.message}")
+                showToast("配置解析失败：${err.message}")
             }
         }
+    }
+
+    private val prettyJson = kotlinx.serialization.json.Json {
+        prettyPrint = true
+        encodeDefaults = true
     }
 
     fun exportConfigJsonText(): String {
@@ -955,8 +985,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             sources = allVodSources.value,
             liveSources = allLiveSources.value.filter { it.origin != "default" },
         )
-        return kotlinx.serialization.json.Json { prettyPrint = true; encodeDefaults = true }
-            .encodeToString(com.libretv.android.data.model.SourceListPayload.serializer(), payload)
+        return prettyJson.encodeToString(com.libretv.android.data.model.SourceListPayload.serializer(), payload)
     }
 
     private suspend fun mergeImportedPayload(payload: com.libretv.android.data.model.SourceListPayload) {

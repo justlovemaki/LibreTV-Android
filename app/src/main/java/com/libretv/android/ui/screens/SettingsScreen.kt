@@ -1,5 +1,8 @@
 package com.libretv.android.ui.screens
 
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,10 +33,12 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.RssFeed
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -55,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -364,6 +370,39 @@ private fun SettingsSectionContent(
     var fallbackProxyInput by remember(state.serverConfig.fallbackProxyUrl) { mutableStateOf(state.serverConfig.fallbackProxyUrl) }
     var showJsonImportDialog by remember { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
+
+    // 系统文件选择器：支持选择 .json / .txt（LibreTV 导出配置 / SourceList / TVBOX）以及 .m3u / .m3u8 本地直播列表
+    val openFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val fileName = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+            val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                ?: error("无法读取文件内容")
+            vm.importConfigJsonText(text, fileName = fileName)
+        }.onFailure { err ->
+            vm.showToast("读取文件失败：${err.message}")
+        }
+    }
+
+    // 系统文件保存器：将所有点播源与直播源导出为 JSON 文件
+    val saveFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val exported = vm.exportConfigJsonText()
+            context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(exported) }
+                ?: error("无法写入文件")
+            vm.showToast("配置已成功导出为 JSON 文件")
+        }.onFailure { err ->
+            vm.showToast("导出文件失败：${err.message}")
+        }
+    }
 
     if (showJsonImportDialog) {
         var jsonText by remember { mutableStateOf("") }
@@ -416,11 +455,25 @@ private fun SettingsSectionContent(
 
                 SettingsSection.SUBS -> {
                     Text("配置导入 / 导出（同步 LibreTV 网页源）", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text("LibreTV 网页端添加的源保存在浏览器本地，可通过「导出配置」复制到此一键导入。", color = p.textMuted, fontSize = 12.sp)
+                    Text("支持直接选择文件导入（LibreTV 网页导出的 .json / TVBOX 配置 / 本地 .m3u 直播列表），也支持剪贴板粘贴与导出文件。", color = p.textMuted, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LiquidButton(primary = true, compact = true, onClick = { showJsonImportDialog = true }) {
+                        LiquidButton(primary = true, compact = true, onClick = {
+                            openFileLauncher.launch(arrayOf("application/json", "text/*", "audio/x-mpegurl", "*/*"))
+                        }) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Text("选择文件导入", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        LiquidButton(compact = true, onClick = { showJsonImportDialog = true }) {
                             Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Text("粘贴 JSON 导入", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            Text("粘贴 JSON", fontSize = 12.5.sp)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LiquidButton(compact = true, onClick = {
+                            saveFileLauncher.launch("libretv-sources.json")
+                        }) {
+                            Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Text("导出为文件", fontSize = 12.5.sp)
                         }
                         LiquidButton(compact = true, onClick = {
                             val exported = vm.exportConfigJsonText()
@@ -428,7 +481,7 @@ private fun SettingsSectionContent(
                             vm.showToast("已导出所有点播源与直播源 JSON 到剪贴板")
                         }) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Text("导出到剪贴板", fontSize = 12.5.sp)
+                            Text("复制到剪贴板", fontSize = 12.5.sp)
                         }
                     }
                     HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
