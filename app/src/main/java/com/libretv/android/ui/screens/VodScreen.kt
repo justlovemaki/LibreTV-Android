@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
@@ -338,6 +339,15 @@ private fun VodDetailScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(item.sourceName, color = p.accent, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (vodPlayback != null) {
+                            GlassIconButton(
+                                size = 34.dp,
+                                selected = true,
+                                onClick = { vm.setPlayerFullscreen(true) },
+                            ) {
+                                Icon(Icons.Rounded.Fullscreen, contentDescription = "全屏播放", tint = p.accent, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
 

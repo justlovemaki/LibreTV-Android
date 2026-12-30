@@ -12,7 +12,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -361,11 +363,16 @@ private fun SlimGlassRail(
                     label = "railItemFg",
                 )
 
+                val itemShape = RoundedCornerShape(16.dp)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(itemShape)
                         .background(bg)
+                        .then(
+                            if (isFocused) Modifier.border(BorderStroke(1.8.dp, p.focusRing), itemShape)
+                            else Modifier
+                        )
                         .clickable(interactionSource = interactionSource, indication = null) { onSelect(dest) }
                         .padding(vertical = if (isCompactHeight) 8.dp else 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,

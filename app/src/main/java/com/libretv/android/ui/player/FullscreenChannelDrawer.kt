@@ -6,8 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +38,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,12 +74,14 @@ fun FullscreenChannelDrawer(
     }
 
     val listState = rememberLazyListState()
+    val currentChannelFocusRequester = remember { FocusRequester() }
+    val targetIdx = remember(shownChannels, currentChannelUrl) {
+        shownChannels.indexOfFirst { it.url == currentChannelUrl }.takeIf { it >= 0 } ?: 0
+    }
     LaunchedEffect(visible, currentChannelUrl, selectedGroup) {
-        if (visible && !currentChannelUrl.isNullOrBlank()) {
-            val idx = shownChannels.indexOfFirst { it.url == currentChannelUrl }
-            if (idx >= 0) {
-                listState.scrollToItem((idx - 2).coerceAtLeast(0))
-            }
+        if (visible && shownChannels.isNotEmpty()) {
+            listState.scrollToItem((targetIdx - 2).coerceAtLeast(0))
+            runCatching { currentChannelFocusRequester.requestFocus() }
         }
     }
 
@@ -91,11 +95,7 @@ fun FullscreenChannelDrawer(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0x66020617))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
+                .pointerInput(Unit) { detectTapGestures { onDismiss() } },
         ) {
             AnimatedVisibility(
                 visible = visible,
@@ -110,11 +110,7 @@ fun FullscreenChannelDrawer(
                 LiquidGlassBox(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        ),
+                        .pointerInput(Unit) { detectTapGestures { } },
                     shape = RoundedCornerShape(22.dp),
                     strong = true,
                     contentPadding = PaddingValues(12.dp),
@@ -180,7 +176,9 @@ fun FullscreenChannelDrawer(
                             itemsIndexed(shownChannels, key = { idx, ch -> "osd_${idx}_${ch.url}" }) { idx, ch ->
                                 val isCurrent = ch.url == currentChannelUrl
                                 LiquidGlassBox(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(if (idx == targetIdx) Modifier.focusRequester(currentChannelFocusRequester) else Modifier),
                                     shape = RoundedCornerShape(12.dp),
                                     selected = isCurrent,
                                     onClick = {

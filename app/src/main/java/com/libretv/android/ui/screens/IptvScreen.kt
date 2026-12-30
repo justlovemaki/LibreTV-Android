@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Refresh
@@ -138,22 +139,40 @@ fun IptvScreen(
                     modifier = Modifier.fillMaxSize(),
                     cornerRadius = 20.dp,
                 )
-                // 右上角轻量化玻璃开关：一键隐藏/呼出右侧频道抽屉
-                LiquidGlassBox(
+                // 右上角轻量化玻璃操作组：一键全屏 + 一键隐藏/呼出右侧频道抽屉
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(12.dp),
-                    shape = CircleShape,
-                    strong = true,
-                    onClick = { drawerVisible = !drawerVisible },
-                    contentPadding = PaddingValues(9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        if (drawerVisible) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.AutoMirrored.Rounded.MenuOpen,
-                        contentDescription = if (drawerVisible) "收起频道列表" else "展开频道列表",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    if (state.playback?.isLive == true) {
+                        GlassIconButton(
+                            size = 36.dp,
+                            strong = true,
+                            onClick = { vm.setPlayerFullscreen(true) },
+                        ) {
+                            Icon(
+                                Icons.Rounded.Fullscreen,
+                                contentDescription = "全屏播放",
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                    GlassIconButton(
+                        size = 36.dp,
+                        strong = true,
+                        onClick = { drawerVisible = !drawerVisible },
+                    ) {
+                        Icon(
+                            if (drawerVisible) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.AutoMirrored.Rounded.MenuOpen,
+                            contentDescription = if (drawerVisible) "收起频道列表" else "展开频道列表",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
                 // 底部悬浮紧凑 EPG 条（不占额外高度）
                 state.currentEpg?.current?.let { cur ->
@@ -429,6 +448,21 @@ private fun ChannelBrowserSection(
                     tint = if (state.isProbing) p.warning else p.textPrimary,
                     modifier = Modifier.size(16.dp),
                 )
+            }
+
+            if (state.playback?.isLive == true) {
+                GlassIconButton(
+                    size = 36.dp,
+                    selected = true,
+                    onClick = { vm.setPlayerFullscreen(true) },
+                ) {
+                    Icon(
+                        Icons.Rounded.Fullscreen,
+                        contentDescription = "全屏播放",
+                        tint = p.accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
 
             GlassIconButton(

@@ -842,6 +842,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun playLiveChannel(channel: LiveChannel, fullscreen: Boolean = false) {
         val st = _uiState.value
+        // 再次点击/遥控器确认当前正在播的频道 → 零重载极速全屏
+        if (!fullscreen && st.currentChannel?.url == channel.url && st.playback?.isLive == true && !st.playback.isFullscreen) {
+            setPlayerFullscreen(true)
+            return
+        }
         val candidates = apiClient.buildLivePlayCandidates(channel.url, st.serverConfig, st.serverVerified)
         val first = candidates.firstOrNull() ?: (channel.url to "直连")
         _uiState.update {
@@ -1418,6 +1423,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startPositionMs: Long = -1L,
     ) {
         val st = _uiState.value
+        // 再次点击/遥控器确认当前正在播的集数 → 零重载极速全屏
+        if (!fullscreen && startPositionMs < 0L && st.currentEpisodeIndex == index && st.playback != null && !st.playback.isLive && !st.playback.isFullscreen) {
+            setPlayerFullscreen(true)
+            return
+        }
         val detail = st.currentVodDetail ?: return
         val eps = detail.normalizedEpisodes()
         if (index !in eps.indices) return

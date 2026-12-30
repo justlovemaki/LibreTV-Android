@@ -7,7 +7,12 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -56,6 +62,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
@@ -109,10 +117,17 @@ fun GlassVideoPlayer(
 
     var showControls by remember { mutableStateOf(true) }
     var showChannelDrawer by remember { mutableStateOf(false) }
+    var hudInteractionTick by remember { mutableIntStateOf(0) }
+
+    val stageFocusRequester = remember { FocusRequester() }
+    val playPauseFocusRequester = remember { FocusRequester() }
+    val stageInteractionSource = remember { MutableInteractionSource() }
+    val isStageFocused by stageInteractionSource.collectIsFocusedAsState()
 
     val latestPlayback by rememberUpdatedState(playback)
     val latestOnPrev by rememberUpdatedState(onPrev)
     val latestOnNext by rememberUpdatedState(onNext)
+    val latestOnToggleFullscreen by rememberUpdatedState(onToggleFullscreen)
     val latestOnCloseFullscreen by rememberUpdatedState(onCloseFullscreen ?: onToggleFullscreen)
 
     // 退后台 / 锁屏自动暂停并保存进度
@@ -126,11 +141,22 @@ fun GlassVideoPlayer(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // 播放时自动隐藏顶/底控制栏
-    LaunchedEffect(showControls, playerState.isPlaying, showChannelDrawer) {
+    // 播放时自动隐藏顶/底控制栏（每次按键交互都会刷新计时，绝不在遥控器选按钮中途消失）
+    LaunchedEffect(showControls, playerState.isPlaying, showChannelDrawer, hudInteractionTick) {
         if (showControls && playerState.isPlaying && !showChannelDrawer) {
-            delay(4200)
+            delay(4500)
             showControls = false
+        }
+    }
+
+    // 进入全屏或退出抽屉/隐藏 HUD 时，将焦点稳稳交回播放器根容器以便方向键立即可用
+    LaunchedEffect(playback.isFullscreen, showControls, showChannelDrawer) {
+        if (playback.isFullscreen && !showChannelDrawer) {
+            if (showControls) {
+                runCatching { playPauseFocusRequester.requestFocus() }
+            } else {
+                runCatching { stageFocusRequester.requestFocus() }
+            }
         }
     }
 
@@ -143,57 +169,115 @@ fun GlassVideoPlayer(
             .background(Color.Black)
             .onPreviewKeyEvent { keyEvent ->
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (keyEvent.nativeKeyEvent.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                        if (showChannelDrawer) return@onPreviewKeyEvent false
-                        if (!showControls) showControls = true else engine.togglePlayPause()
+                val code = keyEvent.nativeKeyEvent.keyCode
+
+                // 媒体专用播放/暂停键始终生效
+                if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+                    engine.togglePlayPause()
+                    showControls = true
+                    hudInteractionTick++
+                    return@onPreviewKeyEvent true
+                }
+
+                // 菜单键：全屏直播呼出/关闭选台抽屉，其余呼出控制栏
+                if (code == KeyEvent.KEYCODE_MENU) {
+                    if (canOpenOsd) {
+                        showChannelDrawer = !showChannelDrawer
+                    } else {
+                        showControls = !showControls
+                        hudInteractionTick++
+                    }
+                    return@onPreviewKeyEvent true
+                }
+
+                // 返回键分级退出：先关频道抽屉 -> 再隐藏全屏控制栏 -> 再退出全屏
+                if (code == KeyEvent.KEYCODE_BACK) {
+                    if (showChannelDrawer) {
+                        showChannelDrawer = false
+                        return@onPreviewKeyEvent true
+                    }
+                    if (latestPlayback.isFullscreen) {
+                        if (showControls) {
+                            showControls = false
+                        } else {
+                            latestOnCloseFullscreen()
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+                    return@onPreviewKeyEvent false
+                }
+
+                // 频道抽屉打开时全部交由抽屉自身导航处理
+                if (showChannelDrawer) return@onPreviewKeyEvent false
+
+                // 控制栏展开时：绝不劫持确认键与方向键！让焦点所在按钮正常响应点击，仅顺延自动隐藏计时
+                if (showControls) {
+                    if (
+                        code == KeyEvent.KEYCODE_DPAD_UP ||
+                        code == KeyEvent.KEYCODE_DPAD_DOWN ||
+                        code == KeyEvent.KEYCODE_DPAD_LEFT ||
+                        code == KeyEvent.KEYCODE_DPAD_RIGHT ||
+                        code == KeyEvent.KEYCODE_DPAD_CENTER ||
+                        code == KeyEvent.KEYCODE_ENTER
+                    ) {
+                        hudInteractionTick++
+                    }
+                    return@onPreviewKeyEvent false
+                }
+
+                // 控制栏隐藏时的 TV 快捷操控：
+                when (code) {
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                        if (!latestPlayback.isFullscreen) {
+                            // 小窗聚焦时按确认键：一键极速全屏！
+                            latestOnToggleFullscreen()
+                        } else {
+                            // 全屏纯播放态按确认键：呼出控制栏（并自动聚焦播放/暂停）
+                            showControls = true
+                            hudInteractionTick++
+                        }
                         true
                     }
-                    KeyEvent.KEYCODE_MENU -> {
-                        if (canOpenOsd) {
-                            showChannelDrawer = !showChannelDrawer
-                            true
-                        } else false
-                    }
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
-                        if (showChannelDrawer) return@onPreviewKeyEvent false
                         if (latestPlayback.isFullscreen && latestPlayback.isLive && latestOnPrev != null) {
                             latestOnPrev?.invoke()
+                            true
+                        } else if (latestPlayback.isFullscreen) {
+                            showControls = true
+                            hudInteractionTick++
                             true
                         } else false
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                        if (showChannelDrawer) return@onPreviewKeyEvent false
                         if (latestPlayback.isFullscreen && latestPlayback.isLive && latestOnNext != null) {
                             latestOnNext?.invoke()
+                            true
+                        } else if (latestPlayback.isFullscreen) {
+                            showControls = true
+                            hudInteractionTick++
                             true
                         } else false
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (showChannelDrawer) return@onPreviewKeyEvent false
-                        if (latestPlayback.isFullscreen && latestPlayback.isLive && canOpenOsd && !showControls) {
+                        if (latestPlayback.isFullscreen && latestPlayback.isLive && canOpenOsd) {
                             showChannelDrawer = true
                             true
-                        } else if (latestPlayback.isFullscreen && !latestPlayback.isLive && !showControls) {
+                        } else if (latestPlayback.isFullscreen && !latestPlayback.isLive) {
                             engine.seekBy(-10_000L)
                             showControls = true
+                            hudInteractionTick++
                             true
                         } else false
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (showChannelDrawer) return@onPreviewKeyEvent false
-                        if (latestPlayback.isFullscreen && !latestPlayback.isLive && !showControls) {
+                        if (latestPlayback.isFullscreen && !latestPlayback.isLive) {
                             engine.seekBy(10_000L)
                             showControls = true
+                            hudInteractionTick++
                             true
-                        } else false
-                    }
-                    KeyEvent.KEYCODE_BACK -> {
-                        if (showChannelDrawer) {
-                            showChannelDrawer = false
-                            true
-                        } else if (latestPlayback.isFullscreen) {
-                            latestOnCloseFullscreen()
+                        } else if (latestPlayback.isFullscreen && latestPlayback.isLive) {
+                            showControls = true
+                            hudInteractionTick++
                             true
                         } else false
                     }
@@ -234,12 +318,46 @@ fun GlassVideoPlayer(
             durationMs = playerState.durationMs,
             onSingleTap = {
                 if (showChannelDrawer) showChannelDrawer = false
-                else showControls = !showControls
+                else {
+                    showControls = !showControls
+                    hudInteractionTick++
+                }
             },
             onTogglePlayPause = { engine.togglePlayPause() },
             onSeekTo = { engine.seekTo(it) },
             onSeekBy = { engine.seekBy(it) },
         )
+
+        // 控制栏隐藏时的可聚焦舞台锚点：小窗态遥控器聚焦显示白框与「按确认键全屏」提示，按确认一键全屏！
+        if (!showControls && !showChannelDrawer) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .focusRequester(stageFocusRequester)
+                    .focusable(interactionSource = stageInteractionSource)
+                    .then(
+                        if (!playback.isFullscreen && isStageFocused) {
+                            Modifier.border(BorderStroke(2.2.dp, palette.focusRing))
+                        } else Modifier
+                    ),
+            ) {
+                if (!playback.isFullscreen && isStageFocused) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 14.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0xCC07090F))
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Rounded.Fullscreen, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp))
+                        Text("按确认键全屏播放", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
 
         // Buffering / Reconnect indicator
         if (playerState.isBuffering && playerState.errorMessage == null) {
@@ -565,6 +683,7 @@ fun GlassVideoPlayer(
                                 }
                             }
                             LiquidGlassBox(
+                                modifier = Modifier.focusRequester(playPauseFocusRequester),
                                 shape = CircleShape,
                                 selected = true,
                                 onClick = { engine.togglePlayPause() },

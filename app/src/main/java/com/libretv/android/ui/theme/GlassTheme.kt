@@ -376,6 +376,10 @@ fun LiquidGlassBox(
         )
         .clip(shape)
         .background(fillColor)
+        .then(
+            if (isFocused && onClick != null) Modifier.border(BorderStroke(1.8.dp, p.focusRing), shape)
+            else Modifier
+        )
 
     val finalMod = if (onClick != null) {
         baseMod
@@ -441,6 +445,10 @@ fun GlassPillTab(
             )
             .clip(shape)
             .background(bg)
+            .then(
+                if (isFocused) Modifier.border(BorderStroke(1.8.dp, p.focusRing), shape)
+                else Modifier
+            )
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -515,6 +523,10 @@ fun GlassSegmentedControl(
                         )
                         .clip(shape)
                         .background(bg)
+                        .then(
+                            if (isFocused) Modifier.border(BorderStroke(1.6.dp, p.focusRing), shape)
+                            else Modifier
+                        )
                         .clickable(interactionSource = interactionSource, indication = null) { onSelect(key) }
                         .padding(horizontal = if (fillWidth) 6.dp else 14.dp),
                     contentAlignment = Alignment.Center,
@@ -589,6 +601,10 @@ fun LiquidButton(
             )
             .clip(shape)
             .background(bg)
+            .then(
+                if (isFocused && enabled) Modifier.border(BorderStroke(1.8.dp, p.focusRing), shape)
+                else Modifier
+            )
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
