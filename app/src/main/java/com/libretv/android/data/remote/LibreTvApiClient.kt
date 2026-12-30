@@ -131,7 +131,7 @@ class LibreTvApiClient {
         return candidates.toList()
     }
 
-    /** 直播流候选链：默认直连优先，报错时按序自动回退（自定义代理 → 已连 LibreTV 直播流代理），也支持播放器内手动切换 */
+    /** 直播流候选链：默认直连优先，报错时按序自动回退（内置代理 → 已连 LibreTV 服务端代理），也支持播放器内手动切换 */
     fun buildLivePlayCandidates(
         rawUrl: String,
         config: ServerConnectionConfig,
@@ -140,7 +140,7 @@ class LibreTvApiClient {
         if (!rawUrl.startsWith("http", true)) return listOf(rawUrl to "直连")
         val list = mutableListOf(rawUrl to "直连")
         if (config.fallbackProxyUrl.isNotBlank()) {
-            list.add(applyProxyTemplate(config.fallbackProxyUrl, rawUrl) to "回退代理")
+            list.add(applyProxyTemplate(config.fallbackProxyUrl, rawUrl) to "内置代理")
         }
         if (serverVerified && config.baseUrl.isNotBlank() && config.token.isNotBlank()) {
             val serverLiveProxy = "${cleanBase(config.baseUrl)}/api/live/stream?url=${enc(rawUrl)}&token=${enc(config.token)}"
@@ -149,7 +149,7 @@ class LibreTvApiClient {
         return list.distinctBy { it.first }
     }
 
-    /** 点播流候选链：默认直连优先，报错时自动按序回退到自定义代理 / LibreTV 点播代理 */
+    /** 点播流候选链：默认直连优先，报错时自动按序回退到内置代理 / LibreTV 服务端代理 */
     fun buildVodPlayCandidates(
         rawUrl: String,
         config: ServerConnectionConfig,
@@ -164,12 +164,12 @@ class LibreTvApiClient {
 
         if (config.useServerVodProxy && serverProxy != null) {
             list.add(serverProxy to "服务端代理")
-            list.add(rawUrl to "直连回退")
-            if (customProxy != null) list.add(customProxy to "备用代理")
+            list.add(rawUrl to "直连")
+            if (customProxy != null) list.add(customProxy to "内置代理")
         } else {
             list.add(rawUrl to "直连")
-            if (customProxy != null) list.add(customProxy to "回退代理")
-            if (serverProxy != null) list.add(serverProxy to "服务端回退")
+            if (customProxy != null) list.add(customProxy to "内置代理")
+            if (serverProxy != null) list.add(serverProxy to "服务端代理")
         }
         return list.distinctBy { it.first }
     }

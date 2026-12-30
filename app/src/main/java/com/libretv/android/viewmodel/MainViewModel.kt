@@ -17,6 +17,7 @@ import com.libretv.android.data.model.SourceConfig
 import com.libretv.android.data.model.SubscriptionRef
 import com.libretv.android.data.model.VideoDetail
 import com.libretv.android.data.model.VodGroup
+import com.libretv.android.data.model.VodSourceSpeedOutcome
 import com.libretv.android.data.model.WatchHistoryItem
 import com.libretv.android.domain.VodAggregator
 import com.libretv.android.player.PlaybackEngine
@@ -98,6 +99,9 @@ data class MainUiState(
     val vodResults: List<SearchResultItem> = emptyList(),
     val selectedVodItem: SearchResultItem? = null,
     val vodSourceVariants: List<SearchResultItem> = emptyList(),
+    val vodSpeedOutcomes: Map<String, VodSourceSpeedOutcome> = emptyMap(),
+    val vodSpeedTesting: Boolean = false,
+    val vodSpeedProgress: String = "",
     val vodDetailLoading: Boolean = false,
     val vodDetailError: String? = null,
     val currentVodDetail: VideoDetail? = null,
@@ -114,6 +118,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val apiClient = app.apiClient
     private val store = app.settingsStore
     private val configSync = app.configSyncManager
+    private val vodSpeedTester = app.vodSpeedTester
 
     private val _uiState = MutableStateFlow(MainUiState(bangumiWeekday = todayWeekday()))
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -219,6 +224,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var probeJob: Job? = null
     private var vodSearchJob: Job? = null
+    private var vodSpeedJob: Job? = null
     private var initialLoaded = false
     private val triedVodVariantIds = LinkedHashSet<String>()
 
@@ -710,6 +716,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         vodSearchJob?.cancel()
+        vodSpeedJob?.cancel()
         val st = _uiState.value
         _uiState.update {
             it.copy(
@@ -718,6 +725,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 vodResults = emptyList(),
                 selectedVodItem = null,
                 vodSourceVariants = emptyList(),
+                vodSpeedOutcomes = emptyMap(),
+                vodSpeedTesting = false,
+                vodSpeedProgress = "",
                 currentVodDetail = null,
                 vodSearchStatus = "正在并行搜索 ${enabledSources.size} 个点播源...",
             )
@@ -783,8 +793,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         if (resetTriedVariants) {
             triedVodVariantIds.clear()
+            vodSpeedJob?.cancel()
         }
-        triedVodVariantIds.add("${item.sourceKey}_${item.vodId}")
+        val variantKey = "${item.sourceKey}_${item.vodId}"
+        triedVodVariantIds.add(variantKey)
         val st = _uiState.value
         val source = allVodSources.value.find { it.key == item.sourceKey }
             ?: SourceConfig(
@@ -801,56 +813,200 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             stopPlayback()
         }
         val resolvedVariants = variants ?: VodAggregator.findAlternatives(item, st.vodResults)
+        val cachedDetail = if (!resetTriedVariants) st.vodSpeedOutcomes[variantKey]?.detail else null
+
         _uiState.update {
             it.copy(
                 selectedVodItem = item,
                 vodSourceVariants = resolvedVariants,
-                vodDetailLoading = true,
+                vodSpeedOutcomes = if (resetTriedVariants) emptyMap() else it.vodSpeedOutcomes,
+                vodSpeedTesting = if (resetTriedVariants) false else it.vodSpeedTesting,
+                vodSpeedProgress = if (resetTriedVariants) "" else it.vodSpeedProgress,
+                vodDetailLoading = cachedDetail == null,
                 vodDetailError = null,
-                currentVodDetail = null,
+                currentVodDetail = cachedDetail,
                 currentEpisodeIndex = -1,
             )
         }
+
+        val onDetailReady: (VideoDetail) -> Unit = { detail ->
+            _uiState.update {
+                it.copy(vodDetailLoading = false, currentVodDetail = detail)
+            }
+            val eps = detail.normalizedEpisodes()
+            if (eps.isNotEmpty()) {
+                val saved = watchHistory.value.find {
+                    it.sourceKey == item.sourceKey && it.vodId == item.vodId
+                }
+                val targetEp = when {
+                    resumeEpisode in eps.indices -> resumeEpisode
+                    saved != null && saved.episodeIndex in eps.indices -> saved.episodeIndex
+                    else -> 0
+                }
+                val startPos = when {
+                    resumePositionMs >= 0L -> resumePositionMs
+                    saved != null && saved.episodeIndex == targetEp && saved.positionMs > 3_000L -> saved.positionMs
+                    else -> 0L
+                }
+                playVodEpisode(targetEp, startPositionMs = startPos)
+            }
+            // 打开多源影片时自动在后台静默测速，2~3秒即可直接点「选最速」
+            if (resetTriedVariants && resolvedVariants.size > 1) {
+                probeVodSources(autoSelectFastest = false, silent = true)
+            }
+        }
+
+        if (cachedDetail != null) {
+            onDetailReady(cachedDetail)
+            return
+        }
+
         viewModelScope.launch {
             apiClient.getVodDetail(item.vodId, source, st.serverConfig, st.serverVerified)
                 .onSuccess { detail ->
-                    _uiState.update {
-                        it.copy(vodDetailLoading = false, currentVodDetail = detail)
-                    }
-                    val eps = detail.normalizedEpisodes()
-                    if (eps.isNotEmpty()) {
-                        val saved = watchHistory.value.find {
-                            it.sourceKey == item.sourceKey && it.vodId == item.vodId
-                        }
-                        val targetEp = when {
-                            resumeEpisode in eps.indices -> resumeEpisode
-                            saved != null && saved.episodeIndex in eps.indices -> saved.episodeIndex
-                            else -> 0
-                        }
-                        val startPos = when {
-                            resumePositionMs >= 0L -> resumePositionMs
-                            saved != null && saved.episodeIndex == targetEp && saved.positionMs > 3_000L -> saved.positionMs
-                            else -> 0L
-                        }
-                        playVodEpisode(targetEp, startPositionMs = startPos)
-                    }
+                    onDetailReady(detail)
                 }
                 .onFailure { err ->
                     _uiState.update {
                         it.copy(vodDetailLoading = false, vodDetailError = err.message ?: "加载详情失败")
                     }
+                    // 详情本身就拉取失败时，若还有其他同名片源则自动切换或启动测速
+                    if (!tryAutoSwitchNextVodSource() && resetTriedVariants && resolvedVariants.size > 1) {
+                        probeVodSources(autoSelectFastest = false, silent = true)
+                    }
                 }
         }
     }
 
+    /** 并发测速当前影片的全部聚合片源（可手动触发，也可点击「选最速」自动测完并切换） */
+    fun probeVodSources(autoSelectFastest: Boolean = false, silent: Boolean = false) {
+        val st = _uiState.value
+        val variants = st.vodSourceVariants
+        if (variants.size <= 1) {
+            if (!silent) showToast("当前影片仅 1 个片源")
+            return
+        }
+        if (st.vodSpeedTesting && !autoSelectFastest) {
+            vodSpeedJob?.cancel()
+            _uiState.update { it.copy(vodSpeedTesting = false, vodSpeedProgress = "测速已停止") }
+            return
+        }
+
+        vodSpeedJob?.cancel()
+        val targetEpisode = st.currentEpisodeIndex.coerceAtLeast(0)
+        val preloaded = buildMap<String, VideoDetail> {
+            st.vodSpeedOutcomes.forEach { (k, v) -> v.detail?.let { put(k, it) } }
+            val activeItem = st.selectedVodItem
+            val activeDetail = st.currentVodDetail
+            if (activeItem != null && activeDetail != null) {
+                put("${activeItem.sourceKey}_${activeItem.vodId}", activeDetail)
+            }
+        }
+
+        _uiState.update {
+            it.copy(
+                vodSpeedTesting = true,
+                vodSpeedOutcomes = emptyMap(),
+                vodSpeedProgress = "测速 0/${variants.size}",
+            )
+        }
+        if (!silent) {
+            showToast(if (autoSelectFastest) "正在测速并自动选择最速片源..." else "正在测速 ${variants.size} 个片源...")
+        }
+
+        vodSpeedJob = viewModelScope.launch {
+            var doneCount = 0
+            vodSpeedTester.probeVariants(
+                variants = variants,
+                allVodSources = allVodSources.value,
+                episodeIndex = targetEpisode,
+                config = st.serverConfig,
+                serverVerified = st.serverVerified,
+                preloadedDetails = preloaded,
+            ).catch { err ->
+                _uiState.update {
+                    it.copy(vodSpeedTesting = false, vodSpeedProgress = "测速异常：${err.message}")
+                }
+            }.collect { outcome ->
+                doneCount++
+                _uiState.update { cur ->
+                    cur.copy(
+                        vodSpeedOutcomes = cur.vodSpeedOutcomes + (outcome.variantKey to outcome),
+                        vodSpeedProgress = "测速 $doneCount/${variants.size}",
+                    )
+                }
+            }
+
+            val finalOutcomes = _uiState.value.vodSpeedOutcomes
+            val okCount = finalOutcomes.values.count { it.ok }
+            val bestOutcome = finalOutcomes.values.filter { it.ok }.minByOrNull { it.rankScore() }
+            _uiState.update {
+                it.copy(
+                    vodSpeedTesting = false,
+                    vodSpeedProgress = if (bestOutcome != null) {
+                        "可用 $okCount/${variants.size} · 最速 ${bestOutcome.sourceName} (${bestOutcome.formatBadge()})"
+                    } else {
+                        "测速完成：暂无可用片源 ($okCount/${variants.size})"
+                    },
+                )
+            }
+
+            if (autoSelectFastest) {
+                if (bestOutcome != null) {
+                    val bestVariant = variants.find { "${it.sourceKey}_${it.vodId}" == bestOutcome.variantKey }
+                    if (bestVariant != null) {
+                        val cur = _uiState.value.selectedVodItem
+                        if (cur?.sourceKey == bestVariant.sourceKey && cur.vodId == bestVariant.vodId) {
+                            showToast("当前已是最速片源：${bestVariant.sourceName} (${bestOutcome.formatBadge()})")
+                        } else {
+                            switchVodSource(bestVariant, isAutoSwitch = false, customToast = "已切换最速片源：${bestVariant.sourceName} (${bestOutcome.formatBadge()})")
+                        }
+                    }
+                } else {
+                    showToast("所有片源测速均不可用，建议检查网络或开启代理")
+                }
+            }
+        }
+    }
+
+    /** 一键切换到最速片源：已有测速结果立即切换，否则自动测速后切换 */
+    fun selectFastestVodSource() {
+        val st = _uiState.value
+        val variants = st.vodSourceVariants
+        if (variants.size <= 1) {
+            showToast("当前仅 1 个片源")
+            return
+        }
+        val bestOutcome = st.vodSpeedOutcomes.values.filter { it.ok }.minByOrNull { it.rankScore() }
+        if (bestOutcome == null) {
+            probeVodSources(autoSelectFastest = true, silent = false)
+            return
+        }
+        val bestVariant = variants.find { "${it.sourceKey}_${it.vodId}" == bestOutcome.variantKey } ?: return
+        val cur = st.selectedVodItem
+        if (cur?.sourceKey == bestVariant.sourceKey && cur.vodId == bestVariant.vodId) {
+            showToast("当前已是最速片源：${bestVariant.sourceName} (${bestOutcome.formatBadge()})")
+        } else {
+            switchVodSource(
+                variant = bestVariant,
+                isAutoSwitch = false,
+                customToast = "已切换最速片源：${bestVariant.sourceName} (${bestOutcome.formatBadge()})",
+            )
+        }
+    }
+
     /** 详情页一键换源：保留当前集数与播放进度 */
-    fun switchVodSource(variant: SearchResultItem, isAutoSwitch: Boolean = false) {
+    fun switchVodSource(
+        variant: SearchResultItem,
+        isAutoSwitch: Boolean = false,
+        customToast: String? = null,
+    ) {
         val st = _uiState.value
         if (st.selectedVodItem?.sourceKey == variant.sourceKey && st.selectedVodItem.vodId == variant.vodId) return
         val keepEpisode = st.currentEpisodeIndex.coerceAtLeast(0)
         val keepPos = playbackEngine.currentPositionMs()
         showToast(
-            if (isAutoSwitch) "当前片源连接异常，已自动切换：${variant.sourceName}"
+            customToast ?: if (isAutoSwitch) "当前片源连接异常，已自动切换：${variant.sourceName}"
             else "正在切换片源：${variant.sourceName}"
         )
         openVodDetail(
@@ -862,18 +1018,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    /** 起播失败时自动切换到下一个未尝试的同名片源（避免用户卡死在失效源） */
+    /** 起播失败时优先切换到测速最快的未尝试同名片源（跳过已知失效源） */
     private fun tryAutoSwitchNextVodSource(): Boolean {
         val st = _uiState.value
         if (st.vodSourceVariants.size <= 1) return false
-        val next = st.vodSourceVariants.firstOrNull { v ->
+        val outcomes = st.vodSpeedOutcomes
+        val untried = st.vodSourceVariants.filter { v ->
             !triedVodVariantIds.contains("${v.sourceKey}_${v.vodId}")
-        } ?: return false
+        }
+        if (untried.isEmpty()) return false
+        val next = untried
+            .filter { outcomes["${it.sourceKey}_${it.vodId}"]?.ok != false }
+            .minByOrNull { outcomes["${it.sourceKey}_${it.vodId}"]?.rankScore() ?: (Long.MAX_VALUE - 1) }
+            ?: untried.first()
         switchVodSource(next, isAutoSwitch = true)
         return true
     }
 
-    /** 手动循环切换下一个同名片源（播放器报错浮层按钮） */
+    /** 手动循环切换下一个同名片源（优先按测速可用顺序切换） */
     fun cycleNextVodSource() {
         val st = _uiState.value
         val list = st.vodSourceVariants
@@ -881,14 +1043,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showToast("暂无其他同名片源可切换")
             return
         }
-        val curIdx = list.indexOfFirst {
+        val outcomes = st.vodSpeedOutcomes
+        val sorted = if (outcomes.isNotEmpty()) {
+            list.sortedBy { outcomes["${it.sourceKey}_${it.vodId}"]?.rankScore() ?: (Long.MAX_VALUE - 1) }
+        } else list
+        val curIdx = sorted.indexOfFirst {
             it.sourceKey == st.selectedVodItem?.sourceKey && it.vodId == st.selectedVodItem?.vodId
         }
-        val next = list[(curIdx + 1).coerceAtLeast(0) % list.size]
+        val next = sorted[(curIdx + 1).coerceAtLeast(0) % sorted.size]
         switchVodSource(next, isAutoSwitch = false)
     }
 
     fun closeVodDetail() {
+        vodSpeedJob?.cancel()
         if (_uiState.value.playback?.isLive == false) {
             stopPlayback()
         }
@@ -896,6 +1063,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 selectedVodItem = null,
                 vodSourceVariants = emptyList(),
+                vodSpeedOutcomes = emptyMap(),
+                vodSpeedTesting = false,
+                vodSpeedProgress = "",
                 currentVodDetail = null,
                 vodDetailError = null,
             )

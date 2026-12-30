@@ -28,9 +28,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -51,11 +54,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.libretv.android.data.model.SearchResultItem
+import com.libretv.android.data.model.VodSourceSpeedOutcome
 import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.MainDestination
 import com.libretv.android.ui.player.GlassVideoPlayer
 import com.libretv.android.ui.theme.CinemaPosterCard
-import com.libretv.android.ui.theme.GlassPillTab
 import com.libretv.android.ui.theme.GlassSegmentedControl
 import com.libretv.android.ui.theme.GlassTextField
 import com.libretv.android.ui.theme.LiquidButton
@@ -243,6 +246,7 @@ private fun VodDetailScreen(
                         onNext = if (state.currentEpisodeIndex + 1 < episodes.size) ({ vm.playVodEpisode(state.currentEpisodeIndex + 1) }) else null,
                         onSwitchRoute = { vm.cyclePlaybackRoute() },
                         onSwitchSource = if (state.vodSourceVariants.size > 1) ({ vm.cycleNextVodSource() }) else null,
+                        onSelectFastestSource = if (state.vodSourceVariants.size > 1) ({ vm.selectFastestVodSource() }) else null,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -282,10 +286,16 @@ private fun VodDetailScreen(
                     }
 
                     if (state.vodSourceVariants.size > 1) {
-                        SourceVariantStrip(
+                        SourceVariantSection(
                             variants = state.vodSourceVariants,
                             selected = item,
+                            speedOutcomes = state.vodSpeedOutcomes,
+                            isTesting = state.vodSpeedTesting,
+                            progressText = state.vodSpeedProgress,
+                            compact = true,
                             onSelect = vm::switchVodSource,
+                            onToggleProbe = { vm.probeVodSources() },
+                            onSelectFastest = { vm.selectFastestVodSource() },
                         )
                     }
 
@@ -296,19 +306,17 @@ private fun VodDetailScreen(
                     )
 
                     if (state.vodSourceVariants.size > 1) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "切换片源 (${state.vodSourceVariants.size})",
-                            color = p.textPrimary,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        SourceVariantStrip(
-                            variants = state.vodSourceVariants,
-                            selected = item,
-                            onSelect = vm::switchVodSource,
-                        )
-                    }
+                    SourceVariantSection(
+                        variants = state.vodSourceVariants,
+                        selected = item,
+                        speedOutcomes = state.vodSpeedOutcomes,
+                        isTesting = state.vodSpeedTesting,
+                        progressText = state.vodSpeedProgress,
+                        compact = false,
+                        onSelect = vm::switchVodSource,
+                        onToggleProbe = { vm.probeVodSources() },
+                        onSelectFastest = { vm.selectFastestVodSource() },
+                    )
                 }
 
                 if (state.vodDetailError != null) {
@@ -380,6 +388,7 @@ private fun VodDetailScreen(
                         onNext = if (state.currentEpisodeIndex + 1 < episodes.size) ({ vm.playVodEpisode(state.currentEpisodeIndex + 1) }) else null,
                         onSwitchRoute = { vm.cyclePlaybackRoute() },
                         onSwitchSource = if (state.vodSourceVariants.size > 1) ({ vm.cycleNextVodSource() }) else null,
+                        onSelectFastestSource = if (state.vodSourceVariants.size > 1) ({ vm.selectFastestVodSource() }) else null,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -438,19 +447,17 @@ private fun VodDetailScreen(
                 }
 
                 if (state.vodSourceVariants.size > 1) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "切换片源 (${state.vodSourceVariants.size})",
-                            color = p.textPrimary,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        SourceVariantStrip(
-                            variants = state.vodSourceVariants,
-                            selected = item,
-                            onSelect = vm::switchVodSource,
-                        )
-                    }
+                    SourceVariantSection(
+                        variants = state.vodSourceVariants,
+                        selected = item,
+                        speedOutcomes = state.vodSpeedOutcomes,
+                        isTesting = state.vodSpeedTesting,
+                        progressText = state.vodSpeedProgress,
+                        compact = false,
+                        onSelect = vm::switchVodSource,
+                        onToggleProbe = { vm.probeVodSources() },
+                        onSelectFastest = { vm.selectFastestVodSource() },
+                    )
                 }
 
                 if (state.vodDetailError != null) {
@@ -488,24 +495,177 @@ private fun VodDetailScreen(
     }
 }
 
+/** 复用的片源测速与一键选最速模块（竖屏/横屏/TV 共享） */
 @Composable
-private fun SourceVariantStrip(
+private fun SourceVariantSection(
     variants: List<SearchResultItem>,
     selected: SearchResultItem,
+    speedOutcomes: Map<String, VodSourceSpeedOutcome>,
+    isTesting: Boolean,
+    progressText: String,
+    compact: Boolean,
     onSelect: (SearchResultItem) -> Unit,
+    onToggleProbe: () -> Unit,
+    onSelectFastest: () -> Unit,
 ) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        itemsIndexed(variants, key = { idx, v -> "sv_${idx}_${v.sourceKey}_${v.vodId}" }) { _, variant ->
-            val isCurrent = variant.sourceKey == selected.sourceKey && variant.vodId == selected.vodId
-            val label = buildString {
-                append(variant.sourceName.ifBlank { variant.sourceKey })
-                variant.remarks?.takeIf { it.isNotBlank() }?.let { append(" · ${it.take(8)}") }
+    val p = LocalGlassPalette.current
+    val bestKey = remember(speedOutcomes) {
+        speedOutcomes.values.filter { it.ok }.minByOrNull { it.rankScore() }?.variantKey
+    }
+    val sortedVariants = remember(variants, speedOutcomes) {
+        if (speedOutcomes.isEmpty()) variants
+        else variants.sortedBy { v ->
+            val key = "${v.sourceKey}_${v.vodId}"
+            val out = speedOutcomes[key]
+            when {
+                out == null -> Long.MAX_VALUE - 2
+                out.ok -> out.rankScore()
+                else -> Long.MAX_VALUE
             }
-            GlassPillTab(
-                label = label,
-                selected = isCurrent,
-                onClick = { onSelect(variant) },
-            )
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "片源 (${variants.size})",
+                    color = p.textPrimary,
+                    fontSize = if (compact) 12.5.sp else 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (progressText.isNotBlank()) {
+                    Text(
+                        text = progressText,
+                        color = p.textMuted,
+                        fontSize = 10.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                LiquidGlassBox(
+                    shape = RoundedCornerShape(999.dp),
+                    selected = isTesting,
+                    subtle = !isTesting,
+                    onClick = onToggleProbe,
+                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (isTesting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(12.dp),
+                                color = p.accent,
+                                strokeWidth = 1.8.dp,
+                            )
+                            Icon(Icons.Rounded.Stop, contentDescription = "停止测速", tint = p.warning, modifier = Modifier.size(13.dp))
+                        } else {
+                            Icon(Icons.Rounded.Speed, contentDescription = "片源测速", tint = p.textSecondary, modifier = Modifier.size(13.dp))
+                        }
+                        Text(
+                            text = if (isTesting) "停止" else "测速",
+                            color = p.textPrimary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+                LiquidGlassBox(
+                    shape = RoundedCornerShape(999.dp),
+                    selected = bestKey != null,
+                    onClick = onSelectFastest,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Bolt,
+                            contentDescription = "选最速片源",
+                            tint = if (bestKey != null) p.success else p.accent,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "选最速",
+                            color = p.textPrimary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        }
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            itemsIndexed(sortedVariants, key = { idx, v -> "sv_${idx}_${v.sourceKey}_${v.vodId}" }) { _, variant ->
+                val vKey = "${variant.sourceKey}_${variant.vodId}"
+                val isCurrent = variant.sourceKey == selected.sourceKey && variant.vodId == selected.vodId
+                val outcome = speedOutcomes[vKey]
+                val isFastest = bestKey != null && bestKey == vKey
+
+                val speedColor = when {
+                    outcome == null -> p.textMuted
+                    !outcome.ok -> p.danger
+                    outcome.latencyMs <= 600 -> p.success
+                    outcome.latencyMs <= 1400 -> p.warning
+                    else -> p.textSecondary
+                }
+
+                LiquidGlassBox(
+                    shape = RoundedCornerShape(12.dp),
+                    selected = isCurrent,
+                    subtle = !isCurrent,
+                    onClick = { onSelect(variant) },
+                    focusScale = 1.03f,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (isFastest) {
+                                Icon(
+                                    Icons.Rounded.Bolt,
+                                    contentDescription = "最速",
+                                    tint = p.success,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                            Text(
+                                text = variant.sourceName.ifBlank { variant.sourceKey },
+                                color = if (outcome?.ok == false) p.textMuted else p.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = if (isCurrent || isFastest) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        val subLine = outcome?.formatBadge()
+                            ?: variant.remarks?.takeIf { it.isNotBlank() }?.take(10)
+                            ?: if (isTesting) "测速中..." else "待测速"
+                        Text(
+                            text = subLine,
+                            color = speedColor,
+                            fontSize = 10.sp,
+                            fontWeight = if (outcome != null) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
     }
 }

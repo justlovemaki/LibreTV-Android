@@ -228,6 +228,32 @@ data class VodGroup(
     val sourceCount: Int get() = variants.size
 }
 
+/** 单个点播片源的实时测速结果（含首包延迟、实测速率与预缓存详情） */
+data class VodSourceSpeedOutcome(
+    val variantKey: String,
+    val sourceName: String,
+    val ok: Boolean,
+    val latencyMs: Int = Int.MAX_VALUE,
+    val kbps: Int? = null,
+    val detail: VideoDetail? = null,
+    val error: String? = null,
+) {
+    /** 综合排序值（越小越快）：先比可用性，再综合延迟与实测吞吐量 */
+    fun rankScore(): Long {
+        if (!ok) return Long.MAX_VALUE
+        val speedBonus = (kbps ?: 0).coerceAtMost(8000) / 8 // 最高减 1000ms 等效分
+        return (latencyMs.toLong() - speedBonus).coerceAtLeast(1L)
+    }
+
+    fun formatBadge(): String {
+        if (!ok) return "不可用"
+        val speedStr = kbps?.takeIf { it > 0 }?.let { kb ->
+            if (kb >= 1024) String.format("%.1fM/s", kb / 1024f) else "${kb}K/s"
+        }
+        return if (speedStr != null) "${latencyMs}ms · $speedStr" else "${latencyMs}ms"
+    }
+}
+
 @Serializable
 data class WatchHistoryItem(
     val sourceKey: String,

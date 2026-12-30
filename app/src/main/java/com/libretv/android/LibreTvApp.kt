@@ -6,6 +6,7 @@ import coil.ImageLoaderFactory
 import com.libretv.android.data.local.SettingsStore
 import com.libretv.android.data.remote.LibreTvApiClient
 import com.libretv.android.domain.ConfigSyncManager
+import com.libretv.android.domain.VodSpeedTester
 
 class LibreTvApp : Application(), ImageLoaderFactory {
 
@@ -18,11 +19,15 @@ class LibreTvApp : Application(), ImageLoaderFactory {
     lateinit var configSyncManager: ConfigSyncManager
         private set
 
+    lateinit var vodSpeedTester: VodSpeedTester
+        private set
+
     override fun onCreate() {
         super.onCreate()
         apiClient = LibreTvApiClient()
         settingsStore = SettingsStore(this)
         configSyncManager = ConfigSyncManager(settingsStore)
+        vodSpeedTester = VodSpeedTester(apiClient)
     }
 
     override fun newImageLoader(): ImageLoader {

@@ -146,6 +146,7 @@ private fun MainRootScaffold(
                 },
                 onSwitchRoute = { vm.cyclePlaybackRoute() },
                 onSwitchSource = if (!fullscreenPlayback.isLive && state.vodSourceVariants.size > 1) ({ vm.cycleNextVodSource() }) else null,
+                onSelectFastestSource = if (!fullscreenPlayback.isLive && state.vodSourceVariants.size > 1) ({ vm.selectFastestVodSource() }) else null,
                 osdChannels = if (fullscreenPlayback.isLive) filteredChannels else emptyList(),
                 osdGroups = if (fullscreenPlayback.isLive) state.channelGroups else emptyList(),
                 currentChannelUrl = state.currentChannel?.url,

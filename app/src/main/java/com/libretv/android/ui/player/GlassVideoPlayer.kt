@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
@@ -94,6 +95,7 @@ fun GlassVideoPlayer(
     onNext: (() -> Unit)? = null,
     onSwitchRoute: (() -> Unit)? = null,
     onSwitchSource: (() -> Unit)? = null,
+    onSelectFastestSource: (() -> Unit)? = null,
     onCloseFullscreen: (() -> Unit)? = null,
     osdChannels: List<LiveChannel> = emptyList(),
     osdGroups: List<String> = emptyList(),
@@ -303,7 +305,15 @@ fun GlassVideoPlayer(
                                 Text("切换线路", fontSize = 13.sp)
                             }
                         }
-                        if (!playback.isLive && onSwitchSource != null) {
+                        if (!playback.isLive && onSelectFastestSource != null) {
+                            LiquidButton(
+                                compact = true,
+                                onClick = { onSelectFastestSource() },
+                            ) {
+                                Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text("选最速源", fontSize = 13.sp)
+                            }
+                        } else if (!playback.isLive && onSwitchSource != null) {
                             LiquidButton(
                                 compact = true,
                                 onClick = { onSwitchSource() },
@@ -399,27 +409,49 @@ fun GlassVideoPlayer(
                         }
                     }
 
-                    // 线路切换胶囊（直连 ⇄ 回退代理 ⇄ 服务端代理）
-                    val hasMultipleRoutes = playback.candidates.size > 1 && onSwitchRoute != null
-                    LiquidGlassBox(
-                        shape = RoundedCornerShape(999.dp),
-                        selected = playback.candidateIndex > 0,
-                        onClick = if (hasMultipleRoutes) onSwitchRoute else null,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    // 全屏点播一键选最速片源
+                    if (playback.isFullscreen && !playback.isLive && onSelectFastestSource != null) {
+                        LiquidGlassBox(
+                            shape = RoundedCornerShape(999.dp),
+                            onClick = onSelectFastestSource,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         ) {
-                            if (hasMultipleRoutes) {
-                                Icon(Icons.Rounded.SwapHoriz, contentDescription = "切换线路", tint = Color(0xFFBAE6FD), modifier = Modifier.size(14.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Icon(Icons.Rounded.Bolt, contentDescription = "选最速片源", tint = Color(0xFF4ADE80), modifier = Modifier.size(14.dp))
+                                Text("最速源", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
-                            Text(
-                                text = playback.routeBadge,
-                                color = Color.White,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                        }
+                    }
+
+                    // 直连时不显示「直连」文字；仅在使用内置代理或服务端代理时展示代理标签，若存在备用代理则保留切换图标
+                    val hasMultipleRoutes = playback.candidates.size > 1 && onSwitchRoute != null
+                    val isUsingProxy = playback.routeBadge.contains("代理") || playback.routeBadge.contains("服务端")
+                    if (isUsingProxy || hasMultipleRoutes) {
+                        LiquidGlassBox(
+                            shape = RoundedCornerShape(999.dp),
+                            selected = isUsingProxy,
+                            onClick = if (hasMultipleRoutes) onSwitchRoute else null,
+                            contentPadding = if (isUsingProxy) PaddingValues(horizontal = 10.dp, vertical = 5.dp) else PaddingValues(6.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (hasMultipleRoutes) {
+                                    Icon(Icons.Rounded.SwapHoriz, contentDescription = "切换线路", tint = Color(0xFFBAE6FD), modifier = Modifier.size(14.dp))
+                                }
+                                if (isUsingProxy) {
+                                    Text(
+                                        text = playback.routeBadge,
+                                        color = Color.White,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
                         }
                     }
 

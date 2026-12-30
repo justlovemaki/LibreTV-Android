@@ -29,7 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -155,25 +154,27 @@ private fun PortraitHomeLayout(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    LiquidGlassBox(
-                        shape = RoundedCornerShape(999.dp),
-                        subtle = true,
-                        onClick = { vm.selectTab(MainDestination.SETTINGS) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Icon(
-                                if (state.serverVerified) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
-                                contentDescription = null,
-                                tint = if (state.serverVerified) p.success else p.textMuted,
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Text(
-                                text = if (state.serverVerified) "云端已连" else "独立模式",
-                                color = p.textSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
+                    if (state.serverVerified) {
+                        LiquidGlassBox(
+                            shape = RoundedCornerShape(999.dp),
+                            subtle = true,
+                            onClick = { vm.selectTab(MainDestination.SETTINGS) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Icon(
+                                    Icons.Rounded.CloudDone,
+                                    contentDescription = null,
+                                    tint = p.success,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = "云端已连",
+                                    color = p.textSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
                         }
                     }
                     LiquidGlassBox(
