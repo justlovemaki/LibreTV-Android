@@ -86,13 +86,14 @@ internal val SOURCE_SEGMENTS = listOf(
 
 @Composable
 internal fun SubCategoryStrip(vm: MainViewModel, state: MainUiState) {
+    val stripPad = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
     when (state.recommendSource) {
-        "hot-list" -> LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        "hot-list" -> LazyRow(contentPadding = stripPad, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             items(HOT_LIST_TABS) { (id, label) ->
                 GlassPillTab(label = label, selected = state.hotListId == id, onClick = { vm.setHotListId(id) })
             }
         }
-        "douban" -> LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        "douban" -> LazyRow(contentPadding = stripPad, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             item {
                 GlassPillTab(
                     label = if (state.doubanType == "movie") "电影 ▾" else "剧集 ▾",
@@ -104,7 +105,7 @@ internal fun SubCategoryStrip(vm: MainViewModel, state: MainUiState) {
                 GlassPillTab(label = tag, selected = state.doubanTag == tag, onClick = { vm.setDoubanFilter(tag = tag) })
             }
         }
-        "bangumi" -> LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        "bangumi" -> LazyRow(contentPadding = stripPad, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             items(WEEKDAYS) { (day, label) ->
                 GlassPillTab(label = label, selected = state.bangumiWeekday == day, onClick = { vm.setBangumiWeekday(day) })
             }
@@ -142,7 +143,10 @@ internal fun ContinueWatchingTheaterRow(
                 }
             }
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             itemsIndexed(history.take(10), key = { idx, item -> "cw_${idx}_${item.sourceKey}_${item.vodId}" }) { _, item ->
                 ContinueWatchingTheaterCard(
                     item = item,

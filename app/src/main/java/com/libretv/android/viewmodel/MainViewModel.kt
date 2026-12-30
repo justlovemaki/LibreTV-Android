@@ -222,11 +222,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** 后台线程跨源聚合点播结果，同名不同源折叠为单卡片 */
+    /** 后台线程跨源聚合点播结果，同名不同源折叠为单卡片并按关键词精准度排序 */
     val vodGroups: StateFlow<List<VodGroup>> = _uiState
-        .map { it.vodResults }
+        .map { it.vodResults to it.vodSearchQuery }
         .distinctUntilChanged()
-        .map { VodAggregator.aggregate(it) }
+        .map { (results, kw) -> VodAggregator.aggregate(results, kw) }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -832,10 +832,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     when (chunk.type) {
                         "source" -> {
                             responded++
-                            chunk.list.forEach { item ->
+                            VodAggregator.filterRelevant(chunk.list, kw).forEach { item ->
                                 if (seen.add("${item.sourceKey}_${item.vodId}")) acc.add(item)
                             }
-                            val groupedCount = VodAggregator.aggregate(acc).size
+                            val groupedCount = VodAggregator.aggregate(acc, kw).size
                             _uiState.update {
                                 it.copy(
                                     vodResults = acc.toList(),
@@ -844,8 +844,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                         "done" -> {
-                            val finalList = chunk.list.ifEmpty { acc.toList() }
-                            val groupedCount = VodAggregator.aggregate(finalList).size
+                            val rawFinal = chunk.list.ifEmpty { acc.toList() }
+                            val finalList = VodAggregator.filterRelevant(rawFinal, kw)
+                            val groupedCount = VodAggregator.aggregate(finalList, kw).size
                             _uiState.update {
                                 it.copy(
                                     vodSearching = false,

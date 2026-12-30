@@ -283,7 +283,10 @@ internal fun SettingsSectionContent(
                     }
                     if (state.serverDefaultSubscriptions.isNotEmpty()) {
                         Text("服务端预置订阅（点击一键导入）", color = p.textSecondary, fontSize = 12.sp)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             items(state.serverDefaultSubscriptions) { sub ->
                                 GlassPillTab(
                                     label = sub.name?.takeIf { it.isNotBlank() } ?: sub.url,
@@ -460,7 +463,10 @@ internal fun SettingsSectionContent(
     }
 
     if (embedScroll) {
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+        ) {
             item { contentBlock() }
         }
     } else {

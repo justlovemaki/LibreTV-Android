@@ -193,6 +193,7 @@ internal fun LandscapeHomeScreen(
                 LazyVerticalGrid(
                     columns = gridColumns,
                     modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -207,7 +208,7 @@ internal fun LandscapeHomeScreen(
                     state = gridState,
                     columns = gridColumns,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 14.dp),
+                    contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -275,6 +276,7 @@ internal fun LandscapeHomeScreen(
             }
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().height(260.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 itemsIndexed(history, key = { idx, h -> "hm_${idx}_${h.sourceKey}_${h.vodId}" }) { _, h ->

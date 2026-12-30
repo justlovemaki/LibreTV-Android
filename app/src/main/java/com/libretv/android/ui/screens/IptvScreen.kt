@@ -211,6 +211,7 @@ fun IptvScreen(
         GlassModalDialog(title = "选择 IPTV 直播源", onDismiss = { showSourcePicker = false }) {
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().height(320.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 itemsIndexed(liveSources, key = { idx, src -> "${idx}_${src.url}" }) { _, src ->
@@ -467,9 +468,9 @@ private fun ChannelBrowserSection(
 
         // 一体化横向筛选胶囊：全部 / 收藏 / 可用 + 所有分组
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 12.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp),
-            modifier = Modifier.padding(bottom = 8.dp),
+            modifier = Modifier.padding(bottom = 4.dp),
         ) {
             item {
                 GlassPillTab(

@@ -21,6 +21,7 @@ import com.libretv.android.data.model.SourceConfig
 import com.libretv.android.data.model.SourceListPayload
 import com.libretv.android.data.model.SourcePayload
 import com.libretv.android.data.model.VideoDetail
+import com.libretv.android.domain.VodAggregator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -672,11 +673,12 @@ class LibreTvApiClient {
                             val target = "${src.url.trimEnd('/')}${sep}ac=videolist&wd=${enc(keyword)}&pg=1"
                             val raw = fetchTextWithFallback(target, config, mapOf("Accept" to "application/json"))
                             val parsed = M3uAndCmsParser.parseCmsSearchList(raw, src)
+                            val relevant = VodAggregator.filterRelevant(parsed, keyword)
                             if (config.filterAdult) {
-                                parsed.filterNot { item ->
+                                relevant.filterNot { item ->
                                     item.isAdult == true || (!item.typeName.isNullOrBlank() && adultCategoryRegex.containsMatchIn(item.typeName))
                                 }
-                            } else parsed
+                            } else relevant
                         }
                         val ms = (System.currentTimeMillis() - start).toInt()
                         if (items.isSuccess) {

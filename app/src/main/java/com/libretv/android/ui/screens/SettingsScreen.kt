@@ -152,7 +152,10 @@ fun SettingsScreen(
                 ServerStatusHeroCard(vm = vm, onOpenDialog = { showServerDialog = true })
             }
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     items(SettingsSection.entries) { sec ->
                         GlassPillTab(
                             label = sec.title,

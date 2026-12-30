@@ -195,7 +195,12 @@ fun VodScreen(
             LazyVerticalGrid(
                 columns = gridColumns,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = bottomPadding.calculateBottomPadding() + 24.dp),
+                contentPadding = PaddingValues(
+                    start = 4.dp,
+                    end = 4.dp,
+                    top = 4.dp,
+                    bottom = bottomPadding.calculateBottomPadding() + 24.dp,
+                ),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -347,6 +352,7 @@ private fun VodDetailScreen(
                             LazyVerticalGrid(
                                 columns = GridCells.Adaptive(minSize = 72.dp),
                                 modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 verticalArrangement = Arrangement.spacedBy(7.dp),
                             ) {
@@ -641,7 +647,11 @@ private fun SourceVariantSection(
         LaunchedEffect(selected.sourceKey, selected.vodId) {
             rowState.animateScrollToItem(0)
         }
-        LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(
+            state = rowState,
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             itemsIndexed(sortedVariants, key = { _, v -> "sv_${v.sourceKey}_${v.vodId}" }) { _, variant ->
                 val vKey = "${variant.sourceKey}_${variant.vodId}"
                 val isCurrent = variant.sourceKey == selected.sourceKey && variant.vodId == selected.vodId
@@ -779,6 +789,7 @@ private fun LandscapeSourceListPanel(
         LazyColumn(
             state = colState,
             modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             itemsIndexed(sortedVariants, key = { _, v -> "lsv_${v.sourceKey}_${v.vodId}" }) { _, variant ->

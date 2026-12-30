@@ -150,7 +150,10 @@ fun FullscreenChannelDrawer(
                         }
 
                         if (groups.isNotEmpty()) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 item {
                                     GlassPillTab(
                                         label = "全部",
@@ -171,6 +174,7 @@ fun FullscreenChannelDrawer(
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             itemsIndexed(shownChannels, key = { idx, ch -> "osd_${idx}_${ch.url}" }) { idx, ch ->
