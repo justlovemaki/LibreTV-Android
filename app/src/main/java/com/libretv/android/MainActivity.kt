@@ -358,8 +358,10 @@ private fun SlimGlassRail(
                 val selected = dest == current
                 val interactionSource = remember { MutableInteractionSource() }
                 val isFocused by interactionSource.collectIsFocusedAsState()
+                val selectedAndFocused = selected && isFocused
                 val bg by animateColorAsState(
                     targetValue = when {
+                        selectedAndFocused -> p.selectedFocusSurface
                         selected -> if (p.isDark) Color(0xFFF8FAFC) else p.accent
                         isFocused -> p.glassSurface
                         else -> Color.Transparent
@@ -368,6 +370,7 @@ private fun SlimGlassRail(
                 )
                 val fg by animateColorAsState(
                     targetValue = when {
+                        selectedAndFocused -> p.selectedFocusOnSurface
                         selected -> if (p.isDark) Color(0xFF07090F) else Color.White
                         else -> p.textSecondary
                     },
@@ -375,13 +378,14 @@ private fun SlimGlassRail(
                 )
 
                 val itemShape = RoundedCornerShape(16.dp)
+                val borderCol = if (selectedAndFocused) p.selectedFocusRing else p.focusRing
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(itemShape)
                         .background(bg)
                         .then(
-                            if (isFocused) Modifier.border(BorderStroke(1.8.dp, p.focusRing), itemShape)
+                            if (isFocused) Modifier.border(BorderStroke(if (selectedAndFocused) 2.dp else 1.8.dp, borderCol), itemShape)
                             else Modifier
                         )
                         .clickable(interactionSource = interactionSource, indication = null) { onSelect(dest) }

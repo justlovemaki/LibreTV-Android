@@ -451,16 +451,20 @@ fun BatchDownloadDialog(
                 } else {
                     val interaction = remember { MutableInteractionSource() }
                     val isFocused by interaction.collectIsFocusedAsState()
+                    val checkedAndFocused = checked && isFocused
                     val tileShape = RoundedCornerShape(11.dp)
                     val tileBg = when {
+                        checkedAndFocused -> p.selectedFocusSurface
                         checked -> if (p.isDark) Color(0xFFF8FAFC) else p.accent
                         else -> p.glassSurface
                     }
                     val tileFg = when {
+                        checkedAndFocused -> p.selectedFocusOnSurface
                         checked -> if (p.isDark) Color(0xFF07090F) else Color.White
                         isPlayingEp -> p.accent
                         else -> p.textPrimary
                     }
+                    val tileBorder = if (checkedAndFocused) p.selectedFocusRing else p.focusRing
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -468,7 +472,7 @@ fun BatchDownloadDialog(
                             .clip(tileShape)
                             .background(tileBg)
                             .then(
-                                if (isFocused) Modifier.border(BorderStroke(1.8.dp, p.focusRing), tileShape)
+                                if (isFocused) Modifier.border(BorderStroke(if (checkedAndFocused) 2.dp else 1.8.dp, tileBorder), tileShape)
                                 else Modifier
                             )
                             .clickable(interactionSource = interaction, indication = null) {

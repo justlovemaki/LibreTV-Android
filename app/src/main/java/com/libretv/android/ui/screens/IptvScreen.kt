@@ -707,11 +707,14 @@ private fun CleanChannelRow(
     val favInteraction = remember { MutableInteractionSource() }
     val favFocused by favInteraction.collectIsFocusedAsState()
 
+    val selectedAndFocused = selected && isFocused
     val rowBg = when {
+        selectedAndFocused -> p.selectedFocusGlass
         selected -> p.accentSoft
         isFocused -> p.glassSurface
         else -> Color.Transparent
     }
+    val rowFocusBorder = if (selectedAndFocused) p.selectedFocusRing else p.focusRing
 
     Column {
         Row(
@@ -727,7 +730,7 @@ private fun CleanChannelRow(
                     .weight(1f)
                     .clip(RoundedCornerShape(12.dp))
                     .background(rowBg)
-                    .then(if (isFocused) Modifier.border(BorderStroke(1.5.dp, p.focusRing), RoundedCornerShape(12.dp)) else Modifier)
+                    .then(if (isFocused) Modifier.border(BorderStroke(if (selectedAndFocused) 1.8.dp else 1.5.dp, rowFocusBorder), RoundedCornerShape(12.dp)) else Modifier)
                     .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
                     .padding(horizontal = 10.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,

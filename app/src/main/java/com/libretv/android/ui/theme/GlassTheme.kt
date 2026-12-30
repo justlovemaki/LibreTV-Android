@@ -110,6 +110,10 @@ data class GlassPalette(
     val accentSoft: Color,
     val onAccent: Color,
     val focusRing: Color,
+    val selectedFocusSurface: Color,
+    val selectedFocusGlass: Color,
+    val selectedFocusRing: Color,
+    val selectedFocusOnSurface: Color,
     val textPrimary: Color,
     val textSecondary: Color,
     val textMuted: Color,
@@ -134,6 +138,10 @@ val DarkGlassPalette = GlassPalette(
     accentSoft = Color(0x2860A5FA),
     onAccent = Color(0xFF050812),
     focusRing = Color(0xE6FFFFFF),
+    selectedFocusSurface = Color(0xFFD6E9FF),
+    selectedFocusGlass = Color(0x3D60A5FA),
+    selectedFocusRing = Color(0xFF7CC0FF),
+    selectedFocusOnSurface = Color(0xFF071B36),
     textPrimary = Color(0xFFF8FAFC),
     textSecondary = Color(0xFFCBD5E1),
     textMuted = Color(0xFF7C8AA5),
@@ -158,6 +166,10 @@ val LightGlassPalette = GlassPalette(
     accentSoft = Color(0x1C2563EB),
     onAccent = Color.White,
     focusRing = Color(0xFF2563EB),
+    selectedFocusSurface = Color(0xFF1D4ED8),
+    selectedFocusGlass = Color(0x2E2563EB),
+    selectedFocusRing = Color(0xFF93C5FD),
+    selectedFocusOnSurface = Color.White,
     textPrimary = Color(0xFF0F172A),
     textSecondary = Color(0xFF334155),
     textMuted = Color(0xFF64748B),
@@ -346,7 +358,9 @@ fun LiquidGlassBox(
         label = "liquidGlassScale",
     )
 
+    val selectedAndFocused = selected && isFocused && onClick != null
     val fillColor = when {
+        selectedAndFocused -> p.selectedFocusGlass
         selected -> if (p.isDark) Color(0x30FFFFFF) else p.accentSoft
         strong -> p.glassSurfaceStrong
         subtle -> p.glassSurfaceSubtle
@@ -361,10 +375,12 @@ fun LiquidGlassBox(
         else -> 6.dp
     }
     val shadowColor = when {
+        selectedAndFocused -> p.selectedFocusRing.copy(alpha = 0.45f)
         isFocused && onClick != null -> p.focusRing.copy(alpha = 0.45f)
         selected -> p.accent.copy(alpha = 0.28f)
         else -> if (p.isDark) Color(0x66000000) else Color(0x220F172A)
     }
+    val focusBorderColor = if (selectedAndFocused) p.selectedFocusRing else p.focusRing
 
     val baseMod = modifier
         .scale(scale)
@@ -377,7 +393,7 @@ fun LiquidGlassBox(
         .clip(shape)
         .background(fillColor)
         .then(
-            if (isFocused && onClick != null) Modifier.border(BorderStroke(1.8.dp, p.focusRing), shape)
+            if (isFocused && onClick != null) Modifier.border(BorderStroke(if (selectedAndFocused) 2.dp else 1.8.dp, focusBorderColor), shape)
             else Modifier
         )
 
@@ -407,8 +423,10 @@ fun GlassPillTab(
         targetValue = if (isFocused) 1.03f else 1f,
         label = "pillScale",
     )
+    val selectedAndFocused = selected && isFocused
     val bg by animateColorAsState(
         targetValue = when {
+            selectedAndFocused -> p.selectedFocusSurface
             selected -> if (p.isDark) Color(0xFFF8FAFC) else p.accent
             else -> if (p.isDark) Color(0x1CFFFFFF) else Color(0xCCFFFFFF)
         },
@@ -416,6 +434,7 @@ fun GlassPillTab(
     )
     val fg by animateColorAsState(
         targetValue = when {
+            selectedAndFocused -> p.selectedFocusOnSurface
             selected -> if (p.isDark) Color(0xFF07090F) else Color.White
             else -> p.textSecondary
         },
@@ -428,10 +447,12 @@ fun GlassPillTab(
         else -> 4.dp
     }
     val shadowColor = when {
+        selectedAndFocused -> p.selectedFocusRing.copy(alpha = 0.45f)
         isFocused -> p.focusRing.copy(alpha = 0.45f)
         selected -> if (p.isDark) Color(0x55000000) else p.accent.copy(alpha = 0.28f)
         else -> if (p.isDark) Color(0x55000000) else Color(0x1E0F172A)
     }
+    val focusBorderColor = if (selectedAndFocused) p.selectedFocusRing else p.focusRing
 
     Row(
         modifier = modifier
@@ -446,7 +467,7 @@ fun GlassPillTab(
             .clip(shape)
             .background(bg)
             .then(
-                if (isFocused) Modifier.border(BorderStroke(1.8.dp, p.focusRing), shape)
+                if (isFocused) Modifier.border(BorderStroke(if (selectedAndFocused) 2.dp else 1.8.dp, focusBorderColor), shape)
                 else Modifier
             )
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
@@ -494,11 +515,14 @@ fun GlassSegmentedControl(
                 val active = key == selectedKey
                 val interactionSource = remember { MutableInteractionSource() }
                 val isFocused by interactionSource.collectIsFocusedAsState()
+                val activeAndFocused = active && isFocused
                 val bg = when {
+                    activeAndFocused -> p.selectedFocusSurface
                     active -> if (p.isDark) Color(0xFFF8FAFC) else p.accent
                     else -> Color.Transparent
                 }
                 val fg = when {
+                    activeAndFocused -> p.selectedFocusOnSurface
                     active -> if (p.isDark) Color(0xFF07090F) else Color.White
                     else -> p.textSecondary
                 }
@@ -509,10 +533,12 @@ fun GlassSegmentedControl(
                     else -> 0.dp
                 }
                 val pillShadowColor = when {
+                    activeAndFocused -> p.selectedFocusRing.copy(alpha = 0.45f)
                     isFocused -> p.focusRing.copy(alpha = 0.40f)
                     active -> Color(0x38000000)
                     else -> Color.Transparent
                 }
+                val segBorderColor = if (activeAndFocused) p.selectedFocusRing else p.focusRing
                 Box(
                     modifier = Modifier
                         .then(if (fillWidth) Modifier.weight(1f) else Modifier)
@@ -526,7 +552,7 @@ fun GlassSegmentedControl(
                         .clip(shape)
                         .background(bg)
                         .then(
-                            if (isFocused) Modifier.border(BorderStroke(1.6.dp, p.focusRing), shape)
+                            if (isFocused) Modifier.border(BorderStroke(if (activeAndFocused) 1.8.dp else 1.6.dp, segBorderColor), shape)
                             else Modifier
                         )
                         .clickable(interactionSource = interactionSource, indication = null) { onSelect(key) }
@@ -569,15 +595,18 @@ fun LiquidButton(
         label = "liquidBtnScale",
     )
     val shape = RoundedCornerShape(999.dp)
+    val primaryAndFocused = primary && isFocused && enabled
     val bg = when {
         !enabled -> p.glassSurfaceSubtle
         danger -> Color(0x36EF4444)
+        primaryAndFocused -> p.selectedFocusSurface
         primary -> if (p.isDark) Color(0xFFF8FAFC) else p.accent
         else -> p.glassSurface
     }
     val fg = when {
         !enabled -> p.textMuted
         danger -> p.danger
+        primaryAndFocused -> p.selectedFocusOnSurface
         primary -> if (p.isDark) Color(0xFF07090F) else Color.White
         else -> p.textPrimary
     }
@@ -589,11 +618,13 @@ fun LiquidButton(
         else -> 5.dp
     }
     val shadowColor = when {
+        primaryAndFocused -> p.selectedFocusRing.copy(alpha = 0.48f)
         isFocused -> p.focusRing.copy(alpha = 0.48f)
         danger -> p.danger.copy(alpha = 0.30f)
         primary -> if (p.isDark) Color(0x55000000) else p.accent.copy(alpha = 0.30f)
         else -> if (p.isDark) Color(0x66000000) else Color(0x220F172A)
     }
+    val btnFocusRing = if (primaryAndFocused) p.selectedFocusRing else p.focusRing
 
     Row(
         modifier = modifier
@@ -608,7 +639,7 @@ fun LiquidButton(
             .clip(shape)
             .background(bg)
             .then(
-                if (isFocused && enabled) Modifier.border(BorderStroke(1.8.dp, p.focusRing), shape)
+                if (isFocused && enabled) Modifier.border(BorderStroke(if (primaryAndFocused) 2.dp else 1.8.dp, btnFocusRing), shape)
                 else Modifier
             )
             .clickable(
