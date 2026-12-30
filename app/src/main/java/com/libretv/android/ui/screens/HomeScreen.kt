@@ -708,7 +708,7 @@ private fun ContinueWatchingRow(
                                 .align(Alignment.Top)
                                 .size(16.dp)
                                 .clip(CircleShape)
-                                .clickable { vm.removeWatchHistoryItem(item.sourceKey, item.vodId) },
+                                .clickable { vm.removeWatchHistoryItem(item.sourceKey, item.vodId, item.title) },
                         )
                     }
                 }

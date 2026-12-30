@@ -148,21 +148,21 @@ class ConfigSyncManager(
             store.saveFavoriteChannels(favs)
         }
 
-        // 5. 合并观看历史（按 sourceKey + vodId 去重，保留最新记录）
+        // 5. 合并观看历史（按标准化片名去重，同名不同源合并保留最新一次观看的源与断点）
         var addedHistory = 0
         if (bundle.watchHistory.isNotEmpty()) {
             val existingHist = store.watchHistoryFlow.first()
-            val byId = LinkedHashMap<String, WatchHistoryItem>()
-            existingHist.forEach { byId["${it.sourceKey}_${it.vodId}"] = it }
+            val byFilm = LinkedHashMap<String, WatchHistoryItem>()
+            existingHist.forEach { byFilm[VodAggregator.normalizeTitle(it.title)] = it }
             bundle.watchHistory.forEach { item ->
-                val id = "${item.sourceKey}_${item.vodId}"
-                val prev = byId[id]
+                val filmKey = VodAggregator.normalizeTitle(item.title)
+                val prev = byFilm[filmKey]
                 if (prev == null || item.updatedAt > prev.updatedAt) {
                     if (prev == null) addedHistory++
-                    byId[id] = item
+                    byFilm[filmKey] = item
                 }
             }
-            store.saveWatchHistory(byId.values.sortedByDescending { it.updatedAt })
+            store.saveWatchHistory(byFilm.values.sortedByDescending { it.updatedAt })
         }
 
         // 6. 还原偏好（filterAdult / recommendSource）

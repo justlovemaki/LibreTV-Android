@@ -145,7 +145,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val favoriteChannels: StateFlow<Set<String>> = store.favoriteChannelsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
+    /** 观看历史按标准化片名去重（同名不同源自动合并，保留最后观看的源与断点进度） */
     val watchHistory: StateFlow<List<WatchHistoryItem>> = store.watchHistoryFlow
+        .map { list ->
+            list.sortedByDescending { it.updatedAt }
+                .distinctBy { VodAggregator.normalizeTitle(it.title) }
+        }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val allVodSources: StateFlow<List<SourceConfig>> = combine(
@@ -1191,8 +1196,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 positionMs = positionMs,
                 updatedAt = System.currentTimeMillis(),
             )
+            val normTitle = VodAggregator.normalizeTitle(entry.title)
             val updated = listOf(entry) + watchHistory.value.filterNot {
-                it.sourceKey == entry.sourceKey && it.vodId == entry.vodId
+                (it.sourceKey == entry.sourceKey && it.vodId == entry.vodId) ||
+                    VodAggregator.normalizeTitle(it.title) == normTitle
             }
             store.saveWatchHistory(updated)
         }
@@ -1468,11 +1475,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun removeWatchHistoryItem(sourceKey: String, vodId: String) {
+    fun removeWatchHistoryItem(sourceKey: String, vodId: String, title: String = "") {
         viewModelScope.launch {
-            store.saveWatchHistory(
-                watchHistory.value.filterNot { it.sourceKey == sourceKey && it.vodId == vodId }
-            )
+            val normTitle = title.takeIf { it.isNotBlank() }?.let { VodAggregator.normalizeTitle(it) }
+            val remaining = watchHistory.value.filterNot {
+                (it.sourceKey == sourceKey && it.vodId == vodId) ||
+                    (normTitle != null && VodAggregator.normalizeTitle(it.title) == normTitle)
+            }
+            store.saveWatchHistory(remaining)
         }
     }
 
