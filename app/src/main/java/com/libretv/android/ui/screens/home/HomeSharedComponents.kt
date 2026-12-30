@@ -285,8 +285,8 @@ private fun ContinueWatchingTheaterCard(
     // 外层容器不做整体 clickable，拆分为「左侧续播区」与「右侧独立删除按钮」两个平级焦点区，遥控器与触控都能精准点到删除！
     LiquidGlassBox(
         modifier = Modifier
-            .width(if (compact) 198.dp else 222.dp)
-            .height(if (compact) 76.dp else 94.dp)
+            .width(if (compact) 192.dp else 222.dp)
+            .height(if (compact) 68.dp else 94.dp)
             .then(
                 if (playFocused) Modifier.border(BorderStroke(1.8.dp, p.focusRing), cardShape) else Modifier
             ),

@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -72,6 +73,7 @@ import com.libretv.android.ui.theme.GlassIconButton
 import com.libretv.android.ui.theme.GlassModalDialog
 import com.libretv.android.ui.theme.GlassPillTab
 import com.libretv.android.ui.theme.GlassTextField
+import com.libretv.android.ui.theme.LiquidButton
 import com.libretv.android.ui.theme.LiquidGlassBox
 import com.libretv.android.ui.theme.LocalGlassPalette
 import com.libretv.android.viewmodel.MainViewModel
@@ -121,81 +123,97 @@ fun IptvScreen(
             )
         }
     } else {
-        // 横屏 / 平板 / TV 专属排版：左 68% 全高沉浸播放器（支持一键收起右侧抽屉看满屏）+ 右 32% 磨砂玻璃选台抽屉
+        // 横屏 / 平板 / TV 专属排版：左 62% 播放器 + 独立底部 TV 快捷栏（零按钮重叠！）+ 右 38% 选台列表
         var drawerVisible by remember { mutableStateOf(true) }
+        val p = LocalGlassPalette.current
+        val livePlayback = state.playback?.takeIf { it.isLive }
         Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = if (metrics.isTv) 18.dp else 10.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
+            Column(
                 modifier = Modifier
-                    .weight(if (drawerVisible) 1.75f else 1f)
+                    .weight(if (drawerVisible) 1.62f else 1f)
                     .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                // 纯净播放器舞台：外部绝不叠加任何浮动按钮或 EPG 条，彻底消除按钮重叠！
                 LivePlayerStage(
                     vm = vm,
-                    modifier = Modifier.fillMaxSize(),
-                    cornerRadius = 20.dp,
-                )
-                // 右上角轻量化玻璃操作组：一键全屏 + 一键隐藏/呼出右侧频道抽屉
-                Row(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .fillMaxWidth()
+                        .weight(1f),
+                    cornerRadius = 18.dp,
+                )
+
+                // 播放器正下方常驻 TV 快捷操作与 EPG 信息条（遥控器 1 键直达全屏 / 换线路 / 收起频道栏）
+                LiquidGlassBox(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    subtle = true,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
                 ) {
-                    if (state.playback?.isLive == true) {
-                        GlassIconButton(
-                            size = 36.dp,
-                            strong = true,
-                            onClick = { vm.setPlayerFullscreen(true) },
-                        ) {
-                            Icon(
-                                Icons.Rounded.Fullscreen,
-                                contentDescription = "全屏播放",
-                                tint = Color.White,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                    }
-                    GlassIconButton(
-                        size = 36.dp,
-                        strong = true,
-                        onClick = { drawerVisible = !drawerVisible },
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(
-                            if (drawerVisible) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.AutoMirrored.Rounded.MenuOpen,
-                            contentDescription = if (drawerVisible) "收起频道列表" else "展开频道列表",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-                // 底部悬浮紧凑 EPG 条（不占额外高度）
-                state.currentEpg?.current?.let { cur ->
-                    val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-                    LiquidGlassBox(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = 14.dp, bottom = 58.dp, end = 80.dp),
-                        shape = RoundedCornerShape(999.dp),
-                        strong = true,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = Color(0xFF60A5FA), modifier = Modifier.size(13.dp))
+                        val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+                        val epgCur = state.currentEpg?.current
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${cur.title} · ${fmt.format(Date(cur.start))}-${fmt.format(Date(cur.stop))}",
-                                color = Color.White,
-                                fontSize = 11.5.sp,
+                                text = state.currentChannel?.name ?: "未选择频道",
+                                color = p.textPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (epgCur != null) {
+                                    "${epgCur.title} (${fmt.format(Date(epgCur.start))}-${fmt.format(Date(epgCur.stop))})"
+                                } else {
+                                    "选好频道后按确认键或点右侧「全屏」秒进全屏"
+                                },
+                                color = if (epgCur != null) p.accent else p.textMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        if (livePlayback != null) {
+                            if (livePlayback.candidates.size > 1) {
+                                LiquidButton(
+                                    compact = true,
+                                    onClick = { vm.cyclePlaybackRoute() },
+                                ) {
+                                    Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Text("换线路", fontSize = 12.sp)
+                                }
+                            }
+                            LiquidButton(
+                                primary = true,
+                                compact = true,
+                                onClick = { vm.setPlayerFullscreen(true) },
+                            ) {
+                                Icon(Icons.Rounded.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text(if (metrics.isTv) "全屏播放" else "全屏", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        GlassIconButton(
+                            size = 36.dp,
+                            subtle = true,
+                            onClick = { drawerVisible = !drawerVisible },
+                        ) {
+                            Icon(
+                                if (drawerVisible) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.AutoMirrored.Rounded.MenuOpen,
+                                contentDescription = if (drawerVisible) "收起频道列表" else "展开频道列表",
+                                tint = p.textPrimary,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -207,7 +225,7 @@ fun IptvScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(20.dp),
                     subtle = true,
                 ) {
                     ChannelBrowserSection(
@@ -388,91 +406,152 @@ private fun ChannelBrowserSection(
     var searchOpen by remember { mutableStateOf(false) }
 
     Column(modifier = modifier) {
-        // 单行极简操作栏：源下拉胶囊 + 搜索图标 + 测活图标 + 刷新图标
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = if (compactHeader) 8.dp else 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            LiquidGlassBox(
-                modifier = Modifier.weight(1f).height(36.dp),
-                shape = RoundedCornerShape(999.dp),
-                subtle = true,
-                onClick = onOpenSourcePicker,
-                contentPadding = PaddingValues(horizontal = 12.dp),
+        // 清晰不拥挤的操作栏：横屏窄栏时分两行，避免源名称与多个按钮挤压重叠
+        if (compactHeader) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = "$activeSourceName (${filteredChannels.size})",
-                        color = p.textPrimary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(16.dp))
+                    LiquidGlassBox(
+                        modifier = Modifier.weight(1f).height(34.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        subtle = true,
+                        onClick = onOpenSourcePicker,
+                        contentPadding = PaddingValues(horizontal = 11.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "$activeSourceName (${filteredChannels.size})",
+                                color = p.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    GlassIconButton(
+                        size = 34.dp,
+                        selected = searchOpen || state.channelSearchQuery.isNotBlank(),
+                        onClick = {
+                            searchOpen = !searchOpen
+                            if (!searchOpen) vm.setChannelSearchQuery("")
+                        },
+                    ) {
+                        Icon(
+                            if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                            contentDescription = "搜索频道",
+                            tint = p.textPrimary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                    GlassIconButton(
+                        size = 34.dp,
+                        selected = state.isProbing,
+                        onClick = { vm.toggleLiveProbe() },
+                    ) {
+                        Icon(
+                            if (state.isProbing) Icons.Rounded.Stop else Icons.Rounded.NetworkCheck,
+                            contentDescription = "测活",
+                            tint = if (state.isProbing) p.warning else p.textPrimary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                    GlassIconButton(
+                        size = 34.dp,
+                        subtle = true,
+                        onClick = {
+                            liveSources.find { it.url == state.selectedLiveSourceUrl }?.let { vm.loadLiveSource(it, force = true) }
+                        },
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = p.textSecondary, modifier = Modifier.size(15.dp))
+                    }
                 }
             }
-
-            GlassIconButton(
-                size = 36.dp,
-                selected = searchOpen || state.channelSearchQuery.isNotBlank(),
-                onClick = {
-                    searchOpen = !searchOpen
-                    if (!searchOpen) vm.setChannelSearchQuery("")
-                },
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                    contentDescription = "搜索频道",
-                    tint = p.textPrimary,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
+                LiquidGlassBox(
+                    modifier = Modifier.weight(1f).height(36.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    subtle = true,
+                    onClick = onOpenSourcePicker,
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "$activeSourceName (${filteredChannels.size})",
+                            color = p.textPrimary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(16.dp))
+                    }
+                }
 
-            GlassIconButton(
-                size = 36.dp,
-                selected = state.isProbing,
-                onClick = { vm.toggleLiveProbe() },
-            ) {
-                Icon(
-                    if (state.isProbing) Icons.Rounded.Stop else Icons.Rounded.NetworkCheck,
-                    contentDescription = "测活",
-                    tint = if (state.isProbing) p.warning else p.textPrimary,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-
-            if (state.playback?.isLive == true) {
                 GlassIconButton(
                     size = 36.dp,
-                    selected = true,
-                    onClick = { vm.setPlayerFullscreen(true) },
+                    selected = searchOpen || state.channelSearchQuery.isNotBlank(),
+                    onClick = {
+                        searchOpen = !searchOpen
+                        if (!searchOpen) vm.setChannelSearchQuery("")
+                    },
                 ) {
                     Icon(
-                        Icons.Rounded.Fullscreen,
-                        contentDescription = "全屏播放",
-                        tint = p.accent,
-                        modifier = Modifier.size(18.dp),
+                        if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = "搜索频道",
+                        tint = p.textPrimary,
+                        modifier = Modifier.size(16.dp),
                     )
                 }
-            }
 
-            GlassIconButton(
-                size = 36.dp,
-                subtle = true,
-                onClick = {
-                    liveSources.find { it.url == state.selectedLiveSourceUrl }?.let { vm.loadLiveSource(it, force = true) }
-                },
-            ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = p.textSecondary, modifier = Modifier.size(16.dp))
+                GlassIconButton(
+                    size = 36.dp,
+                    selected = state.isProbing,
+                    onClick = { vm.toggleLiveProbe() },
+                ) {
+                    Icon(
+                        if (state.isProbing) Icons.Rounded.Stop else Icons.Rounded.NetworkCheck,
+                        contentDescription = "测活",
+                        tint = if (state.isProbing) p.warning else p.textPrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+
+                GlassIconButton(
+                    size = 36.dp,
+                    subtle = true,
+                    onClick = {
+                        liveSources.find { it.url == state.selectedLiveSourceUrl }?.let { vm.loadLiveSource(it, force = true) }
+                    },
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = p.textSecondary, modifier = Modifier.size(16.dp))
+                }
             }
         }
 

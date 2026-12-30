@@ -67,10 +67,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * V3 手机横屏 / 平板 / Android TV 专属首页（左右双栏影院工作台）：
- * - 左侧 40% 满幅封面自动轮播舞台（与竖屏一致支持前 5 部大片左右滑动 + 4 秒自动滚动，文字与按钮覆盖在大幅高清封面上）；
- * - 右侧 60% 独立多列海报画廊（4~5 列等宽海报网格 + 同排等高 36.dp 控件 + 自动加载更多）；
- * - TV / 平板聚焦右侧任意海报时，左侧轮播平滑联动切换预览。
+ * TV / 横屏 / 平板优先影院首页（零遮挡、零重叠、四向遥控器直达）：
+ * - 左侧 36%：满幅高清封面自动轮播舞台（纯视觉 + 触控滑动，仅底部「立即播放 / 直播」2 个焦点按钮，绝不卡遥控器）；
+ * - 右侧 64%：顶部常驻「热榜/豆瓣/新番 + 子分类」两栏（固定置顶绝不遮挡内容），下方为「继续观看 + 4~5 列海报画廊」，
+ *   遥控器上下键可自然顺滑穿梭于「顶部两栏 ↔ 继续观看 ↔ 海报墙」，继续观看绝不会被顶走或被悬浮层遮盖。
  */
 @Composable
 internal fun LandscapeHomeScreen(
@@ -82,20 +82,11 @@ internal fun LandscapeHomeScreen(
     val gridState = rememberLazyGridState()
     val shimmer = rememberGlassShimmerBrush()
     val isHotList = state.recommendSource == "hot-list"
-    val filterItemIndex = if (history.isNotEmpty()) 1 else 0
 
-    // 滚动超过热榜/子分类两栏时自动悬浮置顶
-    val showStickyFilters by remember(filterItemIndex) {
-        derivedStateOf {
-            gridState.firstVisibleItemIndex > filterItemIndex ||
-                (gridState.firstVisibleItemIndex == filterItemIndex && gridState.firstVisibleItemScrollOffset > 0)
-        }
-    }
-
-    // 在吸顶状态下切换分类时，平滑回到新分类列表首行
+    // 切换分类时平滑回到列表首部（保留继续观看可见）
     LaunchedEffect(state.recommendSource, state.hotListId, state.doubanType, state.doubanTag, state.bangumiWeekday) {
-        if (gridState.firstVisibleItemIndex > filterItemIndex) {
-            gridState.scrollToItem(filterItemIndex)
+        if (gridState.firstVisibleItemIndex > 0) {
+            gridState.scrollToItem(0)
         }
     }
 
@@ -137,7 +128,7 @@ internal fun LandscapeHomeScreen(
             .padding(horizontal = padH, vertical = padV),
         horizontalArrangement = Arrangement.spacedBy(if (metrics.isTv) 18.dp else 12.dp),
     ) {
-        // ==================== 左侧 40%：满幅高清封面自动轮播舞台 ====================
+        // ==================== 左侧 36%：满幅高清封面自动轮播舞台 ====================
         LandscapeHeroCarouselPane(
             vm = vm,
             heroItems = carouselItems,
@@ -147,25 +138,37 @@ internal fun LandscapeHomeScreen(
             isCompactHeight = metrics.isCompactHeight,
             shimmer = shimmer,
             modifier = Modifier
-                .weight(0.40f)
+                .weight(0.36f)
                 .fillMaxHeight(),
         )
 
-        // ==================== 右侧 60%：继续观看置顶 + 滚动后热榜两栏悬浮吸顶 + 海报画廊 ====================
-        Box(
+        // ==================== 右侧 64%：顶部常驻双行筛选栏 + 下方继续观看与多列海报画廊（零遮挡） ====================
+        Column(
             modifier = Modifier
-                .weight(0.60f)
+                .weight(0.64f)
                 .fillMaxHeight(),
+            verticalArrangement = Arrangement.spacedBy(if (metrics.isCompactHeight) 6.dp else 8.dp),
         ) {
+            // 1. 顶部常驻置顶：热榜/豆瓣/新番 + 刷新/搜索 + 子分类胶囊（不悬浮遮挡下方卡片，遥控器上下键直通）
+            RecommendFilterBar(
+                vm = vm,
+                state = state,
+                showSearchButton = true,
+                compact = metrics.isCompactHeight,
+                modifier = Modifier.padding(horizontal = 2.dp),
+            )
+
+            // 2. 下方独立滚动内容区：继续观看置首（不被顶上去、不被遮挡）+ 4~5 列海报墙
             LazyVerticalGrid(
                 state = gridState,
                 columns = gridColumns,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
                 contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(if (metrics.isCompactHeight) 10.dp else 12.dp),
             ) {
-                // 1. 最顶部：横向可滑动「继续观看」剧场条（不折叠、直接左右滑动选择）
                 if (history.isNotEmpty()) {
                     item(key = "lg_history_top", span = { GridItemSpan(maxLineSpan) }) {
                         ContinueWatchingTheaterRow(
@@ -176,18 +179,6 @@ internal fun LandscapeHomeScreen(
                     }
                 }
 
-                // 2. 热榜/豆瓣/新番 + 子分类双行筛选栏（滚动超过后由顶部磨砂层悬浮置顶，避免遥控器焦点竞争）
-                item(key = "lg_filters", span = { GridItemSpan(maxLineSpan) }) {
-                    RecommendFilterBar(
-                        vm = vm,
-                        state = state,
-                        showSearchButton = true,
-                        compact = metrics.isCompactHeight,
-                        modifier = Modifier.focusProperties { canFocus = !showStickyFilters },
-                    )
-                }
-
-                // 3. 海报网格主体 / 骨架屏 / 错误提示
                 if (state.recommendLoading) {
                     items(12) { PosterSkeletonCard(shimmer = shimmer) }
                 } else if (state.recommendError != null) {
@@ -235,18 +226,6 @@ internal fun LandscapeHomeScreen(
                     }
                 }
             }
-
-            // 滚动后悬浮置顶的液态磨砂玻璃双行筛选栏
-            FloatingStickyFilterOverlay(
-                visible = showStickyFilters,
-                vm = vm,
-                state = state,
-                showSearchButton = true,
-                compact = metrics.isCompactHeight,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth(),
-            )
         }
     }
 }

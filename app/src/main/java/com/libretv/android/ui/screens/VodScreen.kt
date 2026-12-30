@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SwapVert
@@ -271,35 +272,107 @@ private fun VodDetailScreen(
     val vodPlayback = state.playback?.takeIf { !it.isLive }
 
     if (metrics.isLandscapeOrWide) {
-        // 横屏 / 平板 / TV 专属详情页：左 66% 全高影院播放器 + 右 34% 磨砂玻璃选集/简介切换侧栏
+        // 横屏 / 平板 / TV 专属详情页：左 62% 纯净播放器 + 底部常驻 TV 快捷操作栏（返回 / 全屏播放 / 下一集 / 最速源，零重叠）+ 右 38% 选集/片源/简介侧栏
         var sideTab by remember { mutableStateOf("episodes") }
+        val hasMultiSources = state.vodSourceVariants.size > 1
         Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = if (metrics.isTv) 18.dp else 10.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
+            Column(
                 modifier = Modifier
-                    .weight(1.75f)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color.Black),
+                    .weight(1.62f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (state.vodDetailLoading) {
-                    CircularProgressIndicator(color = p.accent, modifier = Modifier.align(Alignment.Center))
-                } else if (vodPlayback != null) {
-                    GlassVideoPlayer(
-                        playback = vodPlayback,
-                        engine = vm.playbackEngine,
-                        onToggleFullscreen = { vm.setPlayerFullscreen(!vodPlayback.isFullscreen) },
-                        onPrev = if (vm.hasAdjacentEpisode(forward = false)) ({ vm.playAdjacentEpisode(forward = false) }) else null,
-                        onNext = if (vm.hasAdjacentEpisode(forward = true)) ({ vm.playAdjacentEpisode(forward = true) }) else null,
-                        onSwitchRoute = { vm.cyclePlaybackRoute() },
-                        onSwitchSource = if (state.vodSourceVariants.size > 1) ({ vm.cycleNextVodSource() }) else null,
-                        onSelectFastestSource = if (state.vodSourceVariants.size > 1) ({ vm.selectFastestVodSource() }) else null,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.Black),
+                ) {
+                    if (state.vodDetailLoading) {
+                        CircularProgressIndicator(color = p.accent, modifier = Modifier.align(Alignment.Center))
+                    } else if (vodPlayback != null) {
+                        GlassVideoPlayer(
+                            playback = vodPlayback,
+                            engine = vm.playbackEngine,
+                            onToggleFullscreen = { vm.setPlayerFullscreen(!vodPlayback.isFullscreen) },
+                            onPrev = if (vm.hasAdjacentEpisode(forward = false)) ({ vm.playAdjacentEpisode(forward = false) }) else null,
+                            onNext = if (vm.hasAdjacentEpisode(forward = true)) ({ vm.playAdjacentEpisode(forward = true) }) else null,
+                            onSwitchRoute = { vm.cyclePlaybackRoute() },
+                            onSwitchSource = if (hasMultiSources) ({ vm.cycleNextVodSource() }) else null,
+                            onSelectFastestSource = if (hasMultiSources) ({ vm.selectFastestVodSource() }) else null,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+
+                // 播放器正下方常驻 TV 快捷操作条（遥控器 1 步直达全屏 / 下一集 / 最速源 / 返回，绝不重叠遮挡视频）
+                LiquidGlassBox(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    subtle = true,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        GlassIconButton(size = 36.dp, subtle = true, onClick = { vm.closeVodDetail() }) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = p.textPrimary, modifier = Modifier.size(17.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = detail?.videoInfo?.title ?: item.name,
+                                color = p.textPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val curEpLabel = episodes.getOrNull(state.currentEpisodeIndex)?.name?.takeIf { it.isNotBlank() }
+                            Text(
+                                text = listOfNotNull(item.sourceName, curEpLabel).joinToString(" · "),
+                                color = p.accent,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (hasMultiSources) {
+                            LiquidButton(
+                                compact = true,
+                                onClick = { vm.selectFastestVodSource() },
+                            ) {
+                                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = p.success, modifier = Modifier.size(15.dp))
+                                Text("最速源", fontSize = 12.sp)
+                            }
+                        }
+                        if (vm.hasAdjacentEpisode(forward = true)) {
+                            LiquidButton(
+                                compact = true,
+                                onClick = { vm.playAdjacentEpisode(forward = true) },
+                            ) {
+                                Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text("下一集", fontSize = 12.sp)
+                            }
+                        }
+                        if (vodPlayback != null) {
+                            LiquidButton(
+                                primary = true,
+                                compact = true,
+                                onClick = { vm.setPlayerFullscreen(true) },
+                            ) {
+                                Icon(Icons.Rounded.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text(if (metrics.isTv) "全屏播放" else "全屏", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -307,11 +380,10 @@ private fun VodDetailScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(20.dp),
                 subtle = true,
                 contentPadding = PaddingValues(12.dp),
             ) {
-                val hasMultiSources = state.vodSourceVariants.size > 1
                 val sideOptions = remember(episodes.size, state.vodSourceVariants.size) {
                     buildList {
                         add("episodes" to "选集(${episodes.size})")
@@ -322,35 +394,6 @@ private fun VodDetailScreen(
                 if (sideTab == "sources" && !hasMultiSources) sideTab = "episodes"
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        GlassIconButton(size = 34.dp, subtle = true, onClick = { vm.closeVodDetail() }) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = p.textPrimary, modifier = Modifier.size(16.dp))
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = detail?.videoInfo?.title ?: item.name,
-                                color = p.textPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(item.sourceName, color = p.accent, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (vodPlayback != null) {
-                            GlassIconButton(
-                                size = 34.dp,
-                                selected = true,
-                                onClick = { vm.setPlayerFullscreen(true) },
-                            ) {
-                                Icon(Icons.Rounded.Fullscreen, contentDescription = "全屏播放", tint = p.accent, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-
                     GlassSegmentedControl(
                         options = sideOptions,
                         selectedKey = sideTab,
@@ -452,6 +495,7 @@ private fun VodDetailScreen(
                         playback = vodPlayback,
                         engine = vm.playbackEngine,
                         onToggleFullscreen = { vm.setPlayerFullscreen(!vodPlayback.isFullscreen) },
+                        onBack = { vm.closeVodDetail() },
                         onPrev = if (vm.hasAdjacentEpisode(forward = false)) ({ vm.playAdjacentEpisode(forward = false) }) else null,
                         onNext = if (vm.hasAdjacentEpisode(forward = true)) ({ vm.playAdjacentEpisode(forward = true) }) else null,
                         onSwitchRoute = { vm.cyclePlaybackRoute() },
@@ -459,15 +503,16 @@ private fun VodDetailScreen(
                         onSelectFastestSource = if (state.vodSourceVariants.size > 1) ({ vm.selectFastestVodSource() }) else null,
                         modifier = Modifier.fillMaxSize(),
                     )
-                }
-                LiquidGlassBox(
-                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
-                    shape = CircleShape,
-                    strong = true,
-                    onClick = { vm.closeVodDetail() },
-                    contentPadding = PaddingValues(7.dp),
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(17.dp))
+                } else {
+                    LiquidGlassBox(
+                        modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                        shape = CircleShape,
+                        strong = true,
+                        onClick = { vm.closeVodDetail() },
+                        contentPadding = PaddingValues(7.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(17.dp))
+                    }
                 }
             }
 

@@ -63,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -104,6 +105,7 @@ fun GlassVideoPlayer(
     onSwitchRoute: (() -> Unit)? = null,
     onSwitchSource: (() -> Unit)? = null,
     onSelectFastestSource: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
     onCloseFullscreen: (() -> Unit)? = null,
     osdChannels: List<LiveChannel> = emptyList(),
     osdGroups: List<String> = emptyList(),
@@ -475,15 +477,16 @@ fun GlassVideoPlayer(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (playback.isFullscreen) {
+                    val backAction = if (playback.isFullscreen) ({ latestOnCloseFullscreen() }) else onBack
+                    if (backAction != null) {
                         LiquidGlassBox(
                             shape = CircleShape,
-                            onClick = { latestOnCloseFullscreen() },
+                            onClick = backAction,
                             contentPadding = PaddingValues(8.dp),
                         ) {
                             Icon(
                                 Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "退出全屏",
+                                contentDescription = if (playback.isFullscreen) "退出全屏" else "返回",
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -643,7 +646,10 @@ fun GlassVideoPlayer(
                                     engine.seekTo(sliderPos.toLong())
                                 },
                                 valueRange = 0f..playerState.durationMs.toFloat().coerceAtLeast(1f),
-                                modifier = Modifier.weight(1f).height(24.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(24.dp)
+                                    .focusProperties { canFocus = false },
                                 colors = SliderDefaults.colors(
                                     thumbColor = palette.accent,
                                     activeTrackColor = palette.accent,
