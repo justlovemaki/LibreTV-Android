@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.libretv.android.cast.CastDevice
 import com.libretv.android.cast.CastProtocol
 import com.libretv.android.ui.screens.settings.ClipboardHelper
 import com.libretv.android.ui.theme.GlassIconButton
@@ -60,6 +63,14 @@ import com.libretv.android.ui.theme.LiquidGlassBox
 import com.libretv.android.ui.theme.LocalGlassPalette
 import com.libretv.android.viewmodel.MainViewModel
 
+private data class MergedCastGroup(
+    val groupKey: String,
+    val displayName: String,
+    val host: String,
+    val endpoints: List<CastDevice>,
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CastDialog(
     vm: MainViewModel,
@@ -71,7 +82,6 @@ fun CastDialog(
     val context = LocalContext.current
     val playback = state.playback
 
-    var selectedProtoFilter by remember { mutableStateOf<CastProtocol?>(null) }
     var showManualAdd by remember { mutableStateOf(false) }
     var manualProto by remember { mutableStateOf(CastProtocol.AIRPLAY) }
     var manualHost by remember { mutableStateOf("") }
@@ -79,9 +89,28 @@ fun CastDialog(
     var manualName by remember { mutableStateOf("") }
     var manualPin by remember { mutableStateOf("") }
 
-    val filteredDevices = remember(cast.devices, selectedProtoFilter) {
-        if (selectedProtoFilter == null) cast.devices
-        else cast.devices.filter { it.protocol == selectedProtoFilter }
+    // 按同一局域网设备 IP 合并多种协议，单台设备一张卡片，直接点击想投的协议胶囊即可投屏
+    val mergedDevices = remember(cast.devices) {
+        val byHost = LinkedHashMap<String, MutableList<CastDevice>>()
+        cast.devices.forEach { dev ->
+            val key = dev.host.trim().ifBlank { dev.id }
+            byHost.getOrPut(key) { mutableListOf() }.add(dev)
+        }
+        byHost.map { (hostKey, list) ->
+            val deduped = list
+                .sortedBy { it.protocol.ordinal }
+                .distinctBy { it.protocol }
+            val bestName = deduped
+                .firstOrNull { it.protocol == CastProtocol.DLNA || it.protocol == CastProtocol.AIRPLAY }
+                ?.friendlyName
+                ?: deduped.first().friendlyName
+            MergedCastGroup(
+                groupKey = hostKey,
+                displayName = bestName,
+                host = deduped.first().host,
+                endpoints = deduped,
+            )
+        }
     }
 
     GlassModalDialog(
@@ -175,7 +204,7 @@ fun CastDialog(
             }
         }
 
-        // 2. 协议筛选条 + 扫描与手动添加按钮
+        // 2. 扫描与手动添加栏
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -207,26 +236,8 @@ fun CastDialog(
                     onClick = { vm.refreshCastDevices() },
                 ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Text(if (cast.scanning) "扫描中" else "扫描", fontSize = 12.sp)
+                    Text(if (cast.scanning) "扫描中" else "扫描", fontSize = 12.sp, maxLines = 1, softWrap = false)
                 }
-            }
-        }
-
-        // 协议过滤胶囊
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            item {
-                GlassPillTab(label = "全部 (${cast.devices.size})", selected = selectedProtoFilter == null, onClick = { selectedProtoFilter = null })
-            }
-            items(CastProtocol.entries) { proto ->
-                val cnt = cast.devices.count { it.protocol == proto }
-                GlassPillTab(
-                    label = if (cnt > 0) "${proto.label} ($cnt)" else proto.label,
-                    selected = selectedProtoFilter == proto,
-                    onClick = { selectedProtoFilter = proto },
-                )
             }
         }
 
@@ -295,69 +306,73 @@ fun CastDialog(
             Text(cast.error ?: "", color = p.danger, fontSize = 12.sp)
         }
 
-        // 3. 已发现的多协议设备列表
-        if (filteredDevices.isNotEmpty()) {
+        // 3. 按物理设备合并展示，同设备支持的多协议直接平铺为可点击胶囊
+        if (mergedDevices.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                filteredDevices.forEach { dev ->
-                    val isCurrent = cast.connectedDevice?.id == dev.id
+                mergedDevices.forEach { group ->
+                    val connectedOnGroup = group.endpoints.any { cast.connectedDevice?.id == it.id }
                     LiquidGlassBox(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
-                        selected = isCurrent,
-                        subtle = !isCurrent,
-                        onClick = { vm.castActivePlaybackTo(dev) },
+                        selected = connectedOnGroup,
+                        subtle = !connectedOnGroup,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                Icons.Rounded.Tv,
-                                contentDescription = null,
-                                tint = if (isCurrent) p.accent else p.textSecondary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Tv,
+                                    contentDescription = null,
+                                    tint = if (connectedOnGroup) p.accent else p.textSecondary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = dev.friendlyName,
+                                        text = group.displayName,
                                         color = p.textPrimary,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false),
                                     )
+                                    if (group.host.isNotBlank()) {
+                                        Text(
+                                            text = group.host,
+                                            color = p.textMuted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                if (connectedOnGroup) {
                                     Text(
-                                        text = dev.protocol.label,
-                                        color = p.accent,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(5.dp))
-                                            .background(p.accent.copy(alpha = 0.16f))
-                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                        text = "已投屏",
+                                        color = p.success,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
                                 }
-                                Text(
-                                    text = dev.subtitle.ifBlank { "${dev.host}:${dev.port}" },
-                                    color = p.textMuted,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
                             }
-                            Text(
-                                text = if (isCurrent) "已投屏" else "投屏",
-                                color = if (isCurrent) p.success else p.accent,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+
+                            // 点击该设备支持的任意协议即可按对应协议投屏
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                group.endpoints.forEach { ep ->
+                                    val isCurrent = cast.connectedDevice?.id == ep.id
+                                    GlassPillTab(
+                                        label = if (isCurrent) "${ep.protocol.label} ✓" else "${ep.protocol.label} 投屏",
+                                        selected = isCurrent,
+                                        onClick = { vm.castActivePlaybackTo(ep) },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
