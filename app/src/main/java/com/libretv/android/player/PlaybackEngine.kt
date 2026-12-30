@@ -1,8 +1,11 @@
 package com.libretv.android.player
 
+import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -12,6 +15,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.rtmp.RtmpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -19,6 +23,8 @@ import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
 import kotlinx.coroutines.CoroutineScope
@@ -34,15 +40,21 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import java.util.concurrent.TimeUnit
 
+/** 低频结构状态：稳态播放期间零发射，避免触发整页 Compose 每秒重组导致老旧盒子掉帧 */
 data class PlaybackEngineState(
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
-    val currentPosMs: Long = 0L,
     val durationMs: Long = 0L,
     val errorMessage: String? = null,
     val speedIndex: Int = 1, // 1.0x
     val resizeModeIndex: Int = 0, // FIT
     val reconnectAttempt: Int = 0,
+)
+
+/** 独立进度流：仅在进度条可见时由叶子组件订阅，彻底隔离高频重组 */
+data class PlaybackProgress(
+    val currentPosMs: Long = 0L,
+    val durationMs: Long = 0L,
 )
 
 /**
@@ -77,7 +89,7 @@ class PlaybackEngine(
         private const val MAX_LIVE_RECONNECTS = 3
         private const val MAX_VOD_IO_RETRIES = 1
         private const val STALL_TIMEOUT_MS = 18_000L
-        private const val PROGRESS_PERSIST_INTERVAL_MS = 5_000L
+        private const val PROGRESS_PERSIST_INTERVAL_MS = 15_000L
     }
 
     /** 媒体专用 OkHttpClient：强制 HTTP/1.1 + 自动补齐 Referer/Accept + 独立短连接池 */
@@ -147,17 +159,68 @@ class PlaybackEngine(
     private val rtspTcpMediaSourceFactory: RtspMediaSource.Factory =
         RtspMediaSource.Factory().setForceUseRtpTcp(true)
 
+    /** 识别老旧/低内存电视盒子（<=2.5GB 内存或 Android 9 以下），启用轻量缓冲与防 GC 卡顿策略 */
+    private val isLowEndDevice: Boolean = run {
+        val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        val totalMem = if (am != null) {
+            am.getMemoryInfo(memInfo)
+            memInfo.totalMem
+        } else 0L
+        (am?.isLowRamDevice == true) ||
+            (totalMem in 1L..2_600_000_000L) ||
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+    }
+
     val exoPlayer: ExoPlayer = run {
-        val renderersFactory = DefaultRenderersFactory(context.applicationContext)
+        val appCtx = context.applicationContext
+        val renderersFactory = DefaultRenderersFactory(appCtx)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
-        ExoPlayer.Builder(context.applicationContext, renderersFactory)
-            .setMediaSourceFactory(defaultMediaSourceFactory)
+            .setAllowedVideoJoiningTimeMs(5_000L)
+
+        // 限制内存缓冲上限，防止老旧 1-2GB 盒子被默认 50 秒大缓冲触发频繁 ART GC 卡顿
+        val loadControl = DefaultLoadControl.Builder()
+            .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
+            .setBufferDurationsMs(
+                if (isLowEndDevice) 6_000 else 10_000,
+                if (isLowEndDevice) 15_000 else 30_000,
+                1_500,
+                3_000,
+            )
+            .setTargetBufferBytes(if (isLowEndDevice) 16 * 1024 * 1024 else 36 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(if (isLowEndDevice) 0 else 5_000, false)
             .build()
+
+        val trackSelector = DefaultTrackSelector(appCtx).apply {
+            val paramsBuilder = buildUponParameters()
+                .setTunnelingEnabled(false)
+                .setExceedRendererCapabilitiesIfNecessary(true)
+                .setExceedVideoConstraintsIfNecessary(true)
+                .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                .setAllowVideoNonSeamlessAdaptiveness(true)
+            if (isLowEndDevice) {
+                // 多码率自适应流下老盒子优先 1080p，避免 4K 软硬解吃满掉帧（单流 4K 仍可正常播放）
+                paramsBuilder.setMaxVideoSize(1920, 1080)
+            }
+            setParameters(paramsBuilder)
+        }
+
+        ExoPlayer.Builder(appCtx, renderersFactory)
+            .setMediaSourceFactory(defaultMediaSourceFactory)
+            .setLoadControl(loadControl)
+            .setTrackSelector(trackSelector)
+            .build().apply {
+                videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+            }
     }
 
     private val _state = MutableStateFlow(PlaybackEngineState())
     val state: StateFlow<PlaybackEngineState> = _state.asStateFlow()
+
+    private val _progress = MutableStateFlow(PlaybackProgress())
+    val progress: StateFlow<PlaybackProgress> = _progress.asStateFlow()
 
     private var activeUrl: String = ""
     private var activeIsLive: Boolean = false
@@ -184,6 +247,8 @@ class PlaybackEngine(
                     hasRenderedReady = true
                     vodIoRetries = 0
                     val dur = exoPlayer.duration.coerceAtLeast(0L)
+                    val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    _progress.value = PlaybackProgress(currentPosMs = pos, durationMs = dur)
                     _state.update {
                         it.copy(
                             isBuffering = false,
@@ -355,11 +420,11 @@ class PlaybackEngine(
         forcedRtspTcpAttempted = false
         forcedCompatHttpAttempted = false
         val safeStart = if (isLive) 0L else startPositionMs.coerceAtLeast(0L)
+        _progress.value = PlaybackProgress(currentPosMs = safeStart, durationMs = 0L)
         _state.update {
             it.copy(
                 errorMessage = null,
                 isBuffering = true,
-                currentPosMs = safeStart,
                 durationMs = 0L,
                 reconnectAttempt = 0,
             )
@@ -452,7 +517,10 @@ class PlaybackEngine(
         val maxDur = exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
         val target = positionMs.coerceIn(0L, maxDur)
         exoPlayer.seekTo(target)
-        _state.update { it.copy(currentPosMs = target) }
+        _progress.value = PlaybackProgress(
+            currentPosMs = target,
+            durationMs = exoPlayer.duration.coerceAtLeast(0L),
+        )
     }
 
     fun seekBy(deltaMs: Long) {
@@ -498,11 +566,11 @@ class PlaybackEngine(
         forcedCompatHttpAttempted = false
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
+        _progress.value = PlaybackProgress()
         _state.update {
             it.copy(
                 isPlaying = false,
                 isBuffering = false,
-                currentPosMs = 0L,
                 durationMs = 0L,
                 errorMessage = null,
                 reconnectAttempt = 0,
@@ -636,15 +704,18 @@ class PlaybackEngine(
         tickerJob?.cancel()
         tickerJob = scope.launch {
             while (true) {
-                if (activeUrl.isNotBlank()) {
+                if (activeUrl.isNotBlank() && exoPlayer.isPlaying) {
                     val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                     val dur = exoPlayer.duration.coerceAtLeast(0L)
-                    _state.update { it.copy(currentPosMs = pos, durationMs = dur) }
-                    if (!activeIsLive && exoPlayer.isPlaying && pos > 2_000L) {
+                    _progress.value = PlaybackProgress(currentPosMs = pos, durationMs = dur)
+                    if (dur > 0L && _state.value.durationMs != dur) {
+                        _state.update { it.copy(durationMs = dur) }
+                    }
+                    if (!activeIsLive && pos > 2_000L) {
                         persistProgressNow(force = false)
                     }
                 }
-                delay(500)
+                delay(1000)
             }
         }
     }

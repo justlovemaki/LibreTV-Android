@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -124,9 +125,15 @@ fun GlassVideoPlayer(
     val lifecycleOwner = LocalLifecycleOwner.current
     val playerState by engine.state.collectAsState()
 
-    var showControls by remember { mutableStateOf(true) }
+    var showControls by remember { mutableStateOf(!playback.isFullscreen) }
     var showChannelDrawer by remember { mutableStateOf(false) }
     var hudInteractionTick by remember { mutableIntStateOf(0) }
+
+    // TV 遥控器连续左右快进/快退专用轻量 OSD（不唤起底栏、不抢焦点、防抖一次 seek 零卡顿）
+    var tvSeekPreviewMs by remember { mutableStateOf<Long?>(null) }
+    var tvSeekDeltaSec by remember { mutableIntStateOf(0) }
+    var tvSeekTick by remember { mutableIntStateOf(0) }
+    var tvSeekPendingCommit by remember { mutableStateOf(false) }
 
     val stageFocusRequester = previewFocusRequester ?: remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
@@ -135,10 +142,35 @@ fun GlassVideoPlayer(
     val isSimpleInlinePreview = inlinePreviewMode && !playback.isFullscreen
 
     val latestPlayback by rememberUpdatedState(playback)
+    val latestPlayerState by rememberUpdatedState(playerState)
     val latestOnPrev by rememberUpdatedState(onPrev)
     val latestOnNext by rememberUpdatedState(onNext)
     val latestOnToggleFullscreen by rememberUpdatedState(onToggleFullscreen)
     val latestOnCloseFullscreen by rememberUpdatedState(onCloseFullscreen ?: onToggleFullscreen)
+
+    // 切入全屏时保持纯净影院态（不自动弹出底栏抢焦点，遥控器立刻就能左右连续快进/快退）
+    LaunchedEffect(playback.isFullscreen) {
+        if (playback.isFullscreen) {
+            showControls = false
+            tvSeekPreviewMs = null
+            tvSeekDeltaSec = 0
+            tvSeekPendingCommit = false
+        }
+    }
+
+    // TV 连续左右快进/快退：停顿 240ms 后一次性提交 seekTo（避免连按 10 次触发 10 次 HLS 重缓冲），随后平滑淡出
+    LaunchedEffect(tvSeekTick) {
+        if (tvSeekTick == 0) return@LaunchedEffect
+        delay(240)
+        val target = tvSeekPreviewMs
+        if (tvSeekPendingCommit && target != null) {
+            tvSeekPendingCommit = false
+            engine.seekTo(target)
+        }
+        delay(1200)
+        tvSeekPreviewMs = null
+        tvSeekDeltaSec = 0
+    }
 
     // 退后台 / 锁屏自动暂停并保存进度
     DisposableEffect(lifecycleOwner, engine) {
@@ -244,6 +276,11 @@ fun GlassVideoPlayer(
                         if (!latestPlayback.isFullscreen) {
                             // 小窗聚焦时按确认键：一键极速全屏！
                             latestOnToggleFullscreen()
+                        } else if (tvSeekPendingCommit && tvSeekPreviewMs != null) {
+                            // 正在快进预览时按确认键：立即执行跳转，不弹出控制栏
+                            val target = tvSeekPreviewMs!!
+                            tvSeekPendingCommit = false
+                            engine.seekTo(target)
                         } else {
                             // 全屏纯播放态按确认键：呼出控制栏（并自动聚焦播放/暂停）
                             showControls = true
@@ -276,17 +313,33 @@ fun GlassVideoPlayer(
                             showChannelDrawer = true
                             true
                         } else if (latestPlayback.isFullscreen && !latestPlayback.isLive) {
-                            engine.seekBy(-10_000L)
-                            showControls = true
-                            hudInteractionTick++
+                            val stepSec = if (keyEvent.nativeKeyEvent.repeatCount >= 6) 15 else 10
+                            val dur = latestPlayerState.durationMs
+                            if (dur > 0L) {
+                                val base = tvSeekPreviewMs ?: engine.currentPositionMs()
+                                tvSeekPreviewMs = (base - stepSec * 1000L).coerceIn(0L, dur)
+                                tvSeekPendingCommit = true
+                            } else {
+                                engine.seekBy(-stepSec * 1000L)
+                            }
+                            tvSeekDeltaSec -= stepSec
+                            tvSeekTick++
                             true
                         } else false
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
                         if (latestPlayback.isFullscreen && !latestPlayback.isLive) {
-                            engine.seekBy(10_000L)
-                            showControls = true
-                            hudInteractionTick++
+                            val stepSec = if (keyEvent.nativeKeyEvent.repeatCount >= 6) 15 else 10
+                            val dur = latestPlayerState.durationMs
+                            if (dur > 0L) {
+                                val base = tvSeekPreviewMs ?: engine.currentPositionMs()
+                                tvSeekPreviewMs = (base + stepSec * 1000L).coerceIn(0L, dur)
+                                tvSeekPendingCommit = true
+                            } else {
+                                engine.seekBy(stepSec * 1000L)
+                            }
+                            tvSeekDeltaSec += stepSec
+                            tvSeekTick++
                             true
                         } else if (latestPlayback.isFullscreen && latestPlayback.isLive) {
                             showControls = true
@@ -298,14 +351,19 @@ fun GlassVideoPlayer(
                 }
             },
     ) {
-        // 共享 ExoPlayer Surface（切全屏只解绑旧视图、绑定新视图，不销毁播放器）
+        // 共享 ExoPlayer Surface（切全屏只解绑旧视图、绑定新视图，不销毁播放器；禁用内置控件与焦点争夺）
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     player = engine.exoPlayer
                     useController = false
+                    controllerAutoShow = false
+                    useArtwork = false
                     keepScreenOn = true
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    setShutterBackgroundColor(android.graphics.Color.BLACK)
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -378,7 +436,7 @@ fun GlassVideoPlayer(
             PlayerGestureOverlay(
                 isLive = playback.isLive,
                 isPlaying = playerState.isPlaying,
-                currentPosMs = playerState.currentPosMs,
+                getCurrentPosMs = { engine.currentPositionMs() },
                 durationMs = playerState.durationMs,
                 onSingleTap = {
                     if (showChannelDrawer) showChannelDrawer = false
@@ -713,39 +771,11 @@ fun GlassVideoPlayer(
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
                     if (!playback.isLive && playerState.durationMs > 0L) {
-                        var isSeeking by remember { mutableStateOf(false) }
-                        var sliderPos by remember(playerState.currentPosMs) {
-                            mutableFloatStateOf(playerState.currentPosMs.toFloat())
-                        }
-                        val displayPos = if (isSeeking) sliderPos.toLong() else playerState.currentPosMs
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(formatPlayerTime(displayPos), color = Color.White, fontSize = 11.sp)
-                            Slider(
-                                value = displayPos.toFloat().coerceIn(0f, playerState.durationMs.toFloat().coerceAtLeast(1f)),
-                                onValueChange = {
-                                    isSeeking = true
-                                    sliderPos = it
-                                },
-                                onValueChangeFinished = {
-                                    isSeeking = false
-                                    engine.seekTo(sliderPos.toLong())
-                                },
-                                valueRange = 0f..playerState.durationMs.toFloat().coerceAtLeast(1f),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(24.dp)
-                                    .focusProperties { canFocus = false },
-                                colors = SliderDefaults.colors(
-                                    thumbColor = palette.accent,
-                                    activeTrackColor = palette.accent,
-                                    inactiveTrackColor = Color(0x55FFFFFF),
-                                ),
-                            )
-                            Text(formatPlayerTime(playerState.durationMs), color = Color(0xFFCBD5E1), fontSize = 11.sp)
-                        }
+                        VodProgressSliderRow(
+                            engine = engine,
+                            durationMs = playerState.durationMs,
+                            accentColor = palette.accent,
+                        )
                         Spacer(modifier = Modifier.height(4.dp))
                     }
 
@@ -847,6 +877,82 @@ fun GlassVideoPlayer(
             }
         }
 
+        // TV 遥控器连续左右快进/快退专属轻量悬浮进度条（不可聚焦、不弹底栏、丝滑连按快进）
+        AnimatedVisibility(
+            visible = playback.isFullscreen && !playback.isLive && !showControls && !showChannelDrawer && (tvSeekPreviewMs != null || tvSeekDeltaSec != 0),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 36.dp, vertical = 24.dp),
+        ) {
+            val dur = playerState.durationMs.coerceAtLeast(1L)
+            val targetMs = (tvSeekPreviewMs ?: engine.currentPositionMs()).coerceIn(0L, dur)
+            val fraction = if (playerState.durationMs > 0L) (targetMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+            val isForward = tvSeekDeltaSec >= 0
+            val deltaLabel = if (isForward) "+${tvSeekDeltaSec}s" else "${tvSeekDeltaSec}s"
+
+            LiquidGlassBox(
+                modifier = Modifier
+                    .fillMaxWidth(0.76f)
+                    .focusProperties { canFocus = false },
+                shape = RoundedCornerShape(18.dp),
+                strong = true,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                if (isForward) Icons.Rounded.Forward10 else Icons.Rounded.Replay10,
+                                contentDescription = null,
+                                tint = palette.accent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = if (isForward) "快进 $deltaLabel" else "后退 $deltaLabel",
+                                color = Color.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        if (playerState.durationMs > 0L) {
+                            Text(
+                                text = "${formatPlayerTime(targetMs)} / ${formatPlayerTime(playerState.durationMs)}",
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                    if (playerState.durationMs > 0L) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0x33FFFFFF)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(fraction)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(palette.accent),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // 全屏直播悬浮选台抽屉（OSD）
         if (canOpenOsd) {
             FullscreenChannelDrawer(
@@ -858,5 +964,49 @@ fun GlassVideoPlayer(
                 onDismiss = { showChannelDrawer = false },
             )
         }
+    }
+}
+
+/** 独立叶子进度条组件：仅在控制栏展开时订阅 1Hz 进度流，彻底隔离播放期间的主界面重组 */
+@Composable
+private fun VodProgressSliderRow(
+    engine: PlaybackEngine,
+    durationMs: Long,
+    accentColor: Color,
+) {
+    val progress by engine.progress.collectAsState()
+    val effectiveDur = (progress.durationMs.takeIf { it > 0L } ?: durationMs).coerceAtLeast(1L)
+    var isSeeking by remember { mutableStateOf(false) }
+    var sliderPos by remember(progress.currentPosMs) {
+        mutableFloatStateOf(progress.currentPosMs.toFloat())
+    }
+    val displayPos = if (isSeeking) sliderPos.toLong() else progress.currentPosMs
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(formatPlayerTime(displayPos), color = Color.White, fontSize = 11.sp)
+        Slider(
+            value = displayPos.toFloat().coerceIn(0f, effectiveDur.toFloat()),
+            onValueChange = {
+                isSeeking = true
+                sliderPos = it
+            },
+            onValueChangeFinished = {
+                isSeeking = false
+                engine.seekTo(sliderPos.toLong())
+            },
+            valueRange = 0f..effectiveDur.toFloat(),
+            modifier = Modifier
+                .weight(1f)
+                .height(24.dp)
+                .focusProperties { canFocus = false },
+            colors = SliderDefaults.colors(
+                thumbColor = accentColor,
+                activeTrackColor = accentColor,
+                inactiveTrackColor = Color(0x55FFFFFF),
+            ),
+        )
+        Text(formatPlayerTime(effectiveDur), color = Color(0xFFCBD5E1), fontSize = 11.sp)
     }
 }

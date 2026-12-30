@@ -68,7 +68,7 @@ private data class GestureHudFeedback(
 fun PlayerGestureOverlay(
     isLive: Boolean,
     isPlaying: Boolean,
-    currentPosMs: Long,
+    getCurrentPosMs: () -> Long,
     durationMs: Long,
     onSingleTap: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -84,7 +84,7 @@ fun PlayerGestureOverlay(
 
     val latestIsLive by rememberUpdatedState(isLive)
     val latestIsPlaying by rememberUpdatedState(isPlaying)
-    val latestPos by rememberUpdatedState(currentPosMs)
+    val latestGetPos by rememberUpdatedState(getCurrentPosMs)
     val latestDur by rememberUpdatedState(durationMs)
     val latestSingleTap by rememberUpdatedState(onSingleTap)
     val latestTogglePlay by rememberUpdatedState(onTogglePlayPause)
@@ -142,8 +142,9 @@ fun PlayerGestureOverlay(
                         dragMode = DragMode.NONE
                         accumDx = 0f
                         accumDy = 0f
-                        startSeekPos = latestPos
-                        previewSeekPos = latestPos
+                        val curPos = latestGetPos()
+                        startSeekPos = curPos
+                        previewSeekPos = curPos
 
                         val curBright = activity?.window?.attributes?.screenBrightness ?: -1f
                         startBrightness = if (curBright in 0f..1f) curBright else 0.5f
