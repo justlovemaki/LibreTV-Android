@@ -8,8 +8,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -46,12 +45,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,141 +60,80 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.PlaybackParameters
-import androidx.media3.common.Player
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.libretv.android.data.model.LiveChannel
+import com.libretv.android.player.PlaybackEngine
 import com.libretv.android.ui.theme.LiquidButton
 import com.libretv.android.ui.theme.LiquidGlassBox
 import com.libretv.android.ui.theme.LocalGlassPalette
 import com.libretv.android.viewmodel.ActivePlayback
 import kotlinx.coroutines.delay
-import okhttp3.OkHttpClient
 
+/**
+ * 液态玻璃视频播放器呈现层：
+ * - 复用共享 [PlaybackEngine]，全屏/横竖屏切换零重建、零进度丢失；
+ * - 自动监听 Lifecycle ON_PAUSE 退后台暂停；
+ * - 组合 [PlayerGestureOverlay]（手机手势）与 [FullscreenChannelDrawer]（全屏直播选台 OSD）。
+ */
 @OptIn(UnstableApi::class)
 @Composable
 fun GlassVideoPlayer(
     playback: ActivePlayback,
-    okHttpClient: OkHttpClient,
+    engine: PlaybackEngine,
     onToggleFullscreen: () -> Unit,
     onPrev: (() -> Unit)? = null,
     onNext: (() -> Unit)? = null,
-    onEnded: (() -> Unit)? = null,
-    onAutoFallback: (() -> Boolean)? = null,
     onSwitchRoute: (() -> Unit)? = null,
     onCloseFullscreen: (() -> Unit)? = null,
+    osdChannels: List<LiveChannel> = emptyList(),
+    osdGroups: List<String> = emptyList(),
+    currentChannelUrl: String? = null,
+    onSelectChannel: ((LiveChannel) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
     val palette = LocalGlassPalette.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val playerState by engine.state.collectAsState()
 
     var showControls by remember { mutableStateOf(true) }
-    var isPlaying by remember { mutableStateOf(true) }
-    var isBuffering by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var currentPos by remember { mutableLongStateOf(0L) }
-    var duration by remember { mutableLongStateOf(0L) }
-    var speedIndex by remember { mutableIntStateOf(1) } // 1.0x
-    var resizeModeIndex by remember { mutableIntStateOf(0) } // FIT
+    var showChannelDrawer by remember { mutableStateOf(false) }
 
-    val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
-    val resizeModes = listOf(
-        AspectRatioFrameLayout.RESIZE_MODE_FIT to "适应",
-        AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "填充",
-        AspectRatioFrameLayout.RESIZE_MODE_FILL to "拉伸",
-    )
+    val latestPlayback by rememberUpdatedState(playback)
+    val latestOnPrev by rememberUpdatedState(onPrev)
+    val latestOnNext by rememberUpdatedState(onNext)
+    val latestOnCloseFullscreen by rememberUpdatedState(onCloseFullscreen ?: onToggleFullscreen)
 
-    val exoPlayer = remember(context) {
-        val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
-            .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-            .build()
-            .apply {
-                playWhenReady = true
-            }
-    }
-
-    // Load new stream whenever playableUrl changes
-    LaunchedEffect(playback.playableUrl) {
-        errorMessage = null
-        isBuffering = true
-        currentPos = 0L
-        duration = 0L
-        val mediaItem = MediaItem.fromUri(playback.playableUrl)
-        exoPlayer.setMediaItem(mediaItem)
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
-    }
-
-    // Listen to ExoPlayer events
-    DisposableEffect(exoPlayer) {
-        val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                isBuffering = state == Player.STATE_BUFFERING
-                if (state == Player.STATE_READY) {
-                    errorMessage = null
-                    duration = exoPlayer.duration.coerceAtLeast(0L)
-                } else if (state == Player.STATE_ENDED) {
-                    if (playback.isLive) {
-                        // 直播断流自动重连
-                        exoPlayer.prepare()
-                        exoPlayer.playWhenReady = true
-                    } else {
-                        onEnded?.invoke()
-                    }
-                }
-            }
-
-            override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                if (onAutoFallback?.invoke() == true) {
-                    isBuffering = true
-                    errorMessage = null
-                    return
-                }
-                isBuffering = false
-                errorMessage = "播放出错：${error.errorCodeName}（${error.localizedMessage ?: "流地址不可达"}）"
+    // 退后台 / 锁屏自动暂停并保存进度
+    DisposableEffect(lifecycleOwner, engine) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                engine.pauseForBackground()
             }
         }
-        exoPlayer.addListener(listener)
-        onDispose {
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
-        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Position ticker
-    LaunchedEffect(exoPlayer, playback.playableUrl) {
-        while (true) {
-            currentPos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            duration = exoPlayer.duration.coerceAtLeast(0L)
-            delay(500)
-        }
-    }
-
-    // Auto-hide controls after 4 seconds while playing
-    LaunchedEffect(showControls, isPlaying) {
-        if (showControls && isPlaying) {
+    // 播放时自动隐藏顶/底控制栏
+    LaunchedEffect(showControls, playerState.isPlaying, showChannelDrawer) {
+        if (showControls && playerState.isPlaying && !showChannelDrawer) {
             delay(4200)
             showControls = false
         }
     }
+
+    val resizeMode = PlaybackEngine.RESIZE_MODES[playerState.resizeModeIndex]
+    val currentSpeed = PlaybackEngine.PLAYBACK_SPEEDS[playerState.speedIndex]
+    val canOpenOsd = playback.isFullscreen && playback.isLive && osdChannels.isNotEmpty() && onSelectChannel != null
 
     Box(
         modifier = modifier
@@ -204,60 +142,68 @@ fun GlassVideoPlayer(
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (keyEvent.nativeKeyEvent.keyCode) {
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                        if (!showControls) {
-                            showControls = true
-                        } else {
-                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                        }
+                        if (showChannelDrawer) return@onPreviewKeyEvent false
+                        if (!showControls) showControls = true else engine.togglePlayPause()
                         true
                     }
+                    KeyEvent.KEYCODE_MENU -> {
+                        if (canOpenOsd) {
+                            showChannelDrawer = !showChannelDrawer
+                            true
+                        } else false
+                    }
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
-                        if (playback.isFullscreen && playback.isLive && onPrev != null) {
-                            onPrev()
+                        if (showChannelDrawer) return@onPreviewKeyEvent false
+                        if (latestPlayback.isFullscreen && latestPlayback.isLive && latestOnPrev != null) {
+                            latestOnPrev?.invoke()
                             true
                         } else false
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                        if (playback.isFullscreen && playback.isLive && onNext != null) {
-                            onNext()
+                        if (showChannelDrawer) return@onPreviewKeyEvent false
+                        if (latestPlayback.isFullscreen && latestPlayback.isLive && latestOnNext != null) {
+                            latestOnNext?.invoke()
                             true
                         } else false
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (playback.isFullscreen && !playback.isLive && !showControls) {
-                            exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                        if (showChannelDrawer) return@onPreviewKeyEvent false
+                        if (latestPlayback.isFullscreen && latestPlayback.isLive && canOpenOsd && !showControls) {
+                            showChannelDrawer = true
+                            true
+                        } else if (latestPlayback.isFullscreen && !latestPlayback.isLive && !showControls) {
+                            engine.seekBy(-10_000L)
                             showControls = true
                             true
                         } else false
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (playback.isFullscreen && !playback.isLive && !showControls) {
-                            exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L)
+                        if (showChannelDrawer) return@onPreviewKeyEvent false
+                        if (latestPlayback.isFullscreen && !latestPlayback.isLive && !showControls) {
+                            engine.seekBy(10_000L)
                             showControls = true
                             true
                         } else false
                     }
                     KeyEvent.KEYCODE_BACK -> {
-                        if (playback.isFullscreen) {
-                            (onCloseFullscreen ?: onToggleFullscreen)()
+                        if (showChannelDrawer) {
+                            showChannelDrawer = false
+                            true
+                        } else if (latestPlayback.isFullscreen) {
+                            latestOnCloseFullscreen()
                             true
                         } else false
                     }
                     else -> false
                 }
-            }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) {
-                showControls = !showControls
-            }
+            },
     ) {
+        // 共享 ExoPlayer Surface（切全屏只解绑旧视图、绑定新视图，不销毁播放器）
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 PlayerView(ctx).apply {
-                    player = exoPlayer
+                    player = engine.exoPlayer
                     useController = false
                     keepScreenOn = true
                     layoutParams = FrameLayout.LayoutParams(
@@ -267,29 +213,61 @@ fun GlassVideoPlayer(
                 }
             },
             update = { view ->
-                view.player = exoPlayer
-                view.resizeMode = resizeModes[resizeModeIndex].first
+                if (view.player !== engine.exoPlayer) {
+                    view.player = engine.exoPlayer
+                }
+                view.resizeMode = resizeMode.first
+            },
+            onRelease = { view ->
+                view.player = null
             },
         )
 
-        // Buffering indicator
-        if (isBuffering && errorMessage == null) {
+        // 手机/平板手势层（单击、双击快进/暂停、横滑进度、左滑亮度、右滑音量）
+        PlayerGestureOverlay(
+            isLive = playback.isLive,
+            isPlaying = playerState.isPlaying,
+            currentPosMs = playerState.currentPosMs,
+            durationMs = playerState.durationMs,
+            onSingleTap = {
+                if (showChannelDrawer) showChannelDrawer = false
+                else showControls = !showControls
+            },
+            onTogglePlayPause = { engine.togglePlayPause() },
+            onSeekTo = { engine.seekTo(it) },
+            onSeekBy = { engine.seekBy(it) },
+        )
+
+        // Buffering / Reconnect indicator
+        if (playerState.isBuffering && playerState.errorMessage == null) {
             LiquidGlassBox(
                 modifier = Modifier.align(Alignment.Center),
-                shape = CircleShape,
+                shape = RoundedCornerShape(999.dp),
                 strong = true,
-                contentPadding = PaddingValues(14.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(28.dp),
-                    color = palette.accent,
-                    strokeWidth = 3.dp,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = palette.accent,
+                        strokeWidth = 2.6.dp,
+                    )
+                    if (playerState.reconnectAttempt > 0) {
+                        Text(
+                            text = "断流重连中 (${playerState.reconnectAttempt}/3)...",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
             }
         }
 
-        // Error overlay with quick retry
-        if (errorMessage != null) {
+        // Error overlay with quick retry & route switch
+        if (playerState.errorMessage != null) {
             LiquidGlassBox(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -302,7 +280,7 @@ fun GlassVideoPlayer(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = errorMessage ?: "播放失败",
+                        text = playerState.errorMessage ?: "播放失败",
                         color = Color(0xFFFCA5A5),
                         fontSize = 13.sp,
                     )
@@ -310,12 +288,7 @@ fun GlassVideoPlayer(
                         LiquidButton(
                             primary = true,
                             compact = true,
-                            onClick = {
-                                errorMessage = null
-                                isBuffering = true
-                                exoPlayer.prepare()
-                                exoPlayer.playWhenReady = true
-                            },
+                            onClick = { engine.retry() },
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Text("重新连接", fontSize = 13.sp)
@@ -323,11 +296,7 @@ fun GlassVideoPlayer(
                         if (onSwitchRoute != null && playback.candidates.size > 1) {
                             LiquidButton(
                                 compact = true,
-                                onClick = {
-                                    errorMessage = null
-                                    isBuffering = true
-                                    onSwitchRoute()
-                                },
+                                onClick = { onSwitchRoute() },
                             ) {
                                 Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Text("切换线路", fontSize = 13.sp)
@@ -340,7 +309,7 @@ fun GlassVideoPlayer(
 
         // Glass Overlay Controls
         AnimatedVisibility(
-            visible = showControls,
+            visible = showControls && !showChannelDrawer,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
@@ -371,7 +340,7 @@ fun GlassVideoPlayer(
                     if (playback.isFullscreen) {
                         LiquidGlassBox(
                             shape = CircleShape,
-                            onClick = { (onCloseFullscreen ?: onToggleFullscreen)() },
+                            onClick = { latestOnCloseFullscreen() },
                             contentPadding = PaddingValues(8.dp),
                         ) {
                             Icon(
@@ -403,7 +372,24 @@ fun GlassVideoPlayer(
                         }
                     }
 
-                    // 可点击切换线路胶囊（直连 ⇄ 回退代理 ⇄ 服务端代理）
+                    // 全屏直播悬浮选台抽屉按钮
+                    if (canOpenOsd) {
+                        LiquidGlassBox(
+                            shape = RoundedCornerShape(999.dp),
+                            onClick = { showChannelDrawer = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.List, contentDescription = "频道列表", tint = Color.White, modifier = Modifier.size(14.dp))
+                                Text("频道", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+
+                    // 线路切换胶囊（直连 ⇄ 回退代理 ⇄ 服务端代理）
                     val hasMultipleRoutes = playback.candidates.size > 1 && onSwitchRoute != null
                     LiquidGlassBox(
                         shape = RoundedCornerShape(999.dp),
@@ -430,27 +416,24 @@ fun GlassVideoPlayer(
                     if (!playback.isLive) {
                         LiquidGlassBox(
                             shape = RoundedCornerShape(999.dp),
-                            onClick = {
-                                speedIndex = (speedIndex + 1) % speeds.size
-                                exoPlayer.playbackParameters = PlaybackParameters(speeds[speedIndex])
-                            },
+                            onClick = { engine.cycleSpeed() },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Icon(Icons.Rounded.Speed, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                                Text("${speeds[speedIndex]}x", color = Color.White, fontSize = 12.sp)
+                                Text("${currentSpeed}x", color = Color.White, fontSize = 12.sp)
                             }
                         }
                     }
 
                     LiquidGlassBox(
                         shape = RoundedCornerShape(999.dp),
-                        onClick = { resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size },
+                        onClick = { engine.cycleResizeMode() },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                            Text(resizeModes[resizeModeIndex].second, color = Color.White, fontSize = 12.sp)
+                            Text(resizeMode.second, color = Color.White, fontSize = 12.sp)
                         }
                     }
                 }
@@ -462,18 +445,28 @@ fun GlassVideoPlayer(
                         .align(Alignment.BottomCenter)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
-                    if (!playback.isLive && duration > 0L) {
-                        var sliderPos by remember(currentPos) { mutableFloatStateOf(currentPos.toFloat()) }
+                    if (!playback.isLive && playerState.durationMs > 0L) {
+                        var isSeeking by remember { mutableStateOf(false) }
+                        var sliderPos by remember(playerState.currentPosMs) {
+                            mutableFloatStateOf(playerState.currentPosMs.toFloat())
+                        }
+                        val displayPos = if (isSeeking) sliderPos.toLong() else playerState.currentPosMs
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(formatDuration(currentPos), color = Color.White, fontSize = 11.sp)
+                            Text(formatPlayerTime(displayPos), color = Color.White, fontSize = 11.sp)
                             Slider(
-                                value = sliderPos.coerceIn(0f, duration.toFloat().coerceAtLeast(1f)),
-                                onValueChange = { sliderPos = it },
-                                onValueChangeFinished = { exoPlayer.seekTo(sliderPos.toLong()) },
-                                valueRange = 0f..duration.toFloat().coerceAtLeast(1f),
+                                value = displayPos.toFloat().coerceIn(0f, playerState.durationMs.toFloat().coerceAtLeast(1f)),
+                                onValueChange = {
+                                    isSeeking = true
+                                    sliderPos = it
+                                },
+                                onValueChangeFinished = {
+                                    isSeeking = false
+                                    engine.seekTo(sliderPos.toLong())
+                                },
+                                valueRange = 0f..playerState.durationMs.toFloat().coerceAtLeast(1f),
                                 modifier = Modifier.weight(1f).height(24.dp),
                                 colors = SliderDefaults.colors(
                                     thumbColor = palette.accent,
@@ -481,7 +474,7 @@ fun GlassVideoPlayer(
                                     inactiveTrackColor = Color(0x55FFFFFF),
                                 ),
                             )
-                            Text(formatDuration(duration), color = Color(0xFFCBD5E1), fontSize = 11.sp)
+                            Text(formatPlayerTime(playerState.durationMs), color = Color(0xFFCBD5E1), fontSize = 11.sp)
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                     }
@@ -507,7 +500,7 @@ fun GlassVideoPlayer(
                             if (!playback.isLive) {
                                 LiquidGlassBox(
                                     shape = CircleShape,
-                                    onClick = { exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) },
+                                    onClick = { engine.seekBy(-10_000L) },
                                     contentPadding = PaddingValues(8.dp),
                                 ) {
                                     Icon(Icons.Rounded.Replay10, contentDescription = "后退10秒", tint = Color.White, modifier = Modifier.size(18.dp))
@@ -516,12 +509,12 @@ fun GlassVideoPlayer(
                             LiquidGlassBox(
                                 shape = CircleShape,
                                 selected = true,
-                                onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() },
+                                onClick = { engine.togglePlayPause() },
                                 contentPadding = PaddingValues(10.dp),
                             ) {
                                 Icon(
-                                    if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (isPlaying) "暂停" else "播放",
+                                    if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (playerState.isPlaying) "暂停" else "播放",
                                     tint = Color.White,
                                     modifier = Modifier.size(22.dp),
                                 )
@@ -529,7 +522,7 @@ fun GlassVideoPlayer(
                             if (!playback.isLive) {
                                 LiquidGlassBox(
                                     shape = CircleShape,
-                                    onClick = { exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L) },
+                                    onClick = { engine.seekBy(10_000L) },
                                     contentPadding = PaddingValues(8.dp),
                                 ) {
                                     Icon(Icons.Rounded.Forward10, contentDescription = "快进10秒", tint = Color.White, modifier = Modifier.size(18.dp))
@@ -581,13 +574,17 @@ fun GlassVideoPlayer(
                 }
             }
         }
-    }
-}
 
-private fun formatDuration(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val h = totalSec / 3600
-    val m = (totalSec % 3600) / 60
-    val s = totalSec % 60
-    return if (h > 0) String.format("%d:%02d:%02d", h, m, s) else String.format("%02d:%02d", m, s)
+        // 全屏直播悬浮选台抽屉（OSD）
+        if (canOpenOsd) {
+            FullscreenChannelDrawer(
+                visible = showChannelDrawer,
+                channels = osdChannels,
+                groups = osdGroups,
+                currentChannelUrl = currentChannelUrl,
+                onSelectChannel = { ch -> onSelectChannel?.invoke(ch) },
+                onDismiss = { showChannelDrawer = false },
+            )
+        }
+    }
 }

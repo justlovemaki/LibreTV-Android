@@ -113,6 +113,7 @@ private fun MainRootScaffold(
     metrics: AdaptiveMetrics,
 ) {
     val state by vm.uiState.collectAsState()
+    val filteredChannels by vm.filteredChannels.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.toastMessage) {
@@ -130,7 +131,7 @@ private fun MainRootScaffold(
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
             GlassVideoPlayer(
                 playback = fullscreenPlayback,
-                okHttpClient = vm.apiClient.okHttpClient,
+                engine = vm.playbackEngine,
                 onToggleFullscreen = { vm.setPlayerFullscreen(false) },
                 onCloseFullscreen = { vm.setPlayerFullscreen(false) },
                 onPrev = when {
@@ -143,13 +144,23 @@ private fun MainRootScaffold(
                     state.currentEpisodeIndex + 1 < episodes.size -> ({ vm.playVodEpisode(state.currentEpisodeIndex + 1, fullscreen = true) })
                     else -> null
                 },
-                onEnded = if (!fullscreenPlayback.isLive) ({ vm.playNextEpisodeIfAvailable() }) else null,
-                onAutoFallback = { vm.tryFallbackPlaybackRoute() },
                 onSwitchRoute = { vm.cyclePlaybackRoute() },
+                osdChannels = if (fullscreenPlayback.isLive) filteredChannels else emptyList(),
+                osdGroups = if (fullscreenPlayback.isLive) state.channelGroups else emptyList(),
+                currentChannelUrl = state.currentChannel?.url,
+                onSelectChannel = if (fullscreenPlayback.isLive) ({ ch -> vm.playLiveChannel(ch, fullscreen = true) }) else null,
                 modifier = Modifier.fillMaxSize(),
             )
         }
         return
+    }
+
+    // 统一系统返回手势/返回键导航：详情页退回搜索列表，非首页 Tab 先返回「发现」
+    BackHandler(enabled = state.currentTab == MainDestination.VOD && state.selectedVodItem != null) {
+        vm.closeVodDetail()
+    }
+    BackHandler(enabled = state.currentTab != MainDestination.HOME && !(state.currentTab == MainDestination.VOD && state.selectedVodItem != null)) {
+        vm.selectTab(MainDestination.HOME)
     }
 
     val ambientPoster = if (state.currentTab == MainDestination.HOME) {

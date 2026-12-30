@@ -1,23 +1,27 @@
 package com.libretv.android.data.remote
 
 import com.libretv.android.data.model.EpisodeItem
+import com.libretv.android.data.model.ImportedConfigBundle
 import com.libretv.android.data.model.LiveChannel
 import com.libretv.android.data.model.LivePlaylistResponse
 import com.libretv.android.data.model.LiveSourceConfig
 import com.libretv.android.data.model.SearchResultItem
 import com.libretv.android.data.model.SourceConfig
-import com.libretv.android.data.model.SourceListPayload
 import com.libretv.android.data.model.VideoDetail
 import com.libretv.android.data.model.VideoInfo
+import com.libretv.android.data.model.WatchHistoryItem
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.net.URI
 
 /**
@@ -35,7 +39,7 @@ object M3uAndCmsParser {
 
     private val attrRegex = Regex("""([a-zA-Z0-9_-]+)="([^"]*)"""")
 
-    fun parseM3u(content: stringOrText, baseUrl: String? = null): LivePlaylistResponse {
+    fun parseM3u(content: String, baseUrl: String? = null): LivePlaylistResponse {
         val lines = content.split('\r', '\n')
         val channels = mutableListOf<LiveChannel>()
         var playlistName: String? = null
@@ -174,8 +178,8 @@ object M3uAndCmsParser {
         )
     }
 
-    /** 客户端独立解析 LibreTV-SourceList JSON 或 TVBOX 配置 JSON */
-    fun parseSubscriptionJson(rawText: String): SourceListPayload {
+    /** 客户端独立解析 LibreTV-Settings v2.0.0（完整对称还原）、LibreTV-SourceList JSON 或 TVBOX 配置 JSON */
+    fun parseSubscriptionJson(rawText: String): ImportedConfigBundle {
         // 清理常见单行注释，提高对 TVBOX 配置文件的兼容性
         val cleaned = rawText.lines()
             .filterNot { it.trimStart().startsWith("//") }
@@ -187,9 +191,15 @@ object M3uAndCmsParser {
 
         if (element is JsonObject) {
             name = element.str("name")
-            // 0. 兼容 LibreTV 网页端导出的 LibreTV-Settings 完整配置 JSON（customAPIs + liveSubscriptions + liveFavorites）
+            // 0. 兼容 LibreTV 网页端导出的 LibreTV-Settings 完整配置 JSON（对称还原全部字段）
             if (name == "LibreTV-Settings" && element["data"] is JsonObject) {
                 val dataObj = element["data"]!!.jsonObject
+                var selectedVodKeys: Set<String>? = null
+                var liveFavorites: Set<String>? = null
+                var filterAdult: Boolean? = null
+                var recommendSource: String? = null
+                val historyList = mutableListOf<WatchHistoryItem>()
+
                 val rawSettingsStr = dataObj.str("libretv-settings")
                     ?: dataObj.entries.firstOrNull { it.key.contains("settings", true) }?.value?.let {
                         (it as? JsonPrimitive)?.contentOrNull
@@ -208,10 +218,14 @@ object M3uAndCmsParser {
                                     name = o.str("name") ?: url,
                                     url = url,
                                     detail = o.str("detail"),
-                                    isAdult = o["isAdult"]?.jsonPrimitive?.contentOrNull == "true",
+                                    isAdult = o["isAdult"]?.jsonPrimitive?.booleanOrNull
+                                        ?: (o["isAdult"]?.jsonPrimitive?.contentOrNull == "true"),
                                     origin = "custom",
                                 )
                             )
+                        }
+                        (stateObj["selectedKeys"] as? JsonArray)?.let { arr ->
+                            selectedVodKeys = arr.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }.toSet()
                         }
                         val liveArr = (stateObj["liveSubscriptions"] as? JsonArray)
                             ?: (stateObj["customLiveSources"] as? JsonArray)
@@ -229,9 +243,53 @@ object M3uAndCmsParser {
                                 )
                             )
                         }
+                        (stateObj["liveFavorites"] as? JsonArray)?.let { arr ->
+                            liveFavorites = arr.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }.toSet()
+                        }
+                        filterAdult = (stateObj["yellowFilter"] as? JsonPrimitive)?.booleanOrNull
+                        recommendSource = stateObj.str("recommendSource")?.takeIf { it in setOf("hot-list", "douban", "bangumi") }
                     }
                 }
-                return SourceListPayload(name = "LibreTV 网页配置导入", sources = vodList, liveSources = liveList)
+
+                // 还原观看历史（viewingHistory）
+                val rawHistoryStr = dataObj.str("viewingHistory")
+                if (!rawHistoryStr.isNullOrBlank()) {
+                    val arr = runCatching { lenientJson.parseToJsonElement(rawHistoryStr).jsonArray }.getOrNull()
+                    arr?.forEach { el ->
+                        val o = el as? JsonObject ?: return@forEach
+                        val sKey = o.str("sourceKey") ?: o.str("sourceCode") ?: return@forEach
+                        val vId = o.str("vodId") ?: o.str("vod_id") ?: return@forEach
+                        val title = o.str("title") ?: return@forEach
+                        val epIdx = (o["episodeIndex"] as? JsonPrimitive)?.intOrNull ?: 0
+                        val posSec = (o["playbackPosition"] as? JsonPrimitive)?.longOrNull ?: 0L
+                        val ts = (o["timestamp"] as? JsonPrimitive)?.longOrNull ?: System.currentTimeMillis()
+                        historyList.add(
+                            WatchHistoryItem(
+                                sourceKey = sKey,
+                                sourceName = o.str("sourceName") ?: sKey,
+                                sourceUrl = o.str("sourceUrl"),
+                                vodId = vId,
+                                title = title,
+                                cover = o.str("pic"),
+                                episodeIndex = epIdx,
+                                episodeName = "第${epIdx + 1}集",
+                                positionMs = (posSec * 1000L).coerceAtLeast(0L),
+                                updatedAt = ts,
+                            )
+                        )
+                    }
+                }
+
+                return ImportedConfigBundle(
+                    name = "LibreTV 网页配置导入",
+                    sources = vodList,
+                    liveSources = liveList,
+                    selectedVodKeys = selectedVodKeys,
+                    liveFavorites = liveFavorites,
+                    filterAdult = filterAdult,
+                    recommendSource = recommendSource,
+                    watchHistory = historyList,
+                )
             }
             // 1. LibreTV-SourceList 格式
             (element["sources"] as? JsonArray)?.forEachIndexed { idx, el ->
@@ -244,7 +302,8 @@ object M3uAndCmsParser {
                         name = o.str("name") ?: url,
                         url = url,
                         detail = o.str("detail"),
-                        isAdult = o["isAdult"]?.jsonPrimitive?.contentOrNull == "true",
+                        isAdult = o["isAdult"]?.jsonPrimitive?.booleanOrNull
+                            ?: (o["isAdult"]?.jsonPrimitive?.contentOrNull == "true"),
                         origin = "subscription",
                     )
                 )
@@ -311,7 +370,7 @@ object M3uAndCmsParser {
             }
         }
 
-        return SourceListPayload(name = name, sources = vodList, liveSources = liveList)
+        return ImportedConfigBundle(name = name, sources = vodList, liveSources = liveList)
     }
 
     private fun JsonObject.str(key: String): String? {
@@ -319,5 +378,3 @@ object M3uAndCmsParser {
         return v.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
     }
 }
-
-private typealias stringOrText = String

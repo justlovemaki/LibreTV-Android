@@ -16,8 +16,12 @@ import com.libretv.android.data.model.ServerConnectionConfig
 import com.libretv.android.data.model.SourceConfig
 import com.libretv.android.data.model.SubscriptionRef
 import com.libretv.android.data.model.VideoDetail
+import com.libretv.android.data.model.VodGroup
 import com.libretv.android.data.model.WatchHistoryItem
+import com.libretv.android.domain.VodAggregator
+import com.libretv.android.player.PlaybackEngine
 import com.libretv.android.ui.MainDestination
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,6 +29,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -88,6 +95,7 @@ data class MainUiState(
     val vodSearchStatus: String = "输入片名跨源聚合搜索，或在「推荐」点击海报直达",
     val vodResults: List<SearchResultItem> = emptyList(),
     val selectedVodItem: SearchResultItem? = null,
+    val vodSourceVariants: List<SearchResultItem> = emptyList(),
     val vodDetailLoading: Boolean = false,
     val vodDetailError: String? = null,
     val currentVodDetail: VideoDetail? = null,
@@ -103,9 +111,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as LibreTvApp
     val apiClient = app.apiClient
     private val store = app.settingsStore
+    private val configSync = app.configSyncManager
 
     private val _uiState = MutableStateFlow(MainUiState(bangumiWeekday = todayWeekday()))
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    val playbackEngine: PlaybackEngine = PlaybackEngine(
+        context = application,
+        okHttpClient = apiClient.okHttpClient,
+        scope = viewModelScope,
+        onAutoFallback = { tryFallbackPlaybackRoute() },
+        onVodEnded = { playNextEpisodeIfAvailable() },
+        onVodProgressPersist = { posMs, durMs -> persistCurrentVodProgress(posMs, durMs) },
+    )
 
     val customVodSources: StateFlow<List<SourceConfig>> = store.customVodSourcesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -123,12 +141,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val allVodSources: StateFlow<List<SourceConfig>> = combine(
-        _uiState,
+        _uiState.map { it.serverDefaultVodSources }.distinctUntilChanged(),
         customVodSources,
-    ) { state, custom ->
+    ) { serverList, custom ->
         val seen = LinkedHashSet<String>()
         buildList {
-            state.serverDefaultVodSources.forEach { s ->
+            serverList.forEach { s ->
                 val norm = s.url.trimEnd('/')
                 if (norm.isNotEmpty() && seen.add(norm)) add(s.copy(origin = "server"))
             }
@@ -140,12 +158,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val allLiveSources: StateFlow<List<LiveSourceConfig>> = combine(
-        _uiState,
+        _uiState.map { it.serverDefaultLiveSources }.distinctUntilChanged(),
         customLiveSources,
-    ) { state, custom ->
+    ) { serverList, custom ->
         val seen = LinkedHashSet<String>()
         buildList {
-            state.serverDefaultLiveSources.forEach { s ->
+            serverList.forEach { s ->
                 val norm = s.url.trim()
                 if (norm.isNotEmpty() && seen.add(norm)) add(s.copy(origin = "server"))
             }
@@ -159,6 +177,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, SettingsStore.BUILTIN_DEFAULT_LIVE_SOURCES)
+
+    /** 后台线程过滤 IPTV 频道，避免万级频道列表在按键搜索时阻塞主线程 */
+    val filteredChannels: StateFlow<List<LiveChannel>> = combine(
+        _uiState.map {
+            ChannelFilterCriteria(
+                channels = it.channels,
+                selectedGroup = it.selectedGroup,
+                query = it.channelSearchQuery,
+                filter = it.channelFilter,
+                probeOutcomes = it.probeOutcomes,
+            )
+        }.distinctUntilChanged(),
+        favoriteChannels,
+    ) { c, favs ->
+        c.channels.filter { ch ->
+            val groupMatch = c.selectedGroup == "__all__" || (ch.group ?: "未分组") == c.selectedGroup
+            val queryMatch = c.query.isBlank() ||
+                ch.name.contains(c.query, ignoreCase = true) ||
+                (ch.group ?: "").contains(c.query, ignoreCase = true)
+            val filterMatch = when (c.filter) {
+                "available" -> c.probeOutcomes[ch.url]?.ok == true
+                "favorites" -> favs.contains(ch.url)
+                else -> true
+            }
+            groupMatch && queryMatch && filterMatch
+        }
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** 后台线程跨源聚合点播结果，同名不同源折叠为单卡片 */
+    val vodGroups: StateFlow<List<VodGroup>> = _uiState
+        .map { it.vodResults }
+        .distinctUntilChanged()
+        .map { VodAggregator.aggregate(it) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private var probeJob: Job? = null
     private var vodSearchJob: Job? = null
@@ -184,12 +238,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    override fun onCleared() {
+        super.onCleared()
+        playbackEngine.release()
+    }
+
     private fun todayWeekday(): Int {
         val dow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
         return if (dow == Calendar.SUNDAY) 7 else dow - 1
     }
 
     fun selectTab(tab: MainDestination) {
+        val currentPb = _uiState.value.playback
+        // 离开正在播放的模块时主动停止播放，防止切回后幽灵续播或后台漏音
+        if (currentPb != null) {
+            val leavesLive = currentPb.isLive && tab != MainDestination.IPTV
+            val leavesVod = !currentPb.isLive && tab != MainDestination.VOD
+            if (leavesLive || leavesVod) {
+                stopPlayback()
+            }
+        }
         _uiState.update { it.copy(currentTab = tab) }
         if (tab == MainDestination.IPTV && _uiState.value.channels.isEmpty() && !_uiState.value.liveLoading) {
             val first = allLiveSources.value.firstOrNull()
@@ -239,11 +307,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             store.saveServerConfig(nextCfg)
             _uiState.update { it.copy(serverConfig = nextCfg, serverBusy = !silent) }
-            val result = apiClient.getStatus(nextCfg)
-            result.onSuccess { status ->
+            apiClient.getStatus(nextCfg).onSuccess { status ->
                 val diag = when {
                     !status.passwordRequired -> "服务端已连通，但未设置 PASSWORD 环境变量"
-                    !status.tokenAuthEnabled -> "已连通 LibreTV v${status.version}，但未开启跨端 Token 鉴权（请在 LibreTV 网页设置中开启 CORS / Token）"
+                    !status.tokenAuthEnabled -> "已连通 LibreTV v${status.version}，但未开启跨端 Token 鉴权（请检查服务端 ALLOW_TOKEN_AUTH 环境变量）"
                     status.verified -> "已连接 LibreTV v${status.version}（同步 ${status.defaultLiveSources.size} 个直播源，${status.defaultSources.size} 个点播源）"
                     else -> "已连通 LibreTV v${status.version}，请输入密码点击登录"
                 }
@@ -286,13 +353,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             _uiState.update { it.copy(serverBusy = true, serverDiagMessage = "正在登录 LibreTV...") }
-            val loginRes = apiClient.login(cleanBase, password)
-            loginRes.onSuccess { resp ->
+            apiClient.login(cleanBase, password).onSuccess { resp ->
                 if (!resp.success || resp.token.isNullOrBlank()) {
                     _uiState.update {
                         it.copy(
                             serverBusy = false,
-                            serverDiagMessage = resp.error ?: "服务端未返回 Token，请先在 LibreTV 网页端「设置 → 偏好设置 → 服务端与跨端」开启跨端鉴权",
+                            serverDiagMessage = resp.error ?: "服务端未返回 Token，请确认服务端允许跨端鉴权",
                         )
                     }
                     return@onSuccess
@@ -373,15 +439,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 "bangumi" -> {
                     apiClient.getBangumiCalendar(st.serverConfig, st.serverVerified)
                         .onSuccess { days ->
-                            val targetDay = st.bangumiWeekday
-                            val items = days.find { it.weekday == targetDay }?.items
+                            val items = days.find { it.weekday == st.bangumiWeekday }?.items
                                 ?: days.firstOrNull()?.items.orEmpty()
                             _uiState.update {
-                                it.copy(
-                                    recommendLoading = false,
-                                    bangumiDays = days,
-                                    recommendItems = items,
-                                )
+                                it.copy(recommendLoading = false, bangumiDays = days, recommendItems = items)
                             }
                         }
                         .onFailure { err ->
@@ -402,11 +463,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun searchFromRecommendation(title: String) {
+        stopPlayback()
         _uiState.update {
             it.copy(
                 currentTab = MainDestination.VOD,
                 vodSearchQuery = title,
                 selectedVodItem = null,
+                vodSourceVariants = emptyList(),
                 currentVodDetail = null,
             )
         }
@@ -431,25 +494,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         viewModelScope.launch {
-            apiClient.loadLivePlaylist(source.url, st.serverConfig, st.serverVerified, force)
-                .onSuccess { playlist ->
-                    val groups = playlist.groups.ifEmpty {
-                        playlist.channels.mapNotNull { it.group }.distinct().sorted()
-                    }
-                    _uiState.update {
-                        it.copy(
-                            liveLoading = false,
-                            channels = playlist.channels,
-                            channelGroups = groups,
-                            liveError = if (playlist.channels.isEmpty()) "未解析到有效直播频道" else null,
-                        )
-                    }
+            apiClient.loadLivePlaylist(
+                url = source.url,
+                config = st.serverConfig,
+                serverVerified = st.serverVerified,
+                force = force,
+                localFileReader = { store.readLocalM3uFile(it) },
+            ).onSuccess { playlist ->
+                val groups = playlist.groups.ifEmpty {
+                    playlist.channels.mapNotNull { it.group }.distinct().sorted()
                 }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(liveLoading = false, liveError = err.message ?: "加载直播源失败")
-                    }
+                _uiState.update {
+                    it.copy(
+                        liveLoading = false,
+                        channels = playlist.channels,
+                        channelGroups = groups,
+                        liveError = if (playlist.channels.isEmpty()) "未解析到有效直播频道" else null,
+                    )
                 }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(liveLoading = false, liveError = err.message ?: "加载直播源失败")
+                }
+            }
         }
     }
 
@@ -473,26 +540,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun getFilteredChannels(): List<LiveChannel> {
-        val st = _uiState.value
-        val favs = favoriteChannels.value
-        return st.channels.filter { ch ->
-            val groupMatch = st.selectedGroup == "__all__" || (ch.group ?: "未分组") == st.selectedGroup
-            val queryMatch = st.channelSearchQuery.isBlank() ||
-                ch.name.contains(st.channelSearchQuery, ignoreCase = true) ||
-                (ch.group ?: "").contains(st.channelSearchQuery, ignoreCase = true)
-            val filterMatch = when (st.channelFilter) {
-                "available" -> st.probeOutcomes[ch.url]?.ok == true
-                "favorites" -> favs.contains(ch.url)
-                else -> true
-            }
-            groupMatch && queryMatch && filterMatch
-        }
-    }
-
     fun playLiveChannel(channel: LiveChannel, fullscreen: Boolean = false) {
         val st = _uiState.value
-        // 直播默认直连，报错自动回退代理，且支持播放器顶栏一键手动切换线路
         val candidates = apiClient.buildLivePlayCandidates(channel.url, st.serverConfig, st.serverVerified)
         val first = candidates.firstOrNull() ?: (channel.url to "直连")
         _uiState.update {
@@ -512,11 +561,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ),
             )
         }
+        playbackEngine.load(playableUrl = first.first, isLive = true, forceReload = true)
         loadEpgForChannel(channel)
     }
 
     fun switchChannelRelative(delta: Int) {
-        val list = getFilteredChannels()
+        val list = filteredChannels.value
         val cur = _uiState.value.currentChannel ?: return
         val idx = list.indexOfFirst { it.url == cur.url }
         if (idx < 0 || list.isEmpty()) return
@@ -527,10 +577,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun loadEpgForChannel(channel: LiveChannel) {
         val st = _uiState.value
         val epgUrl = st.selectedLiveSourceEpg.ifBlank { st.serverConfig.customEpgUrl.trim() }
-        val key = channel.tvgId?.takeIf { it.isNotBlank() } ?: channel.rawName?.takeIf { it.isNotBlank() } ?: channel.name
         if (epgUrl.isBlank()) return
+        val primaryKey = channel.tvgId?.takeIf { it.isNotBlank() }
+            ?: channel.rawName?.takeIf { it.isNotBlank() }
+            ?: channel.name
+        val aliases = listOfNotNull(channel.tvgId, channel.rawName, channel.name)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != primaryKey }
+            .distinct()
         viewModelScope.launch {
-            apiClient.getLiveEpg(epgUrl, key, st.serverConfig, st.serverVerified)
+            apiClient.getLiveEpg(epgUrl, primaryKey, aliases, st.serverConfig, st.serverVerified)
                 .onSuccess { epg ->
                     if (_uiState.value.currentChannel?.url == channel.url) {
                         _uiState.update { it.copy(currentEpg = epg) }
@@ -545,7 +601,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(isProbing = false, probeProgressText = "测活已停止") }
             return
         }
-        val list = getFilteredChannels()
+        val list = filteredChannels.value
         if (list.isEmpty()) {
             showToast("当前列表为空，无法测活")
             return
@@ -576,7 +632,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ==================== VOD Search & Play ====================
+    // ==================== VOD Search, Aggregation & Play ====================
 
     fun setVodSearchQuery(q: String) {
         _uiState.update { it.copy(vodSearchQuery = q) }
@@ -608,6 +664,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 vodSearching = true,
                 vodResults = emptyList(),
                 selectedVodItem = null,
+                vodSourceVariants = emptyList(),
                 currentVodDetail = null,
                 vodSearchStatus = "正在并行搜索 ${enabledSources.size} 个点播源...",
             )
@@ -631,20 +688,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             chunk.list.forEach { item ->
                                 if (seen.add("${item.sourceKey}_${item.vodId}")) acc.add(item)
                             }
+                            val groupedCount = VodAggregator.aggregate(acc).size
                             _uiState.update {
                                 it.copy(
                                     vodResults = acc.toList(),
-                                    vodSearchStatus = "已找到 ${acc.size} 条 · 源进度 $responded/${enabledSources.size}",
+                                    vodSearchStatus = "已聚合 $groupedCount 部（${acc.size} 个片源）· 进度 $responded/${enabledSources.size}",
                                 )
                             }
                         }
                         "done" -> {
                             val finalList = chunk.list.ifEmpty { acc.toList() }
+                            val groupedCount = VodAggregator.aggregate(finalList).size
                             _uiState.update {
                                 it.copy(
                                     vodSearching = false,
                                     vodResults = finalList,
-                                    vodSearchStatus = "共找到 ${finalList.size} 条结果",
+                                    vodSearchStatus = "共聚合 $groupedCount 部影片（${finalList.size} 个片源）",
                                 )
                             }
                         }
@@ -654,7 +713,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openVodDetail(item: SearchResultItem, resumeEpisode: Int = -1) {
+    fun openVodGroup(group: VodGroup) {
+        openVodDetail(
+            item = group.primary,
+            variants = group.variants,
+        )
+    }
+
+    fun openVodDetail(
+        item: SearchResultItem,
+        resumeEpisode: Int = -1,
+        resumePositionMs: Long = -1L,
+        variants: List<SearchResultItem>? = null,
+    ) {
         val st = _uiState.value
         val source = allVodSources.value.find { it.key == item.sourceKey }
             ?: SourceConfig(
@@ -666,9 +737,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showToast("缺少点播源地址，无法加载详情")
             return
         }
+        // 进入新影片详情前先停止旧点播，防止加载期间残留上一部影片声音
+        if (st.playback?.isLive == false) {
+            stopPlayback()
+        }
+        val resolvedVariants = variants ?: VodAggregator.findAlternatives(item, st.vodResults)
         _uiState.update {
             it.copy(
                 selectedVodItem = item,
+                vodSourceVariants = resolvedVariants,
                 vodDetailLoading = true,
                 vodDetailError = null,
                 currentVodDetail = null,
@@ -683,8 +760,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     val eps = detail.normalizedEpisodes()
                     if (eps.isNotEmpty()) {
-                        val target = if (resumeEpisode in eps.indices) resumeEpisode else 0
-                        playVodEpisode(target)
+                        val saved = watchHistory.value.find {
+                            it.sourceKey == item.sourceKey && it.vodId == item.vodId
+                        }
+                        val targetEp = when {
+                            resumeEpisode in eps.indices -> resumeEpisode
+                            saved != null && saved.episodeIndex in eps.indices -> saved.episodeIndex
+                            else -> 0
+                        }
+                        val startPos = when {
+                            resumePositionMs >= 0L -> resumePositionMs
+                            saved != null && saved.episodeIndex == targetEp && saved.positionMs > 3_000L -> saved.positionMs
+                            else -> 0L
+                        }
+                        playVodEpisode(targetEp, startPositionMs = startPos)
                     }
                 }
                 .onFailure { err ->
@@ -695,13 +784,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 详情页一键换源：保留当前集数与播放进度 */
+    fun switchVodSource(variant: SearchResultItem) {
+        val st = _uiState.value
+        if (st.selectedVodItem?.sourceKey == variant.sourceKey && st.selectedVodItem.vodId == variant.vodId) return
+        val keepEpisode = st.currentEpisodeIndex.coerceAtLeast(0)
+        val keepPos = playbackEngine.currentPositionMs()
+        showToast("正在切换片源：${variant.sourceName}")
+        openVodDetail(
+            item = variant,
+            resumeEpisode = keepEpisode,
+            resumePositionMs = keepPos,
+            variants = st.vodSourceVariants,
+        )
+    }
+
     fun closeVodDetail() {
+        if (_uiState.value.playback?.isLive == false) {
+            stopPlayback()
+        }
         _uiState.update {
-            it.copy(selectedVodItem = null, currentVodDetail = null, vodDetailError = null)
+            it.copy(
+                selectedVodItem = null,
+                vodSourceVariants = emptyList(),
+                currentVodDetail = null,
+                vodDetailError = null,
+            )
         }
     }
 
-    fun playVodEpisode(index: Int, fullscreen: Boolean = false) {
+    fun playVodEpisode(
+        index: Int,
+        fullscreen: Boolean = false,
+        startPositionMs: Long = -1L,
+    ) {
         val st = _uiState.value
         val detail = st.currentVodDetail ?: return
         val eps = detail.normalizedEpisodes()
@@ -710,6 +826,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val title = detail.videoInfo.title ?: st.selectedVodItem?.name ?: "影视点播"
         val candidates = apiClient.buildVodPlayCandidates(ep.url, st.serverConfig, st.serverVerified)
         val first = candidates.firstOrNull() ?: (ep.url to "直连")
+
+        val item = st.selectedVodItem
+        val resolvedStart = if (startPositionMs >= 0L) {
+            startPositionMs
+        } else {
+            val saved = if (item != null) {
+                watchHistory.value.find {
+                    it.sourceKey == item.sourceKey && it.vodId == item.vodId && it.episodeIndex == index
+                }
+            } else null
+            saved?.positionMs?.takeIf { it > 3_000L } ?: 0L
+        }
 
         _uiState.update {
             it.copy(
@@ -727,26 +855,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ),
             )
         }
+        playbackEngine.load(
+            playableUrl = first.first,
+            isLive = false,
+            startPositionMs = resolvedStart,
+            forceReload = true,
+        )
+        if (resolvedStart > 3_000L) {
+            showToast("已续播至 ${formatBriefTime(resolvedStart)}")
+        }
 
-        // 记录观看历史
-        val item = st.selectedVodItem
         if (item != null) {
-            viewModelScope.launch {
-                val entry = WatchHistoryItem(
-                    sourceKey = item.sourceKey,
-                    sourceName = item.sourceName,
-                    sourceUrl = item.sourceUrl ?: allVodSources.value.find { it.key == item.sourceKey }?.url,
-                    vodId = item.vodId,
-                    title = title,
-                    cover = detail.videoInfo.cover ?: item.pic,
-                    episodeIndex = index,
-                    episodeName = ep.name ?: "第${index + 1}集",
-                )
-                val updated = listOf(entry) + watchHistory.value.filterNot {
-                    it.sourceKey == entry.sourceKey && it.vodId == entry.vodId
-                }
-                store.saveWatchHistory(updated)
+            saveWatchHistoryEntry(
+                item = item,
+                title = title,
+                cover = detail.videoInfo.cover ?: item.pic,
+                episodeIndex = index,
+                episodeName = ep.name ?: "第${index + 1}集",
+                positionMs = resolvedStart,
+            )
+        }
+    }
+
+    private fun persistCurrentVodProgress(positionMs: Long, durationMs: Long) {
+        val st = _uiState.value
+        val item = st.selectedVodItem ?: return
+        val detail = st.currentVodDetail ?: return
+        val idx = st.currentEpisodeIndex
+        val eps = detail.normalizedEpisodes()
+        if (idx !in eps.indices) return
+        // 如果已播完（>95%），进度归零以便下次重看
+        val effectivePos = if (durationMs > 0L && positionMs >= (durationMs * 0.95).toLong()) 0L else positionMs
+        saveWatchHistoryEntry(
+            item = item,
+            title = detail.videoInfo.title ?: item.name,
+            cover = detail.videoInfo.cover ?: item.pic,
+            episodeIndex = idx,
+            episodeName = eps[idx].name ?: "第${idx + 1}集",
+            positionMs = effectivePos,
+        )
+    }
+
+    private fun saveWatchHistoryEntry(
+        item: SearchResultItem,
+        title: String,
+        cover: String?,
+        episodeIndex: Int,
+        episodeName: String,
+        positionMs: Long,
+    ) {
+        viewModelScope.launch {
+            val entry = WatchHistoryItem(
+                sourceKey = item.sourceKey,
+                sourceName = item.sourceName,
+                sourceUrl = item.sourceUrl ?: allVodSources.value.find { it.key == item.sourceKey }?.url,
+                vodId = item.vodId,
+                title = title,
+                cover = cover,
+                episodeIndex = episodeIndex,
+                episodeName = episodeName,
+                positionMs = positionMs,
+                updatedAt = System.currentTimeMillis(),
+            )
+            val updated = listOf(entry) + watchHistory.value.filterNot {
+                it.sourceKey == entry.sourceKey && it.vodId == entry.vodId
             }
+            store.saveWatchHistory(updated)
         }
     }
 
@@ -754,7 +928,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val detail = _uiState.value.currentVodDetail ?: return false
         val next = _uiState.value.currentEpisodeIndex + 1
         if (next < detail.normalizedEpisodes().size) {
-            playVodEpisode(next, fullscreen = _uiState.value.playback?.isFullscreen == true)
+            playVodEpisode(next, fullscreen = _uiState.value.playback?.isFullscreen == true, startPositionMs = 0L)
             return true
         }
         return false
@@ -765,6 +939,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val nextIdx = pb.candidateIndex + 1
         if (nextIdx >= pb.candidates.size) return false
         val (nextUrl, nextBadge) = pb.candidates[nextIdx]
+        val keepPos = if (pb.isLive) 0L else playbackEngine.currentPositionMs()
         _uiState.update { st ->
             st.copy(
                 playback = pb.copy(
@@ -775,10 +950,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 toastMessage = "当前线路异常，已自动回退：$nextBadge",
             )
         }
+        playbackEngine.load(playableUrl = nextUrl, isLive = pb.isLive, startPositionMs = keepPos, forceReload = true)
         return true
     }
 
-    /** 手动循环切换播放线路（直连 ⇄ 回退代理 ⇄ 服务端代理） */
+    /** 手动循环切换播放线路（直连 ⇄ 回退代理 ⇄ 服务端代理），点播自动保留当前进度 */
     fun cyclePlaybackRoute() {
         val pb = _uiState.value.playback ?: return
         if (pb.candidates.size <= 1) {
@@ -787,6 +963,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val nextIdx = (pb.candidateIndex + 1) % pb.candidates.size
         val (nextUrl, nextBadge) = pb.candidates[nextIdx]
+        val keepPos = if (pb.isLive) 0L else playbackEngine.currentPositionMs()
         _uiState.update { st ->
             st.copy(
                 playback = pb.copy(
@@ -797,6 +974,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 toastMessage = "已手动切换为：$nextBadge",
             )
         }
+        playbackEngine.load(playableUrl = nextUrl, isLive = pb.isLive, startPositionMs = keepPos, forceReload = true)
     }
 
     fun setPlayerFullscreen(fullscreen: Boolean) {
@@ -806,10 +984,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopPlayback() {
+        playbackEngine.stop()
         _uiState.update { it.copy(playback = null) }
     }
 
-    // ==================== Local Source & Subscription Management ====================
+    // ==================== Local Source CRUD & Config Sync ====================
 
     fun addLocalLiveSource(name: String, url: String, epg: String = "") {
         val u = url.trim()
@@ -836,9 +1015,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun editLocalLiveSource(originalUrl: String, name: String, url: String, epg: String) {
+        val u = url.trim()
+        val n = name.trim().ifEmpty { u }
+        val isLocalFile = originalUrl.startsWith(SettingsStore.LOCAL_M3U_SCHEME)
+        if (!isLocalFile && !u.startsWith("http", true)) {
+            showToast("请输入有效的 http(s) M3U 直播源地址")
+            return
+        }
+        viewModelScope.launch {
+            val updated = customLiveSources.value.map { src ->
+                if (src.url == originalUrl) {
+                    src.copy(
+                        name = n,
+                        url = if (isLocalFile) originalUrl else u,
+                        epg = epg.trim().takeIf { it.isNotEmpty() },
+                    )
+                } else src
+            }
+            store.saveCustomLiveSources(updated)
+            showToast("已更新直播源：$n")
+        }
+    }
+
     fun removeLocalLiveSource(url: String) {
         viewModelScope.launch {
+            store.deleteLocalM3uFile(url)
             store.saveCustomLiveSources(customLiveSources.value.filterNot { it.url == url })
+            showToast("已删除直播源")
         }
     }
 
@@ -867,6 +1071,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun editLocalVodSource(originalUrl: String, name: String, url: String, isAdult: Boolean) {
+        val u = url.trim()
+        val n = name.trim().ifEmpty { u }
+        if (!u.startsWith("http", true)) {
+            showToast("请输入有效的 http(s) 点播源 API 地址")
+            return
+        }
+        viewModelScope.launch {
+            val updated = customVodSources.value.map { src ->
+                if (src.url == originalUrl) {
+                    src.copy(name = n, url = u, isAdult = isAdult)
+                } else src
+            }
+            store.saveCustomVodSources(updated)
+            showToast("已更新点播源：$n")
+        }
+    }
+
     fun toggleVodSourceAdult(url: String) {
         viewModelScope.launch {
             val updated = customVodSources.value.map { src ->
@@ -879,6 +1101,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun removeLocalVodSource(url: String) {
         viewModelScope.launch {
             store.saveCustomVodSources(customVodSources.value.filterNot { it.url == url })
+            showToast("已删除点播源")
         }
     }
 
@@ -900,41 +1123,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             showToast("正在导入订阅...")
             apiClient.importSubscription(u, st.serverConfig, st.serverVerified)
-                .onSuccess { payload ->
-                    val existingVod = customVodSources.value.toMutableList()
-                    val vodUrls = existingVod.map { it.url.trimEnd('/') }.toMutableSet()
-                    var addedVod = 0
-                    payload.sources.forEachIndexed { idx, s ->
-                        val norm = s.url.trimEnd('/')
-                        if (norm.isNotEmpty() && vodUrls.add(norm)) {
-                            existingVod.add(
-                                s.copy(
-                                    key = s.key.ifBlank { "sub_vod_${System.currentTimeMillis()}_$idx" },
-                                    origin = "subscription",
-                                )
-                            )
-                            addedVod++
-                        }
-                    }
-                    store.saveCustomVodSources(existingVod)
-
-                    val existingLive = customLiveSources.value.toMutableList()
-                    val liveUrls = existingLive.map { it.url.trim() }.toMutableSet()
-                    var addedLive = 0
-                    payload.liveSources.forEachIndexed { idx, s ->
-                        val norm = s.url.trim()
-                        if (norm.isNotEmpty() && liveUrls.add(norm)) {
-                            existingLive.add(
-                                s.copy(
-                                    key = s.key.ifBlank { "sub_live_${System.currentTimeMillis()}_$idx" },
-                                    origin = "subscription",
-                                )
-                            )
-                            addedLive++
-                        }
-                    }
-                    store.saveCustomLiveSources(existingLive)
-                    showToast("订阅导入成功：新增 $addedVod 个点播源，$addedLive 个直播源")
+                .onSuccess { bundle ->
+                    val summary = configSync.mergeBundle(bundle, st.serverConfig, defaultOrigin = "subscription")
+                    showToast(summary.toUserMessage())
                 }
                 .onFailure { err ->
                     showToast("导入失败：${err.message}")
@@ -942,177 +1133,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun importConfigJsonText(rawJson: String, fileName: String? = null) {
-        val trimmed = rawJson.trim()
+    fun importConfigJsonText(rawText: String, fileName: String? = null) {
+        val trimmed = rawText.trim()
         if (trimmed.isBlank()) {
             showToast("文件内容为空")
             return
         }
-        // 自动识别本地 M3U/M3U8 直播文件：直接加载频道并跳转到直播页
+        // 自动识别本地 M3U/M3U8 文件：后台解析并持久化到应用私有目录，重启不丢失
         if (trimmed.startsWith("#EXTM3U", ignoreCase = true) || trimmed.contains("#EXTINF:", ignoreCase = true)) {
-            val playlist = com.libretv.android.data.remote.M3uAndCmsParser.parseM3u(trimmed, null)
-            if (playlist.channels.isEmpty()) {
-                showToast("M3U 文件中未解析到有效频道")
-                return
+            viewModelScope.launch {
+                showToast("正在解析并保存本地 M3U...")
+                configSync.importLocalM3u(trimmed, fileName)
+                    .onSuccess { res ->
+                        val groups = res.playlist.groups.ifEmpty {
+                            res.playlist.channels.mapNotNull { it.group }.distinct().sorted()
+                        }
+                        _uiState.update {
+                            it.copy(
+                                currentTab = MainDestination.IPTV,
+                                selectedLiveSourceUrl = res.source.url,
+                                selectedLiveSourceEpg = res.source.epg.orEmpty(),
+                                channels = res.playlist.channels,
+                                channelGroups = groups,
+                                selectedGroup = "__all__",
+                                liveLoading = false,
+                                liveError = null,
+                                probeOutcomes = emptyMap(),
+                            )
+                        }
+                        showToast("已持久导入「${res.source.name}」：${res.playlist.channels.size} 个频道")
+                    }
+                    .onFailure { err ->
+                        showToast("M3U 导入失败：${err.message}")
+                    }
             }
-            val groups = playlist.groups.ifEmpty {
-                playlist.channels.mapNotNull { it.group }.distinct().sorted()
-            }
-            _uiState.update {
-                it.copy(
-                    currentTab = MainDestination.IPTV,
-                    selectedLiveSourceUrl = "local://${fileName ?: "local.m3u"}",
-                    channels = playlist.channels,
-                    channelGroups = groups,
-                    selectedGroup = "__all__",
-                    liveLoading = false,
-                    liveError = null,
-                    probeOutcomes = emptyMap(),
-                )
-            }
-            showToast("已导入本地 M3U：${playlist.channels.size} 个频道")
             return
         }
         viewModelScope.launch {
-            runCatching {
-                com.libretv.android.data.remote.M3uAndCmsParser.parseSubscriptionJson(trimmed)
-            }.onSuccess { payload ->
-                mergeImportedPayload(payload)
-            }.onFailure { err ->
-                showToast("配置解析失败：${err.message}")
-            }
+            configSync.parseConfigJson(trimmed)
+                .onSuccess { bundle ->
+                    val summary = configSync.mergeBundle(bundle, _uiState.value.serverConfig, defaultOrigin = "custom")
+                    showToast(summary.toUserMessage())
+                }
+                .onFailure { err ->
+                    showToast("配置解析失败：${err.message}")
+                }
         }
     }
 
-    private val prettyJson = kotlinx.serialization.json.Json {
-        prettyPrint = true
-        encodeDefaults = true
-    }
-
-    /**
-     * 导出与 LibreTV 服务端/网页端完全一致的 LibreTV-Settings (cfgVer: 2.0.0) JSON 格式，
-     * 可直接导入 LibreTV 网页版「设置 → 数据 → 导入配置」，也可在多台手机/TV 间互通。
-     */
     fun exportConfigJsonText(): String {
         val st = _uiState.value
-        val disabled = disabledVodKeys.value
-        val vodSources = allVodSources.value
-        val liveSources = allLiveSources.value.filter { it.origin != "default" }
-        val favs = favoriteChannels.value
-        val history = watchHistory.value
-
-        val customApisArr = kotlinx.serialization.json.buildJsonArray {
-            vodSources.forEach { s ->
-                add(kotlinx.serialization.json.buildJsonObject {
-                    put("key", kotlinx.serialization.json.JsonPrimitive(s.key))
-                    put("name", kotlinx.serialization.json.JsonPrimitive(s.name))
-                    put("url", kotlinx.serialization.json.JsonPrimitive(s.url))
-                    if (!s.detail.isNullOrBlank()) put("detail", kotlinx.serialization.json.JsonPrimitive(s.detail))
-                    if (s.isAdult) put("isAdult", kotlinx.serialization.json.JsonPrimitive(true))
-                })
-            }
-        }
-        val selectedKeysArr = kotlinx.serialization.json.buildJsonArray {
-            vodSources.filterNot { disabled.contains(it.key) }.forEach { s ->
-                add(kotlinx.serialization.json.JsonPrimitive(s.key))
-            }
-        }
-        val liveSubsArr = kotlinx.serialization.json.buildJsonArray {
-            liveSources.forEach { s ->
-                add(kotlinx.serialization.json.buildJsonObject {
-                    put("url", kotlinx.serialization.json.JsonPrimitive(s.url))
-                    put("name", kotlinx.serialization.json.JsonPrimitive(s.name))
-                    if (!s.epg.isNullOrBlank()) put("epg", kotlinx.serialization.json.JsonPrimitive(s.epg))
-                    put("fromSubscriptions", kotlinx.serialization.json.buildJsonArray {})
-                })
-            }
-        }
-        val liveSelectedArr = kotlinx.serialization.json.buildJsonArray {
-            liveSources.forEach { s -> add(kotlinx.serialization.json.JsonPrimitive(s.url)) }
-        }
-        val liveFavsArr = kotlinx.serialization.json.buildJsonArray {
-            favs.forEach { u -> add(kotlinx.serialization.json.JsonPrimitive(u)) }
-        }
-
-        val zustandSnapshot = kotlinx.serialization.json.buildJsonObject {
-            put("state", kotlinx.serialization.json.buildJsonObject {
-                put("customAPIs", customApisArr)
-                put("selectedKeys", selectedKeysArr)
-                put("liveSubscriptions", liveSubsArr)
-                put("liveSelectedUrls", liveSelectedArr)
-                put("liveFavorites", liveFavsArr)
-                put("yellowFilter", kotlinx.serialization.json.JsonPrimitive(st.serverConfig.filterAdult))
-                put("recommendSource", kotlinx.serialization.json.JsonPrimitive(st.recommendSource))
-            })
-            put("version", kotlinx.serialization.json.JsonPrimitive(9))
-        }
-
-        val historyArr = kotlinx.serialization.json.buildJsonArray {
-            history.forEach { h ->
-                add(kotlinx.serialization.json.buildJsonObject {
-                    put("id", kotlinx.serialization.json.JsonPrimitive("${h.sourceKey}_${h.vodId}"))
-                    put("sourceKey", kotlinx.serialization.json.JsonPrimitive(h.sourceKey))
-                    put("sourceCode", kotlinx.serialization.json.JsonPrimitive(h.sourceKey))
-                    put("sourceName", kotlinx.serialization.json.JsonPrimitive(h.sourceName))
-                    if (!h.sourceUrl.isNullOrBlank()) put("sourceUrl", kotlinx.serialization.json.JsonPrimitive(h.sourceUrl))
-                    put("vodId", kotlinx.serialization.json.JsonPrimitive(h.vodId))
-                    put("vod_id", kotlinx.serialization.json.JsonPrimitive(h.vodId))
-                    put("title", kotlinx.serialization.json.JsonPrimitive(h.title))
-                    if (!h.cover.isNullOrBlank()) put("pic", kotlinx.serialization.json.JsonPrimitive(h.cover))
-                    put("episodeIndex", kotlinx.serialization.json.JsonPrimitive(h.episodeIndex))
-                    put("playbackPosition", kotlinx.serialization.json.JsonPrimitive(h.positionMs / 1000))
-                    put("timestamp", kotlinx.serialization.json.JsonPrimitive(h.updatedAt))
-                })
-            }
-        }
-
-        val root = kotlinx.serialization.json.buildJsonObject {
-            put("name", kotlinx.serialization.json.JsonPrimitive("LibreTV-Settings"))
-            put("time", kotlinx.serialization.json.JsonPrimitive(System.currentTimeMillis().toString()))
-            put("cfgVer", kotlinx.serialization.json.JsonPrimitive("2.0.0"))
-            put("data", kotlinx.serialization.json.buildJsonObject {
-                put("libretv-settings", kotlinx.serialization.json.JsonPrimitive(zustandSnapshot.toString()))
-                put("viewingHistory", kotlinx.serialization.json.JsonPrimitive(historyArr.toString()))
-            })
-        }
-        return prettyJson.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), root)
-    }
-
-    private suspend fun mergeImportedPayload(payload: com.libretv.android.data.model.SourceListPayload) {
-        val existingVod = customVodSources.value.toMutableList()
-        val vodUrls = existingVod.map { it.url.trimEnd('/') }.toMutableSet()
-        var addedVod = 0
-        payload.sources.forEachIndexed { idx, s ->
-            val norm = s.url.trimEnd('/')
-            if (norm.isNotEmpty() && vodUrls.add(norm)) {
-                existingVod.add(
-                    s.copy(
-                        key = s.key.ifBlank { "sub_vod_${System.currentTimeMillis()}_$idx" },
-                        origin = if (s.origin == "custom") "custom" else "subscription",
-                    )
-                )
-                addedVod++
-            }
-        }
-        store.saveCustomVodSources(existingVod)
-
-        val existingLive = customLiveSources.value.toMutableList()
-        val liveUrls = existingLive.map { it.url.trim() }.toMutableSet()
-        var addedLive = 0
-        payload.liveSources.forEachIndexed { idx, s ->
-            val norm = s.url.trim()
-            if (norm.isNotEmpty() && liveUrls.add(norm)) {
-                existingLive.add(
-                    s.copy(
-                        key = s.key.ifBlank { "sub_live_${System.currentTimeMillis()}_$idx" },
-                        origin = if (s.origin == "custom") "custom" else "subscription",
-                    )
-                )
-                addedLive++
-            }
-        }
-        store.saveCustomLiveSources(existingLive)
-        showToast("导入成功：新增 $addedVod 个点播源，$addedLive 个直播源")
+        return configSync.exportSettingsJson(
+            serverConfig = st.serverConfig,
+            recommendSource = st.recommendSource,
+            allVodSources = allVodSources.value,
+            disabledVodKeys = disabledVodKeys.value,
+            allLiveSources = allLiveSources.value,
+            favoriteChannels = favoriteChannels.value,
+            watchHistory = watchHistory.value,
+        )
     }
 
     fun clearWatchHistory() {
@@ -1121,4 +1200,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showToast("已清空观看历史")
         }
     }
+
+    private fun formatBriefTime(ms: Long): String {
+        val sec = (ms / 1000L).coerceAtLeast(0L)
+        val m = sec / 60
+        val s = sec % 60
+        return String.format("%02d:%02d", m, s)
+    }
 }
+
+private data class ChannelFilterCriteria(
+    val channels: List<LiveChannel>,
+    val selectedGroup: String,
+    val query: String,
+    val filter: String,
+    val probeOutcomes: Map<String, LiveProbeOutcome>,
+)

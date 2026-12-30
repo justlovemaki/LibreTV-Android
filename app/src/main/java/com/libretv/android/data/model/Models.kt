@@ -8,8 +8,6 @@ data class ServerConnectionConfig(
     val baseUrl: String = "",
     val token: String = "",
     val expiresAt: Long = 0L,
-    val useServerPlaylist: Boolean = false,
-    val useServerLiveProxy: Boolean = false, // 电视直播默认直连，绝不默认走服务端代理
     val useServerProbe: Boolean = false,
     val useServerVodProxy: Boolean = false,  // 点播默认直连，播放报错时自动回退代理
     val fallbackProxyUrl: String = "",       // 可选：自定义回退代理前缀（如 https://your-proxy/?url=）
@@ -205,6 +203,30 @@ data class SourceListPayload(
     val sources: List<SourceConfig> = emptyList(),
     val liveSources: List<LiveSourceConfig> = emptyList(),
 )
+
+/**
+ * 对称配置导入模型：完整还原 LibreTV-Settings v2.0.0（含启用状态、直播收藏、过滤偏好与观看历史）
+ * 以及 LibreTV-SourceList / TVBOX 订阅。
+ */
+data class ImportedConfigBundle(
+    val name: String? = null,
+    val sources: List<SourceConfig> = emptyList(),
+    val liveSources: List<LiveSourceConfig> = emptyList(),
+    val selectedVodKeys: Set<String>? = null,
+    val liveFavorites: Set<String>? = null,
+    val filterAdult: Boolean? = null,
+    val recommendSource: String? = null,
+    val watchHistory: List<WatchHistoryItem> = emptyList(),
+)
+
+/** 跨源聚合后的点播影片卡片（同名不同源折叠为一个条目，详情页可一键换源） */
+data class VodGroup(
+    val groupKey: String,
+    val primary: SearchResultItem,
+    val variants: List<SearchResultItem>,
+) {
+    val sourceCount: Int get() = variants.size
+}
 
 @Serializable
 data class WatchHistoryItem(

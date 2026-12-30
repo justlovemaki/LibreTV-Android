@@ -15,10 +15,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,10 +50,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.libretv.android.data.model.SearchResultItem
 import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.MainDestination
 import com.libretv.android.ui.player.GlassVideoPlayer
 import com.libretv.android.ui.theme.CinemaPosterCard
+import com.libretv.android.ui.theme.GlassPillTab
 import com.libretv.android.ui.theme.GlassSegmentedControl
 import com.libretv.android.ui.theme.GlassTextField
 import com.libretv.android.ui.theme.LiquidButton
@@ -69,6 +72,7 @@ fun VodScreen(
     val state by vm.uiState.collectAsState()
     val allVodSources by vm.allVodSources.collectAsState()
     val disabledKeys by vm.disabledVodKeys.collectAsState()
+    val vodGroups by vm.vodGroups.collectAsState()
     val p = LocalGlassPalette.current
 
     if (state.selectedVodItem != null) {
@@ -146,7 +150,7 @@ fun VodScreen(
             }
         }
 
-        if (state.vodResults.isEmpty() && !state.vodSearching) {
+        if (vodGroups.isEmpty() && !state.vodSearching) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -180,16 +184,18 @@ fun VodScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                itemsIndexed(state.vodResults, key = { idx, item -> "v_${idx}_${item.sourceKey}_${item.vodId}" }) { _, item ->
+                itemsIndexed(vodGroups, key = { idx, group -> "vg_${idx}_${group.groupKey}" }) { _, group ->
+                    val item = group.primary
                     val sub = listOfNotNull(item.year, item.typeName).filter { it.isNotBlank() }.joinToString(" · ")
+                    val sourceBadge = if (group.sourceCount > 1) "${group.sourceCount} 源" else item.sourceName.ifBlank { null }
                     CinemaPosterCard(
                         title = item.name,
                         imageUrl = vm.resolveImageUrl(item.pic),
                         imageCandidates = vm.resolveImageCandidates(item.pic),
                         subtitle = sub.ifBlank { null },
-                        topLeftBadge = item.sourceName.ifBlank { null },
+                        topLeftBadge = sourceBadge,
                         bottomRightBadge = item.remarks,
-                        onClick = { vm.openVodDetail(item) },
+                        onClick = { vm.openVodGroup(group) },
                     )
                 }
             }
@@ -231,12 +237,10 @@ private fun VodDetailScreen(
                 } else if (vodPlayback != null) {
                     GlassVideoPlayer(
                         playback = vodPlayback,
-                        okHttpClient = vm.apiClient.okHttpClient,
+                        engine = vm.playbackEngine,
                         onToggleFullscreen = { vm.setPlayerFullscreen(!vodPlayback.isFullscreen) },
                         onPrev = if (state.currentEpisodeIndex > 0) ({ vm.playVodEpisode(state.currentEpisodeIndex - 1) }) else null,
                         onNext = if (state.currentEpisodeIndex + 1 < episodes.size) ({ vm.playVodEpisode(state.currentEpisodeIndex + 1) }) else null,
-                        onEnded = { vm.playNextEpisodeIfAvailable() },
-                        onAutoFallback = { vm.tryFallbackPlaybackRoute() },
                         onSwitchRoute = { vm.cyclePlaybackRoute() },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -276,13 +280,37 @@ private fun VodDetailScreen(
                         }
                     }
 
+                    if (state.vodSourceVariants.size > 1) {
+                        SourceVariantStrip(
+                            variants = state.vodSourceVariants,
+                            selected = item,
+                            onSelect = vm::switchVodSource,
+                        )
+                    }
+
                     GlassSegmentedControl(
                         options = listOf("episodes" to "选集 (${episodes.size})", "info" to "简介"),
                         selectedKey = sideTab,
                         onSelect = { sideTab = it },
                     )
 
-                    if (state.vodDetailError != null) {
+                    if (state.vodSourceVariants.size > 1) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "切换片源 (${state.vodSourceVariants.size})",
+                            color = p.textPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        SourceVariantStrip(
+                            variants = state.vodSourceVariants,
+                            selected = item,
+                            onSelect = vm::switchVodSource,
+                        )
+                    }
+                }
+
+                if (state.vodDetailError != null) {
                         Text(state.vodDetailError ?: "加载失败", color = p.danger, fontSize = 12.sp)
                     } else if (sideTab == "episodes") {
                         LazyVerticalGrid(
@@ -345,12 +373,10 @@ private fun VodDetailScreen(
                 } else if (vodPlayback != null) {
                     GlassVideoPlayer(
                         playback = vodPlayback,
-                        okHttpClient = vm.apiClient.okHttpClient,
+                        engine = vm.playbackEngine,
                         onToggleFullscreen = { vm.setPlayerFullscreen(!vodPlayback.isFullscreen) },
                         onPrev = if (state.currentEpisodeIndex > 0) ({ vm.playVodEpisode(state.currentEpisodeIndex - 1) }) else null,
                         onNext = if (state.currentEpisodeIndex + 1 < episodes.size) ({ vm.playVodEpisode(state.currentEpisodeIndex + 1) }) else null,
-                        onEnded = { vm.playNextEpisodeIfAvailable() },
-                        onAutoFallback = { vm.tryFallbackPlaybackRoute() },
                         onSwitchRoute = { vm.cyclePlaybackRoute() },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -409,6 +435,22 @@ private fun VodDetailScreen(
                     }
                 }
 
+                if (state.vodSourceVariants.size > 1) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "切换片源 (${state.vodSourceVariants.size})",
+                            color = p.textPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        SourceVariantStrip(
+                            variants = state.vodSourceVariants,
+                            selected = item,
+                            onSelect = vm::switchVodSource,
+                        )
+                    }
+                }
+
                 if (state.vodDetailError != null) {
                     Text(state.vodDetailError ?: "加载失败", color = p.danger, fontSize = 13.sp)
                 } else {
@@ -440,6 +482,28 @@ private fun VodDetailScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SourceVariantStrip(
+    variants: List<SearchResultItem>,
+    selected: SearchResultItem,
+    onSelect: (SearchResultItem) -> Unit,
+) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        itemsIndexed(variants, key = { idx, v -> "sv_${idx}_${v.sourceKey}_${v.vodId}" }) { _, variant ->
+            val isCurrent = variant.sourceKey == selected.sourceKey && variant.vodId == selected.vodId
+            val label = buildString {
+                append(variant.sourceName.ifBlank { variant.sourceKey })
+                variant.remarks?.takeIf { it.isNotBlank() }?.let { append(" · ${it.take(8)}") }
+            }
+            GlassPillTab(
+                label = label,
+                selected = isCurrent,
+                onClick = { onSelect(variant) },
+            )
         }
     }
 }

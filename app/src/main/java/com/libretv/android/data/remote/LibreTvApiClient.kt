@@ -5,6 +5,7 @@ import com.libretv.android.data.model.AuthStatusResponse
 import com.libretv.android.data.model.BangumiCalendarDay
 import com.libretv.android.data.model.BangumiCalendarResponse
 import com.libretv.android.data.model.BangumiRawDay
+import com.libretv.android.data.model.ImportedConfigBundle
 import com.libretv.android.data.model.LiveEpgResponse
 import com.libretv.android.data.model.LivePlaylistResponse
 import com.libretv.android.data.model.LiveProbeOutcome
@@ -444,8 +445,16 @@ class LibreTvApiClient {
         config: ServerConnectionConfig,
         serverVerified: Boolean,
         force: Boolean = false,
+        localFileReader: ((String) -> String?)? = null,
     ): Result<LivePlaylistResponse> = withContext(Dispatchers.IO) {
         runCatching {
+            // 本地持久化导入的 M3U 文件直接读取解析
+            if (url.startsWith("localfile://")) {
+                val localText = localFileReader?.invoke(url) ?: error("本地 M3U 文件不存在或已被移除")
+                val parsed = M3uAndCmsParser.parseM3u(localText, null)
+                if (parsed.channels.isEmpty()) error("本地 M3U 文件未解析到有效频道")
+                return@runCatching parsed
+            }
             // 优先客户端直连 + 内置 GitHub/jsDelivr 镜像回退（零服务端依赖）
             val direct = runCatching {
                 val text = fetchTextWithFallback(url, config)
@@ -529,17 +538,18 @@ class LibreTvApiClient {
         }
     }
 
-    /** EPG 节目单：客户端本地直连解析 .xml/.xml.gz（带 3 小时缓存）→ 失败回退服务端 */
+    /** EPG 节目单：客户端本地直连解析 .xml/.xml.gz（带 3 小时缓存与频道名模糊匹配）→ 失败回退服务端 */
     suspend fun getLiveEpg(
         epgUrl: String,
         channelKey: String,
+        channelAliases: List<String>,
         config: ServerConnectionConfig,
         serverVerified: Boolean,
     ): Result<LiveEpgResponse> = withContext(Dispatchers.IO) {
         runCatching {
             val cached = XmltvLocalParser.getCached(epgUrl)
             if (cached != null) {
-                return@runCatching XmltvLocalParser.queryChannel(cached, channelKey)
+                return@runCatching XmltvLocalParser.queryChannel(cached, channelKey, channelAliases)
             }
 
             val direct = runCatching {
@@ -552,7 +562,7 @@ class LibreTvApiClient {
                             if (!res.isSuccessful) error("HTTP ${res.code}")
                             val bytes = res.body?.bytes() ?: error("空响应")
                             val parsed = XmltvLocalParser.parseAndCache(epgUrl, bytes)
-                            return@runCatching XmltvLocalParser.queryChannel(parsed, channelKey)
+                            return@runCatching XmltvLocalParser.queryChannel(parsed, channelKey, channelAliases)
                         }
                     } catch (t: Throwable) {
                         lastErr = t
@@ -685,7 +695,7 @@ class LibreTvApiClient {
         subUrl: String,
         config: ServerConnectionConfig,
         serverVerified: Boolean,
-    ): Result<SourceListPayload> = withContext(Dispatchers.IO) {
+    ): Result<ImportedConfigBundle> = withContext(Dispatchers.IO) {
         runCatching {
             val direct = runCatching {
                 val text = fetchTextWithFallback(subUrl, config, mapOf("Accept" to "application/json"))
@@ -699,7 +709,12 @@ class LibreTvApiClient {
                 okHttpClient.newCall(req).execute().use { res ->
                     val text = res.body?.string().orEmpty()
                     if (!res.isSuccessful) error("订阅导入失败 (HTTP ${res.code})")
-                    return@runCatching json.decodeFromString<SourceListPayload>(text)
+                    val srvPayload = json.decodeFromString<SourceListPayload>(text)
+                    return@runCatching ImportedConfigBundle(
+                        name = srvPayload.name,
+                        sources = srvPayload.sources,
+                        liveSources = srvPayload.liveSources,
+                    )
                 }
             }
             throw direct.exceptionOrNull() ?: IllegalStateException("订阅解析失败")

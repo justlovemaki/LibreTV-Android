@@ -610,6 +610,7 @@ private fun ContinueWatchingRow(
                                 pic = item.cover,
                             ),
                             resumeEpisode = item.episodeIndex,
+                            resumePositionMs = item.positionMs,
                         )
                     },
                     contentPadding = PaddingValues(9.dp),
@@ -630,8 +631,12 @@ private fun ContinueWatchingRow(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(item.title, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Spacer(modifier = Modifier.height(2.dp))
-                            Text(item.episodeName, color = p.accent, fontSize = 11.sp, maxLines = 1)
-                            Text(item.sourceName, color = p.textMuted, fontSize = 10.sp, maxLines = 1)
+                            val epLabel = if (item.positionMs > 3_000L) {
+                                val sec = item.positionMs / 1000L
+                                "${item.episodeName} · ${String.format("%02d:%02d", sec / 60, sec % 60)}"
+                            } else item.episodeName
+                            Text(epLabel, color = p.accent, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(item.sourceName, color = p.textMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

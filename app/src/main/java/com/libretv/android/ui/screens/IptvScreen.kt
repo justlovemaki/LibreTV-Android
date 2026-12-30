@@ -86,18 +86,8 @@ fun IptvScreen(
     val state by vm.uiState.collectAsState()
     val liveSources by vm.allLiveSources.collectAsState()
     val favorites by vm.favoriteChannels.collectAsState()
+    val filteredChannels by vm.filteredChannels.collectAsState()
     var showSourcePicker by remember { mutableStateOf(false) }
-
-    val filteredChannels = remember(
-        state.channels,
-        state.selectedGroup,
-        state.channelSearchQuery,
-        state.channelFilter,
-        state.probeOutcomes,
-        favorites,
-    ) {
-        vm.getFilteredChannels()
-    }
 
     val activeSourceName = liveSources.find { it.url == state.selectedLiveSourceUrl }?.name
         ?: liveSources.firstOrNull()?.name
@@ -275,11 +265,10 @@ private fun LivePlayerStage(
         if (livePlayback != null) {
             GlassVideoPlayer(
                 playback = livePlayback,
-                okHttpClient = vm.apiClient.okHttpClient,
+                engine = vm.playbackEngine,
                 onToggleFullscreen = { vm.setPlayerFullscreen(!livePlayback.isFullscreen) },
                 onPrev = { vm.switchChannelRelative(-1) },
                 onNext = { vm.switchChannelRelative(1) },
-                onAutoFallback = { vm.tryFallbackPlaybackRoute() },
                 onSwitchRoute = { vm.cyclePlaybackRoute() },
                 modifier = Modifier.fillMaxSize(),
             )

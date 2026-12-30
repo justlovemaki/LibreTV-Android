@@ -5,6 +5,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import com.libretv.android.data.local.SettingsStore
 import com.libretv.android.data.remote.LibreTvApiClient
+import com.libretv.android.domain.ConfigSyncManager
 
 class LibreTvApp : Application(), ImageLoaderFactory {
 
@@ -14,10 +15,14 @@ class LibreTvApp : Application(), ImageLoaderFactory {
     lateinit var settingsStore: SettingsStore
         private set
 
+    lateinit var configSyncManager: ConfigSyncManager
+        private set
+
     override fun onCreate() {
         super.onCreate()
         apiClient = LibreTvApiClient()
         settingsStore = SettingsStore(this)
+        configSyncManager = ConfigSyncManager(settingsStore)
     }
 
     override fun newImageLoader(): ImageLoader {

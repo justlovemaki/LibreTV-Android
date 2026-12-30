@@ -8,10 +8,13 @@ import com.libretv.android.data.model.LiveSourceConfig
 import com.libretv.android.data.model.ServerConnectionConfig
 import com.libretv.android.data.model.SourceConfig
 import com.libretv.android.data.model.WatchHistoryItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 
 private val Context.dataStore by preferencesDataStore(name = "libretv_prefs_v1")
 
@@ -30,6 +33,9 @@ class SettingsStore(private val context: Context) {
         private val KEY_CUSTOM_LIVE_SOURCES = stringPreferencesKey("custom_live_sources")
         private val KEY_FAVORITE_CHANNELS = stringPreferencesKey("favorite_channels")
         private val KEY_WATCH_HISTORY = stringPreferencesKey("watch_history")
+
+        const val LOCAL_M3U_SCHEME = "localfile://"
+        private const val LOCAL_M3U_DIR = "local_m3u"
 
         val BUILTIN_DEFAULT_LIVE_SOURCES = listOf(
             LiveSourceConfig(
@@ -105,5 +111,35 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveWatchHistory(items: List<WatchHistoryItem>) {
         context.dataStore.edit { it[KEY_WATCH_HISTORY] = json.encodeToString(items.take(40)) }
+    }
+
+    // ==================== Local M3U File Persistence ====================
+
+    private fun localM3uDir(): File {
+        return File(context.filesDir, LOCAL_M3U_DIR).apply { if (!exists()) mkdirs() }
+    }
+
+    suspend fun saveLocalM3uFile(displayName: String, content: String): String = withContext(Dispatchers.IO) {
+        val safeBase = displayName
+            .substringBeforeLast('.')
+            .replace(Regex("[^a-zA-Z0-9_\\u4e00-\\u9fa5-]"), "_")
+            .take(40)
+            .ifBlank { "playlist" }
+        val fileName = "${safeBase}_${System.currentTimeMillis()}.m3u"
+        File(localM3uDir(), fileName).writeText(content, Charsets.UTF_8)
+        "$LOCAL_M3U_SCHEME$fileName"
+    }
+
+    fun readLocalM3uFile(localUri: String): String? {
+        if (!localUri.startsWith(LOCAL_M3U_SCHEME)) return null
+        val fileName = localUri.removePrefix(LOCAL_M3U_SCHEME).substringAfterLast('/')
+        val file = File(localM3uDir(), fileName)
+        return if (file.exists() && file.isFile) file.readText(Charsets.UTF_8) else null
+    }
+
+    fun deleteLocalM3uFile(localUri: String) {
+        if (!localUri.startsWith(LOCAL_M3U_SCHEME)) return
+        val fileName = localUri.removePrefix(LOCAL_M3U_SCHEME).substringAfterLast('/')
+        runCatching { File(localM3uDir(), fileName).delete() }
     }
 }
