@@ -6,7 +6,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -27,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,21 +41,22 @@ import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -68,7 +75,9 @@ import com.libretv.android.ui.theme.CinematicGlassCanvas
 import com.libretv.android.ui.theme.LibreTvGlassTheme
 import com.libretv.android.ui.theme.LiquidGlassBox
 import com.libretv.android.ui.theme.LocalGlassPalette
+import com.libretv.android.ui.theme.glassOuterShadow
 import com.libretv.android.viewmodel.MainViewModel
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
 
@@ -115,12 +124,14 @@ private fun MainRootScaffold(
 ) {
     val state by vm.uiState.collectAsState()
     val filteredChannels by vm.filteredChannels.collectAsState()
-    val snackbarHostState = remember { SnackbarHostState() }
+    var visibleToast by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(state.toastMessage) {
         val msg = state.toastMessage
         if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
+            visibleToast = msg
+            delay(2_400)
+            visibleToast = null
             vm.clearToast()
         }
     }
@@ -153,6 +164,12 @@ private fun MainRootScaffold(
                 currentChannelUrl = state.currentChannel?.url,
                 onSelectChannel = if (fullscreenPlayback.isLive) ({ ch -> vm.playLiveChannel(ch, fullscreen = true) }) else null,
                 modifier = Modifier.fillMaxSize(),
+            )
+            GlassFloatingToast(
+                message = visibleToast,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 18.dp, start = 20.dp, end = 20.dp),
             )
         }
         return
@@ -218,13 +235,57 @@ private fun MainRootScaffold(
             }
         }
 
-        SnackbarHost(
-            hostState = snackbarHostState,
+        GlassFloatingToast(
+            message = visibleToast,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 8.dp),
+                .padding(top = 12.dp, start = 20.dp, end = 20.dp),
         )
+    }
+}
+
+/** 轻量悬浮深色磨砂胶囊 Toast（自适应文字宽度，绝不铺满全宽、不刺眼） */
+@Composable
+private fun GlassFloatingToast(
+    message: String?,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalGlassPalette.current
+    val shape = RoundedCornerShape(999.dp)
+    val bg = if (p.isDark) Color(0xE80F172A) else Color(0xF01E293B)
+
+    AnimatedVisibility(
+        visible = !message.isNullOrBlank(),
+        enter = fadeIn() + slideInVertically(initialOffsetY = { -it / 2 }),
+        exit = fadeOut() + slideOutVertically(targetOffsetY = { -it / 2 }),
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier
+                .widthIn(max = 320.dp)
+                .glassOuterShadow(shape = shape, blurRadius = 14.dp, offsetY = 4.dp, color = Color(0x88000000))
+                .clip(shape)
+                .background(bg)
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(p.accent),
+            )
+            Text(
+                text = message.orEmpty(),
+                color = Color(0xFFF8FAFC),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
