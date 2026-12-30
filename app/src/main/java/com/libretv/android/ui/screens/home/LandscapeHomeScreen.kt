@@ -137,137 +137,106 @@ internal fun LandscapeHomeScreen(
                 .fillMaxHeight(),
         )
 
-        // ==================== 右侧 60%：独立宽屏多列海报画廊 ====================
-        Column(
+        // ==================== 右侧 60%：继续观看置顶 + 宽屏多列海报画廊 ====================
+        LazyVerticalGrid(
+            state = gridState,
+            columns = gridColumns,
             modifier = Modifier
                 .weight(0.60f)
                 .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(if (metrics.isCompactHeight) 8.dp else 10.dp),
+            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (metrics.isCompactHeight) 10.dp else 12.dp),
         ) {
-            // 第一行：分段器 + 刷新 + 搜索（全部统一 36.dp 高度，完全齐平）
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                GlassSegmentedControl(
-                    options = SOURCE_SEGMENTS,
-                    selectedKey = state.recommendSource,
-                    onSelect = vm::setRecommendSource,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    GlassIconButton(
-                        size = 36.dp,
-                        subtle = true,
-                        onClick = { vm.loadRecommendations() },
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = p.textSecondary, modifier = Modifier.size(17.dp))
-                    }
-                    GlassIconButton(
-                        size = 36.dp,
-                        onClick = { vm.openVodSearch() },
-                    ) {
-                        Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = p.textPrimary, modifier = Modifier.size(17.dp))
-                    }
+            // 1. 最顶部：横向可滑动「继续观看」剧场条（不折叠、直接左右滑动选择）
+            if (history.isNotEmpty()) {
+                item(key = "lg_history_top", span = { GridItemSpan(maxLineSpan) }) {
+                    ContinueWatchingTheaterRow(
+                        vm = vm,
+                        history = history,
+                        compact = metrics.isCompactHeight,
+                    )
                 }
             }
 
-            // 第二行：完整宽度横向子分类胶囊
-            SubCategoryStrip(vm = vm, state = state)
-
-            // 顶部横向可滑动播放历史 + 海报网格主体（播放历史不折叠，直接左右滑动点选）
-            if (state.recommendLoading) {
-                LazyVerticalGrid(
-                    columns = gridColumns,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (history.isNotEmpty()) {
-                        item(key = "lg_history_loading", span = { GridItemSpan(maxLineSpan) }) {
-                            ContinueWatchingTheaterRow(
-                                vm = vm,
-                                history = history,
-                                compact = metrics.isCompactHeight,
-                                modifier = Modifier.padding(bottom = 2.dp),
-                            )
+            // 2. 分段器 + 刷新 + 搜索 + 子分类胶囊（全部统一 36.dp 高度，完全齐平）
+            item(key = "lg_filters", span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(if (metrics.isCompactHeight) 8.dp else 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        GlassSegmentedControl(
+                            options = SOURCE_SEGMENTS,
+                            selectedKey = state.recommendSource,
+                            onSelect = vm::setRecommendSource,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            GlassIconButton(
+                                size = 36.dp,
+                                subtle = true,
+                                onClick = { vm.loadRecommendations() },
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = p.textSecondary, modifier = Modifier.size(17.dp))
+                            }
+                            GlassIconButton(
+                                size = 36.dp,
+                                onClick = { vm.openVodSearch() },
+                            ) {
+                                Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = p.textPrimary, modifier = Modifier.size(17.dp))
+                            }
                         }
                     }
-                    items(12) { PosterSkeletonCard(shimmer = shimmer) }
+                    SubCategoryStrip(vm = vm, state = state)
                 }
+            }
+
+            // 3. 海报网格主体 / 骨架屏 / 错误提示
+            if (state.recommendLoading) {
+                items(12) { PosterSkeletonCard(shimmer = shimmer) }
             } else if (state.recommendError != null) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (history.isNotEmpty()) {
-                        ContinueWatchingTheaterRow(
-                            vm = vm,
-                            history = history,
-                            compact = metrics.isCompactHeight,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-                    }
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                item(key = "lg_error", span = { GridItemSpan(maxLineSpan) }) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
                         RecommendErrorCard(vm = vm, state = state)
                     }
                 }
             } else {
-                LazyVerticalGrid(
-                    state = gridState,
-                    columns = gridColumns,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (history.isNotEmpty()) {
-                        item(key = "lg_history", span = { GridItemSpan(maxLineSpan) }) {
-                            ContinueWatchingTheaterRow(
-                                vm = vm,
-                                history = history,
-                                compact = metrics.isCompactHeight,
-                                modifier = Modifier.padding(bottom = 2.dp),
-                            )
-                        }
-                    }
-                    itemsIndexed(
-                        state.recommendItems,
-                        key = { idx, item -> "lg_${idx}_${item.id}_${item.title}" },
-                    ) { idx, item ->
-                        CinemaPosterCard(
-                            title = item.title,
-                            imageUrl = vm.resolveImageUrl(item.cover),
-                            imageCandidates = vm.resolveImageCandidates(item.cover),
-                            rating = item.rating,
-                            rankNumber = if (isHotList && idx < 10) idx + 1 else null,
-                            onFocused = { focusedOverride = item },
-                            onClick = {
-                                focusedOverride = item
-                                vm.searchFromRecommendation(item.title)
-                            },
-                        )
-                    }
-                    if (state.recommendCanLoadMore) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center,
+                itemsIndexed(
+                    state.recommendItems,
+                    key = { idx, item -> "lg_${idx}_${item.id}_${item.title}" },
+                ) { idx, item ->
+                    CinemaPosterCard(
+                        title = item.title,
+                        imageUrl = vm.resolveImageUrl(item.cover),
+                        imageCandidates = vm.resolveImageCandidates(item.cover),
+                        rating = item.rating,
+                        rankNumber = if (isHotList && idx < 10) idx + 1 else null,
+                        onFocused = { focusedOverride = item },
+                        onClick = {
+                            focusedOverride = item
+                            vm.searchFromRecommendation(item.title)
+                        },
+                    )
+                }
+                if (state.recommendCanLoadMore) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            LiquidButton(
+                                compact = true,
+                                enabled = !state.recommendLoadingMore,
+                                onClick = { vm.loadMoreRecommendations() },
                             ) {
-                                LiquidButton(
-                                    compact = true,
-                                    enabled = !state.recommendLoadingMore,
-                                    onClick = { vm.loadMoreRecommendations() },
-                                ) {
-                                    Text(
-                                        text = if (state.recommendLoadingMore) "正在加载..." else "加载更多",
-                                        fontSize = 12.sp,
-                                    )
-                                }
+                                Text(
+                                    text = if (state.recommendLoadingMore) "正在加载..." else "加载更多",
+                                    fontSize = 12.sp,
+                                )
                             }
                         }
                     }

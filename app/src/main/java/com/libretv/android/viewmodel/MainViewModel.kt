@@ -21,6 +21,8 @@ import com.libretv.android.data.model.VodSourceSpeedOutcome
 import com.libretv.android.data.model.WatchHistoryItem
 import com.libretv.android.domain.VodAggregator
 import com.libretv.android.player.PlaybackEngine
+import com.libretv.android.server.LanConfigController
+import com.libretv.android.server.WebPushState
 import com.libretv.android.ui.MainDestination
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -112,6 +114,7 @@ data class MainUiState(
     // Active Player & Navigation
     val playback: ActivePlayback? = null,
     val hasTabBackStack: Boolean = false,
+    val settingsSectionKey: String = "SERVER",
     val toastMessage: String? = null,
 )
 
@@ -135,6 +138,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onVodEnded = { playNextEpisodeIfAvailable() },
         onVodProgressPersist = { posMs, durMs -> persistCurrentVodProgress(posMs, durMs) },
     )
+
+    private val lanConfigController: LanConfigController = LanConfigController(
+        context = application,
+        store = store,
+        configSync = configSync,
+        apiClient = apiClient,
+        hooks = object : LanConfigController.Hooks {
+            override fun getServerVerified(): Boolean = _uiState.value.serverVerified
+            override fun getServerVersion(): String = _uiState.value.serverVersion
+            override fun getServerDiagMessage(): String = _uiState.value.serverDiagMessage
+            override fun getRecommendSource(): String = _uiState.value.recommendSource
+            override fun getAllVodSources(): List<SourceConfig> = allVodSources.value
+            override fun getAllLiveSources(): List<LiveSourceConfig> = allLiveSources.value
+            override fun getServerDefaultSubscriptions(): List<SubscriptionRef> = _uiState.value.serverDefaultSubscriptions
+            override suspend fun loginServerBlocking(baseUrl: String, password: String): Result<String> =
+                this@MainViewModel.loginServerBlocking(baseUrl, password)
+            override fun disconnectServer() {
+                viewModelScope.launch { logoutServer() }
+            }
+            override fun onRecommendSourceUpdated(newSource: String) {
+                viewModelScope.launch {
+                    _uiState.update { it.copy(recommendSource = newSource) }
+                    loadRecommendations()
+                }
+            }
+            override fun onLocalM3uImported(source: LiveSourceConfig, rawContent: String) {
+                viewModelScope.launch {
+                    loadLiveSource(source, force = true)
+                }
+            }
+            override fun onPushDirectPlay(url: String, title: String) {
+                viewModelScope.launch { playPushedDirectUrl(url, title) }
+            }
+            override fun onPushSearch(keyword: String) {
+                viewModelScope.launch { searchFromRecommendation(keyword) }
+            }
+            override fun showToast(message: String) {
+                this@MainViewModel.showToast(message)
+            }
+        },
+    )
+
+    val webPushState: StateFlow<WebPushState> = lanConfigController.state
+
+    fun toggleWebPushServer(enable: Boolean) = lanConfigController.toggleServer(enable)
+
+    fun refreshWebPushNetwork(regeneratePin: Boolean = false) = lanConfigController.refreshNetworkAndPin(regeneratePin)
+
+    fun setWebPushRequirePin(require: Boolean) = lanConfigController.setRequirePin(require)
 
     val customVodSources: StateFlow<List<SourceConfig>> = store.customVodSourcesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -261,6 +313,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        lanConfigController.stopServer()
         playbackEngine.release()
     }
 
@@ -308,6 +361,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 loadLiveSource(first)
             }
         }
+    }
+
+    fun setSettingsSection(sectionKey: String) {
+        _uiState.update { it.copy(settingsSectionKey = sectionKey) }
+    }
+
+    fun openSettingsSection(sectionKey: String) {
+        _uiState.update { it.copy(settingsSectionKey = sectionKey) }
+        selectTab(MainDestination.SETTINGS)
     }
 
     /** 按系统返回键回到上一个来源页（从哪来回哪去） */
@@ -464,6 +526,102 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    suspend fun loginServerBlocking(baseUrl: String, password: String): Result<String> {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        if (cleanBase.isBlank()) return Result.failure(IllegalArgumentException("请填写 LibreTV 服务端地址"))
+        _uiState.update { it.copy(serverBusy = true, serverDiagMessage = "正在连接 LibreTV...") }
+
+        if (password.isNotBlank()) {
+            val loginRes = apiClient.login(cleanBase, password)
+            if (loginRes.isFailure) {
+                val msg = "登录失败：${loginRes.exceptionOrNull()?.message}"
+                _uiState.update { it.copy(serverBusy = false, serverDiagMessage = msg) }
+                return Result.failure(IllegalStateException(msg))
+            }
+            val resp = loginRes.getOrThrow()
+            if (!resp.success || resp.token.isNullOrBlank()) {
+                val msg = resp.error ?: "服务端未返回 Token，请确认服务端已开启 ALLOW_TOKEN_AUTH"
+                _uiState.update { it.copy(serverBusy = false, serverDiagMessage = msg) }
+                return Result.failure(IllegalStateException(msg))
+            }
+            val updated = _uiState.value.serverConfig.copy(
+                baseUrl = cleanBase,
+                token = resp.token,
+                expiresAt = resp.expiresAt ?: 0L,
+            )
+            store.saveServerConfig(updated)
+            _uiState.update { it.copy(serverConfig = updated) }
+        } else {
+            val updated = _uiState.value.serverConfig.copy(baseUrl = cleanBase)
+            store.saveServerConfig(updated)
+            _uiState.update { it.copy(serverConfig = updated) }
+        }
+
+        val stCfg = _uiState.value.serverConfig
+        return apiClient.getStatus(stCfg).mapCatching { status ->
+            val diag = when {
+                !status.passwordRequired -> "服务端已连通，但未设置 PASSWORD 环境变量"
+                !status.tokenAuthEnabled -> "已连通 LibreTV v${status.version}，但未开启跨端 Token 鉴权"
+                status.verified -> "已连接 LibreTV v${status.version}（同步 ${status.defaultLiveSources.size} 个直播源，${status.defaultSources.size} 个点播源）"
+                else -> "已连通 LibreTV v${status.version}，请输入密码登录"
+            }
+            _uiState.update {
+                it.copy(
+                    serverBusy = false,
+                    serverVerified = status.verified,
+                    serverTokenAuthEnabled = status.tokenAuthEnabled,
+                    serverVersion = status.version,
+                    serverDefaultVodSources = status.defaultSources.mapIndexed { idx, s ->
+                        s.copy(key = s.key.ifBlank { "srv_vod_$idx" }, origin = "server")
+                    },
+                    serverDefaultLiveSources = status.defaultLiveSources.mapIndexed { idx, s ->
+                        s.copy(key = s.key.ifBlank { "srv_live_$idx" }, origin = "server")
+                    },
+                    serverDefaultSubscriptions = status.defaultSubscriptions,
+                    serverDiagMessage = diag,
+                )
+            }
+            if (status.verified) loadRecommendations()
+            diag
+        }.onFailure { err ->
+            _uiState.update {
+                it.copy(serverBusy = false, serverVerified = false, serverDiagMessage = "连接失败：${err.message}")
+            }
+        }
+    }
+
+    /** 网页端推送直链到设备立即播放（支持 HLS / MP4 / RTSP / RTMP） */
+    fun playPushedDirectUrl(rawUrl: String, title: String) {
+        val st = _uiState.value
+        val candidates = apiClient.buildLivePlayCandidates(rawUrl, st.serverConfig, st.serverVerified)
+        val first = candidates.firstOrNull() ?: (rawUrl to "直连")
+        val pushedChannel = LiveChannel(
+            id = "web_push_${System.currentTimeMillis()}",
+            name = title,
+            url = rawUrl,
+            group = "网页推送",
+        )
+        selectTab(MainDestination.IPTV)
+        _uiState.update {
+            it.copy(
+                currentChannel = pushedChannel,
+                currentEpg = null,
+                playback = ActivePlayback(
+                    title = title,
+                    subtitle = "网页推送直链",
+                    rawUrl = rawUrl,
+                    playableUrl = first.first,
+                    isLive = true,
+                    routeBadge = first.second,
+                    candidates = candidates,
+                    candidateIndex = 0,
+                    isFullscreen = true,
+                ),
+            )
+        }
+        playbackEngine.load(playableUrl = first.first, isLive = true, startPositionMs = 0L, forceReload = true)
     }
 
     fun logoutServer() {

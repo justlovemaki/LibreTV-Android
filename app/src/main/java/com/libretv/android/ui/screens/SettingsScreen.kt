@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -50,7 +52,9 @@ fun SettingsScreen(
     val state by vm.uiState.collectAsState()
     val p = LocalGlassPalette.current
 
-    var activeSection by remember { mutableStateOf(SettingsSection.SERVER) }
+    val activeSection = remember(state.settingsSectionKey) {
+        SettingsSection.entries.find { it.name == state.settingsSectionKey } ?: SettingsSection.SERVER
+    }
     var showServerDialog by remember { mutableStateOf(false) }
     var showAddLiveDialog by remember { mutableStateOf(false) }
     var editingLiveSource by remember { mutableStateOf<LiveSourceConfig?>(null) }
@@ -73,7 +77,12 @@ fun SettingsScreen(
                 subtle = true,
                 contentPadding = PaddingValues(10.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Text(
                         text = "设置",
                         color = p.textPrimary,
@@ -87,7 +96,7 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp),
                             selected = selected,
-                            onClick = { activeSection = sec },
+                            onClick = { vm.setSettingsSection(sec.name) },
                             focusScale = 1.03f,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 11.dp),
                         ) {
@@ -160,7 +169,7 @@ fun SettingsScreen(
                         GlassPillTab(
                             label = sec.title,
                             selected = activeSection == sec,
-                            onClick = { activeSection = sec },
+                            onClick = { vm.setSettingsSection(sec.name) },
                         )
                     }
                 }

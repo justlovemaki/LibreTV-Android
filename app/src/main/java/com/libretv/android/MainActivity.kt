@@ -14,7 +14,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -368,7 +367,6 @@ private fun SlimGlassRail(
                         .clip(RoundedCornerShape(16.dp))
                         .background(bg)
                         .clickable(interactionSource = interactionSource, indication = null) { onSelect(dest) }
-                        .focusable(interactionSource = interactionSource)
                         .padding(vertical = if (isCompactHeight) 8.dp else 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp),

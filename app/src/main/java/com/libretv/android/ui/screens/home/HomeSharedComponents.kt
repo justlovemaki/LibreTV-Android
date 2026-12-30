@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.libretv.android.data.model.WatchHistoryItem
-import com.libretv.android.ui.MainDestination
 import com.libretv.android.ui.theme.GlassPillTab
 import com.libretv.android.ui.theme.LiquidButton
 import com.libretv.android.ui.theme.LiquidGlassBox
@@ -374,7 +373,7 @@ internal fun RecommendErrorCard(vm: MainViewModel, state: MainUiState) {
                     Text("重试", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 }
                 if (!state.serverVerified) {
-                    LiquidButton(compact = true, onClick = { vm.selectTab(MainDestination.SETTINGS) }) {
+                    LiquidButton(compact = true, onClick = { vm.openSettingsSection("SERVER") }) {
                         Text("连接服务端", fontSize = 12.5.sp)
                     }
                 }

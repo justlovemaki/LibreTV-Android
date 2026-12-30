@@ -10,7 +10,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -30,11 +29,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Movie
@@ -379,7 +380,6 @@ fun LiquidGlassBox(
     val finalMod = if (onClick != null) {
         baseMod
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .focusable(interactionSource = interactionSource)
     } else {
         baseMod
     }
@@ -442,7 +442,6 @@ fun GlassPillTab(
             .clip(shape)
             .background(bg)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .focusable(interactionSource = interactionSource)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -517,7 +516,6 @@ fun GlassSegmentedControl(
                         .clip(shape)
                         .background(bg)
                         .clickable(interactionSource = interactionSource, indication = null) { onSelect(key) }
-                        .focusable(interactionSource = interactionSource)
                         .padding(horizontal = if (fillWidth) 6.dp else 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -597,7 +595,6 @@ fun LiquidButton(
                 indication = null,
                 onClick = onClick,
             )
-            .focusable(enabled = enabled, interactionSource = interactionSource)
             .padding(horizontal = if (compact) 14.dp else 18.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -738,8 +735,7 @@ fun CinemaPosterCard(
     Column(
         modifier = modifier
             .scale(scale)
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .focusable(interactionSource = interactionSource),
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
@@ -917,7 +913,14 @@ fun GlassModalDialog(
                         Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = p.textSecondary, modifier = Modifier.size(16.dp))
                     }
                 }
-                content()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    content()
+                }
             }
         }
     }

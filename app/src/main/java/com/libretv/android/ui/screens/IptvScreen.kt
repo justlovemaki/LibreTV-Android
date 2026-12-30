@@ -3,7 +3,6 @@ package com.libretv.android.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -210,7 +209,7 @@ fun IptvScreen(
     if (showSourcePicker) {
         GlassModalDialog(title = "选择 IPTV 直播源", onDismiss = { showSourcePicker = false }) {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().height(320.dp),
+                modifier = Modifier.fillMaxWidth().height(if (metrics.isCompactHeight) 220.dp else 300.dp),
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -578,7 +577,6 @@ private fun CleanChannelRow(
                 .clip(RoundedCornerShape(12.dp))
                 .background(rowBg)
                 .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-                .focusable(interactionSource = interactionSource)
                 .padding(horizontal = 10.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),

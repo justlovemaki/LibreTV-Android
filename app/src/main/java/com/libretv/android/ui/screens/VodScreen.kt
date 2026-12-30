@@ -62,7 +62,6 @@ import androidx.compose.ui.unit.sp
 import com.libretv.android.data.model.SearchResultItem
 import com.libretv.android.data.model.VodSourceSpeedOutcome
 import com.libretv.android.ui.AdaptiveMetrics
-import com.libretv.android.ui.MainDestination
 import com.libretv.android.ui.player.GlassVideoPlayer
 import com.libretv.android.ui.theme.CinemaPosterCard
 import com.libretv.android.ui.theme.GlassIconButton
@@ -140,7 +139,7 @@ fun VodScreen(
                 modifier = Modifier.height(42.dp),
                 shape = RoundedCornerShape(999.dp),
                 subtle = true,
-                onClick = { vm.selectTab(MainDestination.SETTINGS) },
+                onClick = { vm.openSettingsSection("VOD") },
                 contentPadding = PaddingValues(horizontal = 12.dp),
             ) {
                 Row(
@@ -166,13 +165,26 @@ fun VodScreen(
         }
 
         if (vodGroups.isEmpty() && !state.vodSearching) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+                contentAlignment = Alignment.Center,
+            ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (metrics.isCompactHeight) 7.dp else 10.dp),
+                    modifier = Modifier.padding(
+                        horizontal = 20.dp,
+                        vertical = if (metrics.isCompactHeight) 10.dp else 24.dp,
+                    ),
                 ) {
-                    Icon(Icons.Rounded.Movie, contentDescription = null, tint = p.textMuted.copy(alpha = 0.5f), modifier = Modifier.size(44.dp))
+                    Icon(
+                        Icons.Rounded.Movie,
+                        contentDescription = null,
+                        tint = p.textMuted.copy(alpha = 0.5f),
+                        modifier = Modifier.size(if (metrics.isCompactHeight) 34.dp else 44.dp),
+                    )
                     Text(
                         text = if (enabledCount == 0) "尚未配置点播源" else "输入关键词跨源聚合搜索",
                         color = p.textPrimary,
@@ -180,13 +192,25 @@ fun VodScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = if (enabledCount == 0) "前往设置连接 LibreTV、导入订阅或手动添加点播源" else "支持 LibreTV 服务端流式聚合与本地直连",
+                        text = if (enabledCount == 0) "前往设置连接 LibreTV、网页推送、导入订阅或手动添加点播源" else "支持 LibreTV 服务端流式聚合与本地直连",
                         color = p.textMuted,
                         fontSize = 12.sp,
                     )
                     if (enabledCount == 0) {
-                        LiquidButton(primary = true, compact = true, onClick = { vm.selectTab(MainDestination.SETTINGS) }) {
-                            Text("配置点播源", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            LiquidButton(
+                                primary = true,
+                                compact = true,
+                                onClick = { vm.openSettingsSection("VOD") },
+                            ) {
+                                Text("配置点播源", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            LiquidButton(
+                                compact = true,
+                                onClick = { vm.openSettingsSection("WEB_PUSH") },
+                            ) {
+                                Text("网页推送配置", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            }
                         }
                     }
                 }
