@@ -257,7 +257,7 @@ fun CinematicGlassCanvas(
 }
 
 /**
- * 液态磨砂玻璃容器：克制半透明填充 + 0.75dp 顶部高光丝线 + D-Pad 聚焦柔光缩放
+ * 液态磨砂玻璃容器：通透半透明表面 + 柔和悬浮投影（无硬边框），D-Pad 聚焦柔和抬升
  */
 @Composable
 fun LiquidGlassBox(
@@ -282,24 +282,35 @@ fun LiquidGlassBox(
     )
 
     val fillColor = when {
-        selected -> if (p.isDark) Color(0x33FFFFFF) else p.accentSoft
+        selected -> if (p.isDark) Color(0x36FFFFFF) else p.accentSoft
         strong -> p.glassSurfaceStrong
         subtle -> p.glassSurfaceSubtle
         else -> p.glassSurface
     }
 
-    val borderBrush = when {
-        isFocused && onClick != null -> SolidColor(p.focusRing)
-        selected -> Brush.linearGradient(listOf(p.accent.copy(alpha = 0.75f), p.glassRimTop))
-        else -> Brush.verticalGradient(listOf(p.glassRimTop, p.glassRimBottom))
+    val shadowElevation = when {
+        isFocused && onClick != null -> 14.dp
+        selected -> 10.dp
+        strong -> 10.dp
+        subtle -> 4.dp
+        else -> 7.dp
     }
-    val borderWidth: Dp = if (isFocused && onClick != null) 1.8.dp else 0.75.dp
+    val shadowColor = when {
+        isFocused && onClick != null -> p.focusRing
+        selected -> p.accent
+        else -> if (p.isDark) Color(0xCC000000) else Color(0x400F172A)
+    }
 
     val baseMod = modifier
         .scale(scale)
+        .shadow(
+            elevation = shadowElevation,
+            shape = shape,
+            ambientColor = shadowColor,
+            spotColor = shadowColor,
+        )
         .clip(shape)
         .background(fillColor)
-        .border(BorderStroke(borderWidth, borderBrush), shape)
 
     val finalMod = if (onClick != null) {
         baseMod
@@ -312,7 +323,7 @@ fun LiquidGlassBox(
     Box(modifier = finalMod.padding(contentPadding), content = content)
 }
 
-/** 轻量胶囊筛选标签（无厚重边框，选中态纯白/主色微光） */
+/** 轻量胶囊筛选标签（无边框，采用柔和悬浮阴影区分层级） */
 @Composable
 fun GlassPillTab(
     label: String,
@@ -331,7 +342,7 @@ fun GlassPillTab(
     val bg by animateColorAsState(
         targetValue = when {
             selected -> if (p.isDark) Color(0xFFF8FAFC) else p.accent
-            else -> if (p.isDark) Color(0x14FFFFFF) else Color(0x99FFFFFF)
+            else -> if (p.isDark) Color(0x1EFFFFFF) else Color(0xCCFFFFFF)
         },
         label = "pillBg",
     )
@@ -343,18 +354,28 @@ fun GlassPillTab(
         label = "pillFg",
     )
     val shape = RoundedCornerShape(999.dp)
-    val border = when {
-        isFocused -> BorderStroke(1.6.dp, p.focusRing)
-        selected -> BorderStroke(0.dp, Color.Transparent)
-        else -> BorderStroke(0.6.dp, p.glassRimTop)
+    val shadowElevation = when {
+        isFocused -> 12.dp
+        selected -> 9.dp
+        else -> 4.dp
+    }
+    val shadowColor = when {
+        isFocused -> p.focusRing
+        selected -> if (p.isDark) Color(0x88FFFFFF) else p.accent
+        else -> if (p.isDark) Color(0xBB000000) else Color(0x380F172A)
     }
 
     Row(
         modifier = modifier
             .scale(scale)
+            .shadow(
+                elevation = shadowElevation,
+                shape = shape,
+                ambientColor = shadowColor,
+                spotColor = shadowColor,
+            )
             .clip(shape)
             .background(bg)
-            .border(border, shape)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .focusable(interactionSource = interactionSource)
             .padding(horizontal = 14.dp, vertical = 7.dp),
@@ -374,7 +395,7 @@ fun GlassPillTab(
     }
 }
 
-/** 分段式玻璃选择器（iOS Segmented Control 风格） */
+/** 分段式玻璃选择器（iOS Segmented Control 风格，以阴影取代边框） */
 @Composable
 fun GlassSegmentedControl(
     options: List<Pair<String, String>>,
@@ -406,11 +427,30 @@ fun GlassSegmentedControl(
                     else -> p.textSecondary
                 }
                 val shape = RoundedCornerShape(999.dp)
+                val pillShadow = when {
+                    isFocused -> 10.dp
+                    active -> 6.dp
+                    else -> 0.dp
+                }
+                val pillShadowColor = when {
+                    isFocused -> p.focusRing
+                    active -> if (p.isDark) Color(0x77FFFFFF) else p.accent
+                    else -> Color.Transparent
+                }
                 Box(
                     modifier = Modifier
+                        .then(
+                            if (pillShadow > 0.dp) {
+                                Modifier.shadow(
+                                    elevation = pillShadow,
+                                    shape = shape,
+                                    ambientColor = pillShadowColor,
+                                    spotColor = pillShadowColor,
+                                )
+                            } else Modifier
+                        )
                         .clip(shape)
                         .background(bg)
-                        .then(if (isFocused) Modifier.border(1.5.dp, p.focusRing, shape) else Modifier)
                         .clickable(interactionSource = interactionSource, indication = null) { onSelect(key) }
                         .focusable(interactionSource = interactionSource)
                         .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -429,7 +469,7 @@ fun GlassSegmentedControl(
     }
 }
 
-/** 精致玻璃动作按钮（主按钮为高亮纯白/高对比流光，次按钮为通透磨砂） */
+/** 精致玻璃动作按钮（无外框，以多层柔光投影营造悬浮立体感） */
 @Composable
 fun LiquidButton(
     onClick: () -> Unit,
@@ -450,7 +490,7 @@ fun LiquidButton(
     val shape = RoundedCornerShape(999.dp)
     val bg = when {
         !enabled -> p.glassSurfaceSubtle
-        danger -> Color(0x33EF4444)
+        danger -> Color(0x38EF4444)
         primary -> if (p.isDark) Color(0xFFF8FAFC) else p.accent
         else -> p.glassSurface
     }
@@ -460,19 +500,31 @@ fun LiquidButton(
         primary -> if (p.isDark) Color(0xFF07090F) else Color.White
         else -> p.textPrimary
     }
-    val border = when {
-        isFocused && enabled -> BorderStroke(1.8.dp, p.focusRing)
-        primary -> BorderStroke(0.dp, Color.Transparent)
-        danger -> BorderStroke(0.8.dp, p.danger.copy(alpha = 0.45f))
-        else -> BorderStroke(0.75.dp, p.glassRimTop)
+    val shadowElevation = when {
+        !enabled -> 0.dp
+        isFocused -> 14.dp
+        primary -> 10.dp
+        danger -> 7.dp
+        else -> 6.dp
+    }
+    val shadowColor = when {
+        isFocused -> p.focusRing
+        danger -> p.danger
+        primary -> if (p.isDark) Color(0x88FFFFFF) else p.accent
+        else -> if (p.isDark) Color(0xCC000000) else Color(0x400F172A)
     }
 
     Row(
         modifier = modifier
             .scale(scale)
+            .shadow(
+                elevation = shadowElevation,
+                shape = shape,
+                ambientColor = shadowColor,
+                spotColor = shadowColor,
+            )
             .clip(shape)
             .background(bg)
-            .border(border, shape)
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
@@ -493,7 +545,7 @@ fun LiquidButton(
     }
 }
 
-/** 自定义纤细液态玻璃输入框（替代笨重的 Material3 OutlinedTextField） */
+/** 自定义纤细液态玻璃输入框（无硬边框，柔和投影 + 聚焦微光） */
 @Composable
 fun GlassTextField(
     value: String,
@@ -512,19 +564,19 @@ fun GlassTextField(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val shape = RoundedCornerShape(14.dp)
+    val shadowColor = if (isFocused) p.accent else if (p.isDark) Color(0xBB000000) else Color(0x330F172A)
 
     Row(
         modifier = modifier
             .height(height)
-            .clip(shape)
-            .background(if (p.isDark) Color(0x16FFFFFF) else Color(0xCCFFFFFF))
-            .border(
-                BorderStroke(
-                    width = if (isFocused) 1.4.dp else 0.75.dp,
-                    color = if (isFocused) p.accent else p.glassRimTop,
-                ),
-                shape,
+            .shadow(
+                elevation = if (isFocused) 9.dp else 4.dp,
+                shape = shape,
+                ambientColor = shadowColor,
+                spotColor = shadowColor,
             )
+            .clip(shape)
+            .background(if (p.isDark) Color(0x1CFFFFFF) else Color(0xDDFFFFFF))
             .padding(horizontal = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
