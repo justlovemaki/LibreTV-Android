@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
@@ -119,7 +120,7 @@ fun VodScreen(
             .padding(horizontal = padH, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Spotlight 风格极简玻璃搜索栏（无外层冗余方框）
+        // Spotlight 风格极简玻璃搜索栏：竖屏仅保留「搜索框 + 搜索」保证充裕输入宽度，工具胶囊自然收进次行右侧
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -129,13 +130,13 @@ fun VodScreen(
                 value = state.vodSearchQuery,
                 onValueChange = vm::setVodSearchQuery,
                 placeholder = "搜片名或拼音缩写（如 qyn → 庆余年）...",
-                height = 42.dp,
+                height = 40.dp,
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = p.accent, modifier = Modifier.size(18.dp)) },
                 trailingIcon = if (state.vodSearchQuery.isNotEmpty()) {
                     {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .clickable { vm.clearVodSearchQuery() },
                             contentAlignment = Alignment.Center,
@@ -144,7 +145,7 @@ fun VodScreen(
                                 Icons.Rounded.Close,
                                 contentDescription = "清空",
                                 tint = p.textMuted,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(15.dp),
                             )
                         }
                     }
@@ -153,56 +154,70 @@ fun VodScreen(
                 keyboardActions = KeyboardActions(onSearch = { vm.searchVod() }),
                 modifier = Modifier.weight(1f),
             )
-            if (vodGroups.isNotEmpty() || state.vodSearching) {
+            if (metrics.isLandscapeOrWide && (vodGroups.isNotEmpty() || state.vodSearching)) {
                 GlassIconButton(
-                    size = 42.dp,
+                    size = 40.dp,
                     subtle = true,
                     onClick = { vm.returnToVodSearchHub() },
                 ) {
-                    Icon(Icons.Rounded.Keyboard, contentDescription = "返回键盘与记录", tint = p.textPrimary, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Rounded.Keyboard, contentDescription = "返回键盘与记录", tint = p.textPrimary, modifier = Modifier.size(18.dp))
                 }
             }
-            LiquidButton(primary = true, compact = true, onClick = { vm.searchVod() }, modifier = Modifier.height(42.dp)) {
-                Text(if (state.vodSearching) "搜索中" else "搜索", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-            LiquidGlassBox(
-                modifier = Modifier.height(42.dp),
-                shape = RoundedCornerShape(999.dp),
-                subtle = true,
-                selected = activeDlCount > 0,
-                onClick = { vm.openSettingsSection("DOWNLOADS") },
-                contentPadding = PaddingValues(horizontal = 11.dp),
+            LiquidButton(
+                primary = true,
+                compact = true,
+                height = 40.dp,
+                horizontalPadding = 16.dp,
+                onClick = { vm.searchVod() },
             ) {
-                Row(
-                    modifier = Modifier.fillMaxHeight(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Text(
+                    text = if (state.vodSearching) "搜索中" else "搜索",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            if (metrics.isLandscapeOrWide) {
+                LiquidGlassBox(
+                    modifier = Modifier.height(40.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    subtle = true,
+                    selected = activeDlCount > 0,
+                    onClick = { vm.openSettingsSection("DOWNLOADS") },
+                    contentPadding = PaddingValues(horizontal = 11.dp),
                 ) {
-                    Icon(
-                        Icons.Rounded.DownloadForOffline,
-                        contentDescription = "下载管理",
-                        tint = if (activeDlCount > 0) p.accent else p.textSecondary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    if (activeDlCount > 0) {
-                        Text("$activeDlCount", color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxHeight(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.DownloadForOffline,
+                            contentDescription = "下载管理",
+                            tint = if (activeDlCount > 0) p.accent else p.textSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        if (activeDlCount > 0) {
+                            Text("$activeDlCount", color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
-            }
-            LiquidGlassBox(
-                modifier = Modifier.height(42.dp),
-                shape = RoundedCornerShape(999.dp),
-                subtle = true,
-                onClick = { vm.openSettingsSection("VOD") },
-                contentPadding = PaddingValues(horizontal = 12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxHeight(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                LiquidGlassBox(
+                    modifier = Modifier.height(40.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    subtle = true,
+                    onClick = { vm.openSettingsSection("VOD") },
+                    contentPadding = PaddingValues(horizontal = 12.dp),
                 ) {
-                    Icon(Icons.Rounded.Tune, contentDescription = "点播源", tint = p.textSecondary, modifier = Modifier.size(15.dp))
-                    Text("$enabledCount", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.fillMaxHeight(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Rounded.Tune, contentDescription = "点播源", tint = p.textSecondary, modifier = Modifier.size(15.dp))
+                        Text("$enabledCount", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -210,11 +225,80 @@ fun VodScreen(
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(state.vodSearchStatus, color = p.textMuted, fontSize = 12.sp)
-            if (state.vodSearching) {
-                CircularProgressIndicator(modifier = Modifier.size(14.dp), color = p.accent, strokeWidth = 2.dp)
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = state.vodSearchStatus,
+                    color = p.textMuted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (state.vodSearching) {
+                    CircularProgressIndicator(modifier = Modifier.size(13.dp), color = p.accent, strokeWidth = 2.dp)
+                }
+            }
+            if (!metrics.isLandscapeOrWide) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (vodGroups.isNotEmpty() || state.vodSearching) {
+                        GlassIconButton(
+                            size = 30.dp,
+                            subtle = true,
+                            onClick = { vm.returnToVodSearchHub() },
+                        ) {
+                            Icon(Icons.Rounded.History, contentDescription = "返回搜索记录", tint = p.textSecondary, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                    LiquidGlassBox(
+                        modifier = Modifier.height(30.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        subtle = true,
+                        selected = activeDlCount > 0,
+                        onClick = { vm.openSettingsSection("DOWNLOADS") },
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxHeight(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.DownloadForOffline,
+                                contentDescription = "下载管理",
+                                tint = if (activeDlCount > 0) p.accent else p.textSecondary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            if (activeDlCount > 0) {
+                                Text("$activeDlCount", color = p.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    LiquidGlassBox(
+                        modifier = Modifier.height(30.dp),
+                        shape = RoundedCornerShape(999.dp),
+                        subtle = true,
+                        onClick = { vm.openSettingsSection("VOD") },
+                        contentPadding = PaddingValues(horizontal = 9.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxHeight(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(Icons.Rounded.Tune, contentDescription = "点播源", tint = p.textSecondary, modifier = Modifier.size(14.dp))
+                            Text("$enabledCount", color = p.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
             }
         }
 
