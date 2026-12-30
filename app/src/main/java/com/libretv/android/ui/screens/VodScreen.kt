@@ -237,6 +237,7 @@ private fun VodDetailScreen(
                         onNext = if (state.currentEpisodeIndex + 1 < episodes.size) ({ vm.playVodEpisode(state.currentEpisodeIndex + 1) }) else null,
                         onEnded = { vm.playNextEpisodeIfAvailable() },
                         onAutoFallback = { vm.tryFallbackPlaybackRoute() },
+                        onSwitchRoute = { vm.cyclePlaybackRoute() },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -350,6 +351,7 @@ private fun VodDetailScreen(
                         onNext = if (state.currentEpisodeIndex + 1 < episodes.size) ({ vm.playVodEpisode(state.currentEpisodeIndex + 1) }) else null,
                         onEnded = { vm.playNextEpisodeIfAvailable() },
                         onAutoFallback = { vm.tryFallbackPlaybackRoute() },
+                        onSwitchRoute = { vm.cyclePlaybackRoute() },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

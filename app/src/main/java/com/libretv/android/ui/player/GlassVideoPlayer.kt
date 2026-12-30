@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -93,6 +94,7 @@ fun GlassVideoPlayer(
     onNext: (() -> Unit)? = null,
     onEnded: (() -> Unit)? = null,
     onAutoFallback: (() -> Boolean)? = null,
+    onSwitchRoute: (() -> Unit)? = null,
     onCloseFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -304,18 +306,33 @@ fun GlassVideoPlayer(
                         color = Color(0xFFFCA5A5),
                         fontSize = 13.sp,
                     )
-                    LiquidButton(
-                        primary = true,
-                        compact = true,
-                        onClick = {
-                            errorMessage = null
-                            isBuffering = true
-                            exoPlayer.prepare()
-                            exoPlayer.playWhenReady = true
-                        },
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text("重新连接", fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LiquidButton(
+                            primary = true,
+                            compact = true,
+                            onClick = {
+                                errorMessage = null
+                                isBuffering = true
+                                exoPlayer.prepare()
+                                exoPlayer.playWhenReady = true
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text("重新连接", fontSize = 13.sp)
+                        }
+                        if (onSwitchRoute != null && playback.candidates.size > 1) {
+                            LiquidButton(
+                                compact = true,
+                                onClick = {
+                                    errorMessage = null
+                                    isBuffering = true
+                                    onSwitchRoute()
+                                },
+                            ) {
+                                Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text("切换线路", fontSize = 13.sp)
+                            }
+                        }
                     }
                 }
             }
@@ -386,19 +403,28 @@ fun GlassVideoPlayer(
                         }
                     }
 
-                    // Route badge
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0x4038BDF8))
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    // 可点击切换线路胶囊（直连 ⇄ 回退代理 ⇄ 服务端代理）
+                    val hasMultipleRoutes = playback.candidates.size > 1 && onSwitchRoute != null
+                    LiquidGlassBox(
+                        shape = RoundedCornerShape(999.dp),
+                        selected = playback.candidateIndex > 0,
+                        onClick = if (hasMultipleRoutes) onSwitchRoute else null,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                     ) {
-                        Text(
-                            text = playback.routeBadge,
-                            color = Color(0xFFBAE6FD),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (hasMultipleRoutes) {
+                                Icon(Icons.Rounded.SwapHoriz, contentDescription = "切换线路", tint = Color(0xFFBAE6FD), modifier = Modifier.size(14.dp))
+                            }
+                            Text(
+                                text = playback.routeBadge,
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                     }
 
                     if (!playback.isLive) {

@@ -400,7 +400,7 @@ private fun SettingsSectionContent(
                 SettingsSection.SERVER -> {
                     ServerStatusHeroCard(vm = vm, onOpenDialog = onOpenServerDialog)
                     Text(
-                        "安卓端可 100% 脱离服务端独立运行；连接服务端仅用于同步服务端环境变量预置源与点播报错回退（电视直播始终直连，绝不走服务端代理）。",
+                        "安卓端可 100% 脱离服务端独立运行；连接服务端后，直播与点播均默认直连，报错时自动回退代理并支持在播放器顶栏手动切换。",
                         color = p.textMuted,
                         fontSize = 12.sp,
                     )

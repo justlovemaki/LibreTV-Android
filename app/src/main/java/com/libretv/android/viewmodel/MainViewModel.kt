@@ -492,9 +492,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun playLiveChannel(channel: LiveChannel, fullscreen: Boolean = false) {
         val st = _uiState.value
-        // 电视直播严禁走服务端中转代理：默认直连，仅配置了自定义回退代理时作为报错兜底
-        val candidateUrls = apiClient.buildLivePlayCandidates(channel.url, st.serverConfig)
-        val candidates = candidateUrls.mapIndexed { idx, u -> u to if (idx == 0) "直连" else "回退代理" }
+        // 直播默认直连，报错自动回退代理，且支持播放器顶栏一键手动切换线路
+        val candidates = apiClient.buildLivePlayCandidates(channel.url, st.serverConfig, st.serverVerified)
         val first = candidates.firstOrNull() ?: (channel.url to "直连")
         _uiState.update {
             it.copy(
@@ -777,6 +776,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         return true
+    }
+
+    /** 手动循环切换播放线路（直连 ⇄ 回退代理 ⇄ 服务端代理） */
+    fun cyclePlaybackRoute() {
+        val pb = _uiState.value.playback ?: return
+        if (pb.candidates.size <= 1) {
+            showToast("暂无其他可用代理线路（可在设置中连接服务端或配置回退代理）")
+            return
+        }
+        val nextIdx = (pb.candidateIndex + 1) % pb.candidates.size
+        val (nextUrl, nextBadge) = pb.candidates[nextIdx]
+        _uiState.update { st ->
+            st.copy(
+                playback = pb.copy(
+                    playableUrl = nextUrl,
+                    routeBadge = nextBadge,
+                    candidateIndex = nextIdx,
+                ),
+                toastMessage = "已手动切换为：$nextBadge",
+            )
+        }
     }
 
     fun setPlayerFullscreen(fullscreen: Boolean) {

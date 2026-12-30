@@ -130,14 +130,22 @@ class LibreTvApiClient {
         return candidates.toList()
     }
 
-    /** 直播流始终直连（绝不默认经由 Vercel/服务端中转消耗流量和触发超时） */
-    fun buildLivePlayCandidates(rawUrl: String, config: ServerConnectionConfig): List<String> {
-        if (!rawUrl.startsWith("http", true)) return listOf(rawUrl)
-        val list = mutableListOf(rawUrl)
+    /** 直播流候选链：默认直连优先，报错时按序自动回退（自定义代理 → 已连 LibreTV 直播流代理），也支持播放器内手动切换 */
+    fun buildLivePlayCandidates(
+        rawUrl: String,
+        config: ServerConnectionConfig,
+        serverVerified: Boolean,
+    ): List<Pair<String, String>> {
+        if (!rawUrl.startsWith("http", true)) return listOf(rawUrl to "直连")
+        val list = mutableListOf(rawUrl to "直连")
         if (config.fallbackProxyUrl.isNotBlank()) {
-            list.add(applyProxyTemplate(config.fallbackProxyUrl, rawUrl))
+            list.add(applyProxyTemplate(config.fallbackProxyUrl, rawUrl) to "回退代理")
         }
-        return list.distinct()
+        if (serverVerified && config.baseUrl.isNotBlank() && config.token.isNotBlank()) {
+            val serverLiveProxy = "${cleanBase(config.baseUrl)}/api/live/stream?url=${enc(rawUrl)}&token=${enc(config.token)}"
+            list.add(serverLiveProxy to "服务端代理")
+        }
+        return list.distinctBy { it.first }
     }
 
     /** 点播流候选链：默认直连优先，报错时自动按序回退到自定义代理 / LibreTV 点播代理 */
