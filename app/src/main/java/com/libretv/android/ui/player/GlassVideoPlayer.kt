@@ -93,6 +93,7 @@ fun GlassVideoPlayer(
     onPrev: (() -> Unit)? = null,
     onNext: (() -> Unit)? = null,
     onSwitchRoute: (() -> Unit)? = null,
+    onSwitchSource: (() -> Unit)? = null,
     onCloseFullscreen: (() -> Unit)? = null,
     osdChannels: List<LiveChannel> = emptyList(),
     osdGroups: List<String> = emptyList(),
@@ -300,6 +301,15 @@ fun GlassVideoPlayer(
                             ) {
                                 Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Text("切换线路", fontSize = 13.sp)
+                            }
+                        }
+                        if (!playback.isLive && onSwitchSource != null) {
+                            LiquidButton(
+                                compact = true,
+                                onClick = { onSwitchSource() },
+                            ) {
+                                Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text("换片源", fontSize = 13.sp)
                             }
                         }
                     }

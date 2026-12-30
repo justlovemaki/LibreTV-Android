@@ -71,6 +71,8 @@ data class MainUiState(
     val bangumiDays: List<BangumiCalendarDay> = emptyList(),
     val recommendItems: List<RecommendItem> = emptyList(),
     val recommendLoading: Boolean = false,
+    val recommendLoadingMore: Boolean = false,
+    val recommendCanLoadMore: Boolean = false,
     val recommendError: String? = null,
 
     // IPTV
@@ -118,9 +120,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val playbackEngine: PlaybackEngine = PlaybackEngine(
         context = application,
-        okHttpClient = apiClient.okHttpClient,
+        baseOkHttpClient = apiClient.okHttpClient,
         scope = viewModelScope,
         onAutoFallback = { tryFallbackPlaybackRoute() },
+        onAutoSwitchVodSource = { tryAutoSwitchNextVodSource() },
         onVodEnded = { playNextEpisodeIfAvailable() },
         onVodProgressPersist = { posMs, durMs -> persistCurrentVodProgress(posMs, durMs) },
     )
@@ -217,6 +220,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var probeJob: Job? = null
     private var vodSearchJob: Job? = null
     private var initialLoaded = false
+    private val triedVodVariantIds = LinkedHashSet<String>()
 
     init {
         viewModelScope.launch {
@@ -425,16 +429,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun loadRecommendations() {
         val st = _uiState.value
         viewModelScope.launch {
-            _uiState.update { it.copy(recommendLoading = true, recommendError = null) }
+            _uiState.update {
+                it.copy(
+                    recommendLoading = true,
+                    recommendLoadingMore = false,
+                    recommendCanLoadMore = false,
+                    recommendError = null,
+                )
+            }
             when (st.recommendSource) {
                 "douban" -> {
-                    apiClient.getDoubanRecommend(st.serverConfig, st.serverVerified, st.doubanType, st.doubanTag)
-                        .onSuccess { items ->
-                            _uiState.update { it.copy(recommendLoading = false, recommendItems = items) }
+                    apiClient.getDoubanRecommend(
+                        config = st.serverConfig,
+                        serverVerified = st.serverVerified,
+                        type = st.doubanType,
+                        tag = st.doubanTag,
+                        pageStart = 0,
+                        pageSize = 30,
+                    ).onSuccess { items ->
+                        _uiState.update {
+                            it.copy(
+                                recommendLoading = false,
+                                recommendItems = items,
+                                recommendCanLoadMore = items.size >= 20,
+                            )
                         }
-                        .onFailure { err ->
-                            _uiState.update { it.copy(recommendLoading = false, recommendError = err.message) }
-                        }
+                    }.onFailure { err ->
+                        _uiState.update { it.copy(recommendLoading = false, recommendError = err.message) }
+                    }
                 }
                 "bangumi" -> {
                     apiClient.getBangumiCalendar(st.serverConfig, st.serverVerified)
@@ -458,6 +480,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             _uiState.update { it.copy(recommendLoading = false, recommendError = err.message) }
                         }
                 }
+            }
+        }
+    }
+
+    /** 豆瓣分类推荐分页加载更多 */
+    fun loadMoreRecommendations() {
+        val st = _uiState.value
+        if (st.recommendSource != "douban" || st.recommendLoading || st.recommendLoadingMore || !st.recommendCanLoadMore) return
+        val nextStart = st.recommendItems.size
+        viewModelScope.launch {
+            _uiState.update { it.copy(recommendLoadingMore = true) }
+            apiClient.getDoubanRecommend(
+                config = st.serverConfig,
+                serverVerified = st.serverVerified,
+                type = st.doubanType,
+                tag = st.doubanTag,
+                pageStart = nextStart,
+                pageSize = 30,
+            ).onSuccess { more ->
+                val seen = st.recommendItems.map { it.id }.toHashSet()
+                val appended = more.filter { seen.add(it.id) }
+                _uiState.update {
+                    it.copy(
+                        recommendLoadingMore = false,
+                        recommendItems = it.recommendItems + appended,
+                        recommendCanLoadMore = appended.isNotEmpty() && more.size >= 15,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(recommendLoadingMore = false) }
+                showToast("加载更多失败：${err.message}")
             }
         }
     }
@@ -714,6 +767,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openVodGroup(group: VodGroup) {
+        triedVodVariantIds.clear()
         openVodDetail(
             item = group.primary,
             variants = group.variants,
@@ -725,7 +779,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         resumeEpisode: Int = -1,
         resumePositionMs: Long = -1L,
         variants: List<SearchResultItem>? = null,
+        resetTriedVariants: Boolean = true,
     ) {
+        if (resetTriedVariants) {
+            triedVodVariantIds.clear()
+        }
+        triedVodVariantIds.add("${item.sourceKey}_${item.vodId}")
         val st = _uiState.value
         val source = allVodSources.value.find { it.key == item.sourceKey }
             ?: SourceConfig(
@@ -785,18 +844,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** 详情页一键换源：保留当前集数与播放进度 */
-    fun switchVodSource(variant: SearchResultItem) {
+    fun switchVodSource(variant: SearchResultItem, isAutoSwitch: Boolean = false) {
         val st = _uiState.value
         if (st.selectedVodItem?.sourceKey == variant.sourceKey && st.selectedVodItem.vodId == variant.vodId) return
         val keepEpisode = st.currentEpisodeIndex.coerceAtLeast(0)
         val keepPos = playbackEngine.currentPositionMs()
-        showToast("正在切换片源：${variant.sourceName}")
+        showToast(
+            if (isAutoSwitch) "当前片源连接异常，已自动切换：${variant.sourceName}"
+            else "正在切换片源：${variant.sourceName}"
+        )
         openVodDetail(
             item = variant,
             resumeEpisode = keepEpisode,
             resumePositionMs = keepPos,
             variants = st.vodSourceVariants,
+            resetTriedVariants = !isAutoSwitch,
         )
+    }
+
+    /** 起播失败时自动切换到下一个未尝试的同名片源（避免用户卡死在失效源） */
+    private fun tryAutoSwitchNextVodSource(): Boolean {
+        val st = _uiState.value
+        if (st.vodSourceVariants.size <= 1) return false
+        val next = st.vodSourceVariants.firstOrNull { v ->
+            !triedVodVariantIds.contains("${v.sourceKey}_${v.vodId}")
+        } ?: return false
+        switchVodSource(next, isAutoSwitch = true)
+        return true
+    }
+
+    /** 手动循环切换下一个同名片源（播放器报错浮层按钮） */
+    fun cycleNextVodSource() {
+        val st = _uiState.value
+        val list = st.vodSourceVariants
+        if (list.size <= 1) {
+            showToast("暂无其他同名片源可切换")
+            return
+        }
+        val curIdx = list.indexOfFirst {
+            it.sourceKey == st.selectedVodItem?.sourceKey && it.vodId == st.selectedVodItem?.vodId
+        }
+        val next = list[(curIdx + 1).coerceAtLeast(0) % list.size]
+        switchVodSource(next, isAutoSwitch = false)
     }
 
     fun closeVodDetail() {
@@ -1192,6 +1281,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             favoriteChannels = favoriteChannels.value,
             watchHistory = watchHistory.value,
         )
+    }
+
+    fun removeWatchHistoryItem(sourceKey: String, vodId: String) {
+        viewModelScope.launch {
+            store.saveWatchHistory(
+                watchHistory.value.filterNot { it.sourceKey == sourceKey && it.vodId == vodId }
+            )
+        }
     }
 
     fun clearWatchHistory() {

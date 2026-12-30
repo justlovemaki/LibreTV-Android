@@ -248,15 +248,17 @@ class LibreTvApiClient {
 
     // ==================== Home Recommendations (100% Standalone + Fallback) ====================
 
-    /** 豆瓣分类推荐：客户端直连豆瓣（带 Referer）→ 自定义代理回退 → 已连服务端回退 */
+    /** 豆瓣分类推荐（支持分页加载更多）：客户端直连豆瓣（带 Referer）→ 自定义代理回退 → 已连服务端回退 */
     suspend fun getDoubanRecommend(
         config: ServerConnectionConfig,
         serverVerified: Boolean,
         type: String,
         tag: String,
+        pageStart: Int = 0,
+        pageSize: Int = 30,
     ): Result<List<RecommendItem>> = withContext(Dispatchers.IO) {
         runCatching {
-            val target = "https://movie.douban.com/j/search_subjects?type=${enc(type)}&tag=${enc(tag)}&sort=recommend&page_limit=24&page_start=0"
+            val target = "https://movie.douban.com/j/search_subjects?type=${enc(type)}&tag=${enc(tag)}&sort=recommend&page_limit=$pageSize&page_start=$pageStart"
             val directAttempt = runCatching {
                 val req = Request.Builder()
                     .url(target)
@@ -297,7 +299,7 @@ class LibreTvApiClient {
             if (serverVerified && config.baseUrl.isNotBlank()) {
                 val req = buildServerRequest(
                     config,
-                    "/api/douban?type=${enc(type)}&tag=${enc(tag)}&pageStart=0&pageSize=24"
+                    "/api/douban?type=${enc(type)}&tag=${enc(tag)}&pageStart=$pageStart&pageSize=$pageSize"
                 ).get().build()
                 okHttpClient.newCall(req).execute().use { res ->
                     val text = res.body?.string().orEmpty()
@@ -323,26 +325,58 @@ class LibreTvApiClient {
         }
     }
 
-    /** 影视热榜：直连 60s 主实例 → 官方实例回退 → 可选 LibreTV 服务端回退 */
+    /**
+     * 影视热榜：直连 60s 主实例 → 官方实例回退 → 可选 LibreTV 服务端回退；
+     * 因豆瓣周榜上游仅返回 Top 10（扣去焦点卡片后仅剩 9 条），不足 20 条时自动补齐同分类豆瓣热门片单（去重）。
+     */
     suspend fun getHotList(
         config: ServerConnectionConfig,
         serverVerified: Boolean,
         listId: String,
     ): Result<List<RecommendItem>> = withContext(Dispatchers.IO) {
         runCatching {
-            val standalone = runCatching { fetchStandaloneHotList(listId) }
-            if (standalone.isSuccess && standalone.getOrDefault(emptyList()).isNotEmpty()) {
-                return@runCatching standalone.getOrThrow()
-            }
-            if (serverVerified && config.baseUrl.isNotBlank()) {
-                val req = buildServerRequest(config, "/api/hot-list?id=${enc(listId)}").get().build()
-                okHttpClient.newCall(req).execute().use { res ->
-                    val text = res.body?.string().orEmpty()
-                    if (!res.isSuccessful) error("榜单加载失败 (HTTP ${res.code})")
-                    return@runCatching json.decodeFromString<RecommendListResponse>(text).items
+            val baseList = runCatching { fetchStandaloneHotList(listId) }
+                .getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+                ?: run {
+                    if (serverVerified && config.baseUrl.isNotBlank()) {
+                        val req = buildServerRequest(config, "/api/hot-list?id=${enc(listId)}").get().build()
+                        okHttpClient.newCall(req).execute().use { res ->
+                            val text = res.body?.string().orEmpty()
+                            if (!res.isSuccessful) error("榜单加载失败 (HTTP ${res.code})")
+                            json.decodeFromString<RecommendListResponse>(text).items
+                        }
+                    } else emptyList()
                 }
+
+            val supplementPair = when (listId) {
+                "douban_movie_weekly" -> "movie" to "热门"
+                "douban_tv_chinese" -> "tv" to "国产剧"
+                "douban_tv_global" -> "tv" to "美剧"
+                "douban_show_chinese" -> "tv" to "综艺"
+                "douban_show_global" -> "tv" to "热门"
+                "baidu_teleplay" -> "tv" to "国产剧"
+                else -> "movie" to "热门"
             }
-            throw standalone.exceptionOrNull() ?: IllegalStateException("热榜获取失败")
+
+            if (baseList.size >= 24) return@runCatching baseList
+
+            val extra = getDoubanRecommend(
+                config = config,
+                serverVerified = serverVerified,
+                type = supplementPair.first,
+                tag = supplementPair.second,
+                pageStart = 0,
+                pageSize = 24,
+            ).getOrDefault(emptyList())
+
+            val seenTitles = LinkedHashSet<String>()
+            val merged = buildList {
+                baseList.forEach { if (seenTitles.add(it.title.trim().lowercase())) add(it) }
+                extra.forEach { if (seenTitles.add(it.title.trim().lowercase())) add(it) }
+            }
+            if (merged.isEmpty()) error("热榜获取失败")
+            merged
         }
     }
 
@@ -628,7 +662,7 @@ class LibreTvApiClient {
         return channelFlow {
             val allResults = mutableListOf<SearchResultItem>()
             coroutineScope {
-                filteredSources.take(25).map { src ->
+                filteredSources.take(50).map { src ->
                     async(Dispatchers.IO) {
                         val start = System.currentTimeMillis()
                         val items = runCatching {

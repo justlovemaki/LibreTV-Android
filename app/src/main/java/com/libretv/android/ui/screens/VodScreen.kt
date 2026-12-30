@@ -242,6 +242,7 @@ private fun VodDetailScreen(
                         onPrev = if (state.currentEpisodeIndex > 0) ({ vm.playVodEpisode(state.currentEpisodeIndex - 1) }) else null,
                         onNext = if (state.currentEpisodeIndex + 1 < episodes.size) ({ vm.playVodEpisode(state.currentEpisodeIndex + 1) }) else null,
                         onSwitchRoute = { vm.cyclePlaybackRoute() },
+                        onSwitchSource = if (state.vodSourceVariants.size > 1) ({ vm.cycleNextVodSource() }) else null,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -378,6 +379,7 @@ private fun VodDetailScreen(
                         onPrev = if (state.currentEpisodeIndex > 0) ({ vm.playVodEpisode(state.currentEpisodeIndex - 1) }) else null,
                         onNext = if (state.currentEpisodeIndex + 1 < episodes.size) ({ vm.playVodEpisode(state.currentEpisodeIndex + 1) }) else null,
                         onSwitchRoute = { vm.cyclePlaybackRoute() },
+                        onSwitchSource = if (state.vodSourceVariants.size > 1) ({ vm.cycleNextVodSource() }) else null,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

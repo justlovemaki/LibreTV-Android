@@ -1,6 +1,7 @@
 package com.libretv.android.player
 
 import android.content.Context
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -19,7 +20,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import java.util.concurrent.TimeUnit
 
 data class PlaybackEngineState(
     val isPlaying: Boolean = false,
@@ -34,21 +38,26 @@ data class PlaybackEngineState(
 
 /**
  * 共享播放器引擎（Facade + Observer 模式）：
- * - 生命周期绑定至 MainViewModel，在竖屏/横屏/全屏切换时复用同一个 ExoPlayer 实例，
- *   彻底解决切换全屏重建播放器导致点播进度归零、直播黑屏重连的问题；
- * - 内置直播断流指数退避重连（上限 3 次，耗尽后自动触发代理回退）与缓冲卡死看门狗；
+ * - 使用独立的 HTTP/1.1 媒体 OkHttpClient（规避国内 HLS/M3U8 CDN 因 HTTP/2 多路复用引发的「连接关闭 / StreamReset」）；
+ * - 生命周期绑定至 MainViewModel，在竖屏/横屏/全屏切换时复用同一个 ExoPlayer 实例，零重载、零进度丢失；
+ * - 内置直播断流指数退避重连、点播瞬时 IO 重试与起播失败自动切源，以及缓冲卡死看门狗；
  * - 自动在后台（ON_PAUSE）暂停播放并回写点播观看进度。
  */
 @OptIn(UnstableApi::class)
 class PlaybackEngine(
     context: Context,
-    okHttpClient: OkHttpClient,
+    baseOkHttpClient: OkHttpClient,
     private val scope: CoroutineScope,
     private val onAutoFallback: () -> Boolean,
+    private val onAutoSwitchVodSource: () -> Boolean,
     private val onVodEnded: () -> Unit,
     private val onVodProgressPersist: (positionMs: Long, durationMs: Long) -> Unit,
 ) {
     companion object {
+        private const val TAG = "LibreTV-Player"
+        private const val MEDIA_UA =
+            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
         val PLAYBACK_SPEEDS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
         val RESIZE_MODES = listOf(
             AspectRatioFrameLayout.RESIZE_MODE_FIT to "适应",
@@ -56,13 +65,39 @@ class PlaybackEngine(
             AspectRatioFrameLayout.RESIZE_MODE_FILL to "拉伸",
         )
         private const val MAX_LIVE_RECONNECTS = 3
+        private const val MAX_VOD_IO_RETRIES = 1
         private const val STALL_TIMEOUT_MS = 18_000L
         private const val PROGRESS_PERSIST_INTERVAL_MS = 5_000L
     }
 
+    /** 媒体专用 OkHttpClient：强制 HTTP/1.1 + 自动补齐 Referer/Accept + 独立短连接池 */
+    private val mediaHttpClient: OkHttpClient = baseOkHttpClient.newBuilder()
+        .protocols(listOf(Protocol.HTTP_1_1))
+        .connectionPool(ConnectionPool(4, 30, TimeUnit.SECONDS))
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .addInterceptor { chain ->
+            val orig = chain.request()
+            val rb = orig.newBuilder()
+                .header("User-Agent", MEDIA_UA)
+                .header("Accept", "*/*")
+                .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+            if (orig.header("Referer") == null) {
+                val u = orig.url
+                val portPart = if ((u.scheme == "http" && u.port == 80) || (u.scheme == "https" && u.port == 443)) "" else ":${u.port}"
+                rb.header("Referer", "${u.scheme}://${u.host}$portPart/")
+            }
+            chain.proceed(rb.build())
+        }
+        .build()
+
     val exoPlayer: ExoPlayer = run {
-        val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
-            .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
+        val dataSourceFactory = OkHttpDataSource.Factory(mediaHttpClient)
+            .setUserAgent(MEDIA_UA)
         ExoPlayer.Builder(context.applicationContext)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build()
@@ -73,6 +108,8 @@ class PlaybackEngine(
 
     private var activeUrl: String = ""
     private var activeIsLive: Boolean = false
+    private var hasRenderedReady: Boolean = false
+    private var vodIoRetries: Int = 0
     private var lastPersistedAt: Long = 0L
     private var tickerJob: Job? = null
     private var reconnectJob: Job? = null
@@ -88,6 +125,8 @@ class PlaybackEngine(
                 Player.STATE_READY -> {
                     cancelStallWatchdog()
                     reconnectJob?.cancel()
+                    hasRenderedReady = true
+                    vodIoRetries = 0
                     val dur = exoPlayer.duration.coerceAtLeast(0L)
                     _state.update {
                         it.copy(
@@ -124,14 +163,42 @@ class PlaybackEngine(
         override fun onPlayerError(error: PlaybackException) {
             cancelStallWatchdog()
             reconnectJob?.cancel()
+            Log.w(TAG, "Playback error [${error.errorCodeName}] url=$activeUrl cause=${error.cause}", error)
+
+            // 1. 点播瞬时网络抖动/连接关闭：先无缝从当前进度自动重试一次
+            if (!activeIsLive && isTransientIoError(error) && vodIoRetries < MAX_VOD_IO_RETRIES) {
+                vodIoRetries++
+                val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                _state.update { it.copy(isBuffering = true, errorMessage = null, reconnectAttempt = vodIoRetries) }
+                reconnectJob = scope.launch {
+                    delay(700)
+                    if (activeUrl.isNotBlank()) {
+                        if (resumePos > 0L) exoPlayer.seekTo(resumePos)
+                        exoPlayer.prepare()
+                        exoPlayer.playWhenReady = true
+                        startStallWatchdog()
+                    }
+                }
+                return
+            }
+
+            // 2. 尝试切换下一条代理回退线路（自定义代理 / 服务端代理）
             if (onAutoFallback()) {
                 _state.update { it.copy(isBuffering = true, errorMessage = null, reconnectAttempt = 0) }
                 return
             }
+
+            // 3. 点播尚未起播就失败：自动尝试下一个同名聚合片源，减少用户手动换源次数
+            if (!activeIsLive && !hasRenderedReady && onAutoSwitchVodSource()) {
+                _state.update { it.copy(isBuffering = true, errorMessage = null, reconnectAttempt = 0) }
+                return
+            }
+
+            val rootReason = humanizePlaybackError(error)
             _state.update {
                 it.copy(
                     isBuffering = false,
-                    errorMessage = "播放出错：${error.errorCodeName}（${error.localizedMessage ?: "流地址不可达"}）",
+                    errorMessage = rootReason,
                 )
             }
         }
@@ -152,7 +219,6 @@ class PlaybackEngine(
         if (!forceReload && playableUrl == activeUrl && playableUrl.isNotBlank() && _state.value.errorMessage == null) {
             return
         }
-        // 切源/切集前先把当前点播进度落盘
         if (!activeIsLive && activeUrl.isNotBlank()) {
             persistProgressNow(force = true)
         }
@@ -161,6 +227,8 @@ class PlaybackEngine(
 
         activeUrl = playableUrl
         activeIsLive = isLive
+        hasRenderedReady = false
+        vodIoRetries = 0
         val safeStart = if (isLive) 0L else startPositionMs.coerceAtLeast(0L)
         _state.update {
             it.copy(
@@ -192,6 +260,7 @@ class PlaybackEngine(
     fun retry() {
         if (activeUrl.isBlank()) return
         reconnectJob?.cancel()
+        vodIoRetries = 0
         _state.update { it.copy(errorMessage = null, isBuffering = true, reconnectAttempt = 0) }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
@@ -237,7 +306,6 @@ class PlaybackEngine(
         return RESIZE_MODES[nextIdx]
     }
 
-    /** 退到后台或锁屏时立即暂停并落盘进度，防止声音在后台泄漏 */
     fun pauseForBackground() {
         if (!activeIsLive && activeUrl.isNotBlank()) {
             persistProgressNow(force = true)
@@ -247,7 +315,6 @@ class PlaybackEngine(
         }
     }
 
-    /** 停止当前播放并清空媒体状态（退出详情页或切换无关 Tab 时调用） */
     fun stop() {
         if (!activeIsLive && activeUrl.isNotBlank()) {
             persistProgressNow(force = true)
@@ -255,6 +322,8 @@ class PlaybackEngine(
         reconnectJob?.cancel()
         cancelStallWatchdog()
         activeUrl = ""
+        hasRenderedReady = false
+        vodIoRetries = 0
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
         _state.update {
@@ -282,6 +351,30 @@ class PlaybackEngine(
         exoPlayer.release()
     }
 
+    private fun isTransientIoError(error: PlaybackException): Boolean = when (error.errorCode) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> true
+        else -> false
+    }
+
+    private fun humanizePlaybackError(error: PlaybackException): String {
+        val causeMsg = error.cause?.localizedMessage?.takeIf { it.isNotBlank() }
+        val base = when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> "源站拒绝连接或已关闭"
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "连接源站超时"
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "源站返回异常状态码（可能已失效或防盗链）"
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> "视频流格式不受支持或源站返回非视频页"
+            else -> "播放出错（${error.errorCodeName}）"
+        }
+        return if (causeMsg != null && !causeMsg.equals("Source error", true)) {
+            "$base：${causeMsg.take(80)}"
+        } else {
+            "$base，可尝试切换其他片源或代理线路"
+        }
+    }
+
     private fun scheduleLiveReconnect(reason: String) {
         val nextAttempt = _state.value.reconnectAttempt + 1
         if (nextAttempt > MAX_LIVE_RECONNECTS) {
@@ -297,7 +390,7 @@ class PlaybackEngine(
             }
             return
         }
-        val backoffMs = (1000L shl (nextAttempt - 1)).coerceAtMost(4000L) // 1s → 2s → 4s
+        val backoffMs = (1000L shl (nextAttempt - 1)).coerceAtMost(4000L)
         _state.update { it.copy(isBuffering = true, reconnectAttempt = nextAttempt, errorMessage = null) }
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
@@ -317,11 +410,13 @@ class PlaybackEngine(
             if (exoPlayer.playbackState == Player.STATE_BUFFERING && activeUrl.isNotBlank()) {
                 if (onAutoFallback()) {
                     _state.update { it.copy(isBuffering = true, errorMessage = null, reconnectAttempt = 0) }
+                } else if (!activeIsLive && !hasRenderedReady && onAutoSwitchVodSource()) {
+                    _state.update { it.copy(isBuffering = true, errorMessage = null, reconnectAttempt = 0) }
                 } else {
                     _state.update {
                         it.copy(
                             isBuffering = false,
-                            errorMessage = "缓冲超时（18秒无响应），源站可能拥堵或不可达",
+                            errorMessage = "缓冲超时（18秒无响应），请尝试切换片源或线路",
                         )
                     }
                 }

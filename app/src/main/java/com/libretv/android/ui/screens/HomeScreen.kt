@@ -2,6 +2,7 @@ package com.libretv.android.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,8 +27,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -120,7 +123,7 @@ private fun PortraitHomeLayout(
 ) {
     val p = LocalGlassPalette.current
     val featured = state.recommendItems.firstOrNull()
-    val gridItems = if (state.recommendItems.size > 1) state.recommendItems.drop(1) else state.recommendItems
+    val gridItems = state.recommendItems
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
@@ -195,7 +198,14 @@ private fun PortraitHomeLayout(
             }
         }
 
-        // 紧凑两行筛选：第一行居中分段控制器 + 刷新；第二行轻量化横向分类芯片
+        // 继续观看横向条：独立置于分类推荐区上方（不夹在标签和海报墙之间），支持单条删除与一键清空
+        if (history.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                ContinueWatchingRow(vm = vm, history = history, cardWidthDp = 204)
+            }
+        }
+
+        // 紧凑两行筛选：紧接其下即为对应分类的海报墙
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -221,13 +231,6 @@ private fun PortraitHomeLayout(
             }
         }
 
-        // 继续观看横向条（仅在有记录时出现）
-        if (history.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                ContinueWatchingRow(vm = vm, history = history, cardWidthDp = 196)
-            }
-        }
-
         // 加载 / 错误 / 3列无外框影院海报墙
         if (state.recommendLoading) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -248,6 +251,26 @@ private fun PortraitHomeLayout(
                     rating = item.rating,
                     onClick = { vm.searchFromRecommendation(item.title) },
                 )
+            }
+            if (state.recommendCanLoadMore) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        LiquidButton(
+                            compact = true,
+                            enabled = !state.recommendLoadingMore,
+                            onClick = { vm.loadMoreRecommendations() },
+                        ) {
+                            Text(
+                                text = if (state.recommendLoadingMore) "正在加载更多..." else "加载更多 (${gridItems.size})",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -348,7 +371,7 @@ private fun LandscapeAndTvHomeLayout(
 ) {
     val p = LocalGlassPalette.current
     val featured = state.recommendItems.firstOrNull()
-    val restItems = if (state.recommendItems.size > 1) state.recommendItems.drop(1) else state.recommendItems
+    val restItems = state.recommendItems
     val padH = if (metrics.isTv) 28.dp else 18.dp
     val posterWidth = when {
         metrics.isTv -> 152.dp
@@ -532,7 +555,25 @@ private fun LandscapeAndTvHomeLayout(
             if (secondRow.isNotEmpty()) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("更多精彩", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("更多精彩 (${secondRow.size})", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            if (state.recommendCanLoadMore) {
+                                LiquidButton(
+                                    compact = true,
+                                    enabled = !state.recommendLoadingMore,
+                                    onClick = { vm.loadMoreRecommendations() },
+                                ) {
+                                    Text(
+                                        text = if (state.recommendLoadingMore) "加载中..." else "加载更多",
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                        }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             itemsIndexed(secondRow, key = { idx, item -> "r2_${idx}_${item.id}_${item.title}" }) { _, item ->
                                 CinemaPosterCard(
@@ -588,9 +629,29 @@ private fun ContinueWatchingRow(
 ) {
     val p = LocalGlassPalette.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(Icons.Rounded.History, contentDescription = null, tint = p.accent, modifier = Modifier.size(16.dp))
-            Text("继续观看", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Rounded.History, contentDescription = null, tint = p.accent, modifier = Modifier.size(16.dp))
+                Text("继续观看", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+            LiquidGlassBox(
+                shape = RoundedCornerShape(999.dp),
+                subtle = true,
+                onClick = { vm.clearWatchHistory() },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = "清空记录", tint = p.textMuted, modifier = Modifier.size(13.dp))
+                    Text("清空", color = p.textMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                }
+            }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             itemsIndexed(history.take(10), key = { idx, item -> "h_${idx}_${item.sourceKey}_${item.vodId}" }) { _, item ->
@@ -617,7 +678,7 @@ private fun ContinueWatchingRow(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
                     ) {
                         AsyncImage(
                             model = vm.resolveImageUrl(item.cover),
@@ -638,6 +699,16 @@ private fun ContinueWatchingRow(
                             Text(epLabel, color = p.accent, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(item.sourceName, color = p.textMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "移除记录",
+                            tint = p.textMuted,
+                            modifier = Modifier
+                                .align(Alignment.Top)
+                                .size(16.dp)
+                                .clip(CircleShape)
+                                .clickable { vm.removeWatchHistoryItem(item.sourceKey, item.vodId) },
+                        )
                     }
                 }
             }
