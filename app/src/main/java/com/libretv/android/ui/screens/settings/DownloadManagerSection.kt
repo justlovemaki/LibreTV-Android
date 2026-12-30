@@ -169,23 +169,26 @@ private fun DownloadTaskCard(
     onDelete: () -> Unit,
 ) {
     val p = LocalGlassPalette.current
-    val statusText = when (task.status) {
+    val leftStatusText = when (task.status) {
         DownloadStatus.QUEUED -> "等待队列中..."
         DownloadStatus.DOWNLOADING -> buildString {
             val pct = (task.progress * 100).toInt().coerceIn(0, 100)
-            append("$pct%")
+            append("下载中 $pct%")
             if (task.isHls && task.totalSegments > 0) {
                 append(" · ${task.completedSegments}/${task.totalSegments}片")
-            } else if (task.downloadedBytes > 0L) {
+            }
+            if (task.downloadedBytes > 0L) {
                 append(" · ${formatBytes(task.downloadedBytes)}")
             }
-            if (task.speedBytesPerSec > 0L) {
-                append(" · ${formatBytes(task.speedBytesPerSec)}/s")
-            }
         }
-        DownloadStatus.PAUSED -> "已暂停 · ${(task.progress * 100).toInt()}% (${formatBytes(task.downloadedBytes)})"
-        DownloadStatus.COMPLETED -> "已离线缓存 · ${formatBytes(task.downloadedBytes)}"
+        DownloadStatus.PAUSED -> "已暂停 ${(task.progress * 100).toInt()}% · ${formatBytes(task.downloadedBytes)}"
+        DownloadStatus.COMPLETED -> "已离线缓存"
         DownloadStatus.FAILED -> "失败：${task.errorMessage ?: "网络中断"}"
+    }
+    val rightMetricText = when (task.status) {
+        DownloadStatus.DOWNLOADING -> if (task.speedBytesPerSec > 0L) "${formatBytes(task.speedBytesPerSec)}/s" else "连接中..."
+        DownloadStatus.COMPLETED -> formatBytes(task.downloadedBytes)
+        else -> ""
     }
     val statusColor = when (task.status) {
         DownloadStatus.COMPLETED -> p.success
@@ -198,7 +201,7 @@ private fun DownloadTaskCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         subtle = true,
-        contentPadding = PaddingValues(10.dp),
+        contentPadding = PaddingValues(11.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
@@ -208,7 +211,7 @@ private fun DownloadTaskCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 44.dp, height = 58.dp)
+                        .size(width = 44.dp, height = 56.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0x18FFFFFF)),
                     contentAlignment = Alignment.Center,
@@ -218,7 +221,7 @@ private fun DownloadTaskCard(
                             model = coverUrl,
                             contentDescription = task.title,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(width = 44.dp, height = 58.dp),
+                            modifier = Modifier.size(width = 44.dp, height = 56.dp),
                         )
                     } else {
                         Icon(Icons.Rounded.Movie, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(20.dp))
@@ -227,7 +230,7 @@ private fun DownloadTaskCard(
 
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        text = "${task.title} · ${task.episodeName}",
+                        text = task.title,
                         color = p.textPrimary,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
@@ -235,21 +238,16 @@ private fun DownloadTaskCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = statusText,
-                        color = statusColor,
+                        text = listOf(
+                            task.episodeName,
+                            task.sourceName.takeIf { it.isNotBlank() },
+                            if (task.isHls) "HLS" else null,
+                        ).filterNotNull().joinToString(" · "),
+                        color = p.textSecondary,
                         fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (task.sourceName.isNotBlank()) {
-                        Text(
-                            text = "${task.sourceName}${if (task.isHls) " · HLS" else ""}",
-                            color = p.textMuted,
-                            fontSize = 10.5.sp,
-                            maxLines = 1,
-                        )
-                    }
                 }
 
                 // 平级独立按钮区（遥控器与触控零冲突）
@@ -286,7 +284,7 @@ private fun DownloadTaskCard(
                 }
             }
 
-            // 进度条
+            // 独立整宽进度条 + 状态/速度底栏：彻底告别窄屏速度被裁切！
             if (task.status != DownloadStatus.COMPLETED) {
                 Box(
                     modifier = Modifier
@@ -301,6 +299,32 @@ private fun DownloadTaskCard(
                             .fillMaxWidth(task.progress.coerceIn(0.02f, 1f))
                             .clip(RoundedCornerShape(999.dp))
                             .background(if (task.status == DownloadStatus.FAILED) p.danger else p.accent),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = leftStatusText,
+                    color = statusColor,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+                if (rightMetricText.isNotEmpty()) {
+                    Text(
+                        text = rightMetricText,
+                        color = if (task.status == DownloadStatus.DOWNLOADING) p.accent else p.success,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }

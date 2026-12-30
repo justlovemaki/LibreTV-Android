@@ -323,6 +323,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         serverConfig = cfg,
                         recommendSource = if (!initialLoaded) cfg.recommendSource else it.recommendSource,
+                        episodeDescending = cfg.episodeDescending,
+                        playOrderReverse = cfg.playOrderReverse,
                     )
                 }
                 if (!initialLoaded) {
@@ -1709,12 +1711,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleEpisodeDescending() {
-        _uiState.update { it.copy(episodeDescending = !it.episodeDescending) }
+        val next = !_uiState.value.episodeDescending
+        _uiState.update { it.copy(episodeDescending = next) }
+        updateServerPreferences { it.copy(episodeDescending = next) }
     }
 
     fun togglePlayOrderReverse() {
         val next = !_uiState.value.playOrderReverse
         _uiState.update { it.copy(playOrderReverse = next) }
+        updateServerPreferences { it.copy(playOrderReverse = next) }
         showToast(if (next) "连播方向：向左播放 (←)" else "连播方向：向右播放 (→)")
     }
 
