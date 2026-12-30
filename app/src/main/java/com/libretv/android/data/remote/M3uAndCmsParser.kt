@@ -1,0 +1,277 @@
+package com.libretv.android.data.remote
+
+import com.libretv.android.data.model.EpisodeItem
+import com.libretv.android.data.model.LiveChannel
+import com.libretv.android.data.model.LivePlaylistResponse
+import com.libretv.android.data.model.LiveSourceConfig
+import com.libretv.android.data.model.SearchResultItem
+import com.libretv.android.data.model.SourceConfig
+import com.libretv.android.data.model.SourceListPayload
+import com.libretv.android.data.model.VideoDetail
+import com.libretv.android.data.model.VideoInfo
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.net.URI
+
+/**
+ * 纯客户端独立解析器：不连接 LibreTV 服务端时，直接在手机/电视端完成
+ * M3U 直播列表解析、Apple CMS V10 点播接口解析，以及 LibreTV/TVBOX 订阅解析。
+ */
+object M3uAndCmsParser {
+
+    @OptIn(ExperimentalSerializationApi::class)
+    private val lenientJson = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        allowTrailingComma = true
+    }
+
+    private val attrRegex = Regex("""([a-zA-Z0-9_-]+)="([^"]*)"""")
+
+    fun parseM3u(content: stringOrText, baseUrl: String? = null): LivePlaylistResponse {
+        val lines = content.split('\r', '\n')
+        val channels = mutableListOf<LiveChannel>()
+        var playlistName: String? = null
+        var pendingName: String? = null
+        var pendingAttrs: Map<String, String> = emptyMap()
+
+        for (raw in lines) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("#PLAYLIST:", ignoreCase = true)) {
+                playlistName = line.substringAfter(':').trim().takeIf { it.isNotEmpty() }
+            } else if (line.startsWith("#EXTINF:", ignoreCase = true)) {
+                val commaIdx = line.lastIndexOf(',')
+                val meta = if (commaIdx >= 0) line.substring(8, commaIdx) else line.substring(8)
+                val name = if (commaIdx >= 0) line.substring(commaIdx + 1).trim() else ""
+                val map = mutableMapOf<String, String>()
+                attrRegex.findAll(meta).forEach { m ->
+                    map[m.groupValues[1].lowercase()] = m.groupValues[2].trim()
+                }
+                pendingAttrs = map
+                pendingName = name.ifEmpty { map["tvg-name"] ?: "未知频道" }
+            } else if (!line.startsWith("#")) {
+                val name = pendingName
+                if (name != null) {
+                    val resolvedUrl = resolveRelative(line, baseUrl)
+                    val tvgId = pendingAttrs["tvg-id"]?.takeIf { it.isNotEmpty() }
+                    val rawName = pendingAttrs["tvg-name"]?.takeIf { it.isNotEmpty() }
+                    val logo = pendingAttrs["tvg-logo"]?.takeIf { it.isNotEmpty() }
+                    val group = pendingAttrs["group-title"]?.takeIf { it.isNotEmpty() } ?: "未分组"
+                    channels.add(
+                        LiveChannel(
+                            id = tvgId ?: resolvedUrl.hashCode().toUInt().toString(16),
+                            name = name,
+                            url = resolvedUrl,
+                            logo = logo,
+                            group = group,
+                            tvgId = tvgId,
+                            rawName = rawName,
+                        )
+                    )
+                    pendingName = null
+                    pendingAttrs = emptyMap()
+                }
+            }
+        }
+        val groups = channels.mapNotNull { it.group }.distinct().sorted()
+        return LivePlaylistResponse(name = playlistName, channels = channels, groups = groups)
+    }
+
+    private fun resolveRelative(url: String, baseUrl: String?): String {
+        if (url.startsWith("http://", true) || url.startsWith("https://", true) || baseUrl.isNullOrBlank()) {
+            return url
+        }
+        return runCatching { URI(baseUrl).resolve(url).toString() }.getOrDefault(url)
+    }
+
+    /** 解析 Apple CMS V10 搜索列表 JSON */
+    fun parseCmsSearchList(rawJson: String, source: SourceConfig): List<SearchResultItem> {
+        val root = runCatching { lenientJson.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return emptyList()
+        val listEl = root["list"] as? JsonArray ?: return emptyList()
+        return listEl.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val vodId = obj.str("vod_id") ?: return@mapNotNull null
+            val name = obj.str("vod_name") ?: return@mapNotNull null
+            SearchResultItem(
+                sourceKey = source.key,
+                sourceName = source.name,
+                vodId = vodId,
+                name = name,
+                pic = obj.str("vod_pic"),
+                typeName = obj.str("type_name"),
+                year = obj.str("vod_year"),
+                area = obj.str("vod_area"),
+                remarks = obj.str("vod_remarks"),
+                sourceUrl = source.url,
+                isAdult = source.isAdult,
+            )
+        }
+    }
+
+    /** 解析 Apple CMS V10 影片详情与播放分集 */
+    fun parseCmsDetail(rawJson: String, source: SourceConfig): VideoDetail? {
+        val root = runCatching { lenientJson.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
+        val listEl = root["list"] as? JsonArray ?: return null
+        val obj = listEl.firstOrNull() as? JsonObject ?: return null
+
+        val playFrom = (obj.str("vod_play_from") ?: "").split("$$$")
+        val playUrlGroups = (obj.str("vod_play_url") ?: "").split("$$$")
+
+        // 优先挑选 m3u8 播放线路
+        var chosenIndex = playFrom.indexOfFirst { it.contains("m3u8", ignoreCase = true) }
+        if (chosenIndex < 0) {
+            chosenIndex = playUrlGroups.indexOfFirst { it.contains(".m3u8", ignoreCase = true) }
+        }
+        if (chosenIndex < 0) chosenIndex = 0
+
+        val rawGroup = playUrlGroups.getOrNull(chosenIndex) ?: playUrlGroups.firstOrNull().orEmpty()
+        val episodeItems = rawGroup
+            .split('#')
+            .mapNotNull { entry ->
+                val trimmed = entry.trim()
+                if (trimmed.isEmpty()) return@mapNotNull null
+                val parts = trimmed.split('$', limit = 2)
+                val (epName, epUrl) = if (parts.size == 2) {
+                    parts[0].trim() to parts[1].trim()
+                } else {
+                    "" to parts[0].trim()
+                }
+                if (!epUrl.startsWith("http://", true) && !epUrl.startsWith("https://", true)) {
+                    return@mapNotNull null
+                }
+                EpisodeItem(url = epUrl, name = epName.ifEmpty { null })
+            }
+
+        if (episodeItems.isEmpty()) return null
+
+        val info = VideoInfo(
+            title = obj.str("vod_name"),
+            cover = obj.str("vod_pic"),
+            desc = obj.str("vod_content")?.replace(Regex("<[^>]+>"), "")?.trim(),
+            typeName = obj.str("type_name"),
+            year = obj.str("vod_year"),
+            area = obj.str("vod_area"),
+            director = obj.str("vod_director"),
+            actor = obj.str("vod_actor"),
+            remarks = obj.str("vod_remarks"),
+            sourceKey = source.key,
+            sourceName = source.name,
+            sourceUrl = source.url,
+        )
+
+        return VideoDetail(
+            episodes = episodeItems.map { it.url },
+            episodeItems = episodeItems,
+            videoInfo = info,
+        )
+    }
+
+    /** 客户端独立解析 LibreTV-SourceList JSON 或 TVBOX 配置 JSON */
+    fun parseSubscriptionJson(rawText: String): SourceListPayload {
+        // 清理常见单行注释，提高对 TVBOX 配置文件的兼容性
+        val cleaned = rawText.lines()
+            .filterNot { it.trimStart().startsWith("//") }
+            .joinToString("\n")
+        val element = lenientJson.parseToJsonElement(cleaned)
+        val vodList = mutableListOf<SourceConfig>()
+        val liveList = mutableListOf<LiveSourceConfig>()
+        var name: String? = null
+
+        if (element is JsonObject) {
+            name = element.str("name")
+            // 1. LibreTV-SourceList 格式
+            (element["sources"] as? JsonArray)?.forEachIndexed { idx, el ->
+                val o = el as? JsonObject ?: return@forEachIndexed
+                val url = o.str("url") ?: o.str("api") ?: return@forEachIndexed
+                if (!url.startsWith("http", true)) return@forEachIndexed
+                vodList.add(
+                    SourceConfig(
+                        key = "sub_vod_${System.currentTimeMillis()}_$idx",
+                        name = o.str("name") ?: url,
+                        url = url,
+                        detail = o.str("detail"),
+                        isAdult = o["isAdult"]?.jsonPrimitive?.contentOrNull == "true",
+                        origin = "subscription",
+                    )
+                )
+            }
+            (element["liveSources"] as? JsonArray)?.forEachIndexed { idx, el ->
+                val o = el as? JsonObject ?: return@forEachIndexed
+                val url = o.str("url") ?: return@forEachIndexed
+                if (!url.startsWith("http", true)) return@forEachIndexed
+                liveList.add(
+                    LiveSourceConfig(
+                        key = "sub_live_${System.currentTimeMillis()}_$idx",
+                        name = o.str("name") ?: url,
+                        url = url,
+                        epg = o.str("epg"),
+                        origin = "subscription",
+                    )
+                )
+            }
+            // 2. TVBOX 格式 (sites / lives)
+            (element["sites"] as? JsonArray)?.forEachIndexed { idx, el ->
+                val o = el as? JsonObject ?: return@forEachIndexed
+                val typeNum = o["type"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                val api = o.str("api") ?: return@forEachIndexed
+                if (typeNum == 1 && api.startsWith("http", true)) {
+                    vodList.add(
+                        SourceConfig(
+                            key = "tvbox_vod_${System.currentTimeMillis()}_$idx",
+                            name = o.str("name") ?: o.str("key") ?: api,
+                            url = api,
+                            origin = "subscription",
+                        )
+                    )
+                }
+            }
+            (element["lives"] as? JsonArray)?.forEachIndexed { idx, el ->
+                val o = el as? JsonObject ?: return@forEachIndexed
+                val url = o.str("url") ?: return@forEachIndexed
+                if (url.startsWith("http", true) && (url.contains(".m3u", true) || o.str("name")?.contains("m3u", true) == true)) {
+                    liveList.add(
+                        LiveSourceConfig(
+                            key = "tvbox_live_${System.currentTimeMillis()}_$idx",
+                            name = o.str("name") ?: "TVBOX 直播源 ${idx + 1}",
+                            url = url,
+                            epg = o.str("epg"),
+                            origin = "subscription",
+                        )
+                    )
+                }
+            }
+        } else if (element is JsonArray) {
+            // 裸数组接口目录
+            element.forEachIndexed { idx, el ->
+                val o = el as? JsonObject ?: return@forEachIndexed
+                val url = o.str("url") ?: o.str("baseUrl") ?: o.str("api") ?: return@forEachIndexed
+                if (!url.startsWith("http", true)) return@forEachIndexed
+                vodList.add(
+                    SourceConfig(
+                        key = "sub_arr_${System.currentTimeMillis()}_$idx",
+                        name = o.str("name") ?: url,
+                        url = url,
+                        origin = "subscription",
+                    )
+                )
+            }
+        }
+
+        return SourceListPayload(name = name, sources = vodList, liveSources = liveList)
+    }
+
+    private fun JsonObject.str(key: String): String? {
+        val v = this[key] as? JsonPrimitive ?: return null
+        return v.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+    }
+}
+
+private typealias stringOrText = String

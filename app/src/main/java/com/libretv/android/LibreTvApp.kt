@@ -1,0 +1,41 @@
+package com.libretv.android
+
+import android.app.Application
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import com.libretv.android.data.local.SettingsStore
+import com.libretv.android.data.remote.LibreTvApiClient
+
+class LibreTvApp : Application(), ImageLoaderFactory {
+
+    lateinit var apiClient: LibreTvApiClient
+        private set
+
+    lateinit var settingsStore: SettingsStore
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        apiClient = LibreTvApiClient()
+        settingsStore = SettingsStore(this)
+    }
+
+    override fun newImageLoader(): ImageLoader {
+        val imageHttpClient = apiClient.okHttpClient.newBuilder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val host = req.url.host.lowercase()
+                val builder = req.newBuilder()
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36")
+                if (host.contains("doubanio.com") || host.contains("douban.com")) {
+                    builder.header("Referer", "https://movie.douban.com/")
+                }
+                chain.proceed(builder.build())
+            }
+            .build()
+        return ImageLoader.Builder(this)
+            .okHttpClient(imageHttpClient)
+            .crossfade(true)
+            .build()
+    }
+}

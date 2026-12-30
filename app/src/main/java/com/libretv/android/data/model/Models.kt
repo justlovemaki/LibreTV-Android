@@ -1,0 +1,291 @@
+package com.libretv.android.data.model
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class ServerConnectionConfig(
+    val baseUrl: String = "",
+    val token: String = "",
+    val expiresAt: Long = 0L,
+    val useServerPlaylist: Boolean = true,
+    val useServerLiveProxy: Boolean = true,
+    val useServerProbe: Boolean = true,
+    val useServerVodProxy: Boolean = true,
+    val filterAdult: Boolean = true,
+    val customEpgUrl: String = "",
+    val darkTheme: Boolean = true,
+    val recommendSource: String = "hot-list", // "douban" | "hot-list" | "bangumi"
+)
+
+@Serializable
+data class SourceConfig(
+    val key: String = "",
+    val name: String = "",
+    val url: String = "",
+    val detail: String? = null,
+    val isAdult: Boolean = false,
+    val origin: String = "custom", // "server" | "subscription" | "custom"
+)
+
+@Serializable
+data class LiveSourceConfig(
+    val key: String = "",
+    val name: String = "",
+    val url: String = "",
+    val epg: String? = null,
+    val origin: String = "custom", // "server" | "subscription" | "default" | "custom"
+)
+
+@Serializable
+data class SubscriptionRef(
+    val url: String = "",
+    val name: String? = null,
+    val refreshDays: Int? = null,
+)
+
+@Serializable
+data class AuthStatusResponse(
+    val passwordRequired: Boolean = true,
+    val verified: Boolean = false,
+    val tokenAuthEnabled: Boolean = false,
+    val version: String = "",
+    val defaultSources: List<SourceConfig> = emptyList(),
+    val defaultLiveSources: List<LiveSourceConfig> = emptyList(),
+    val defaultSubscriptions: List<SubscriptionRef> = emptyList(),
+    val defaultRecommendSource: String? = null,
+)
+
+@Serializable
+data class AuthLoginResponse(
+    val success: Boolean = false,
+    val token: String? = null,
+    val expiresAt: Long? = null,
+    val error: String? = null,
+)
+
+// ==================== Home Recommendations ====================
+
+@Serializable
+data class RecommendItem(
+    val id: String = "",
+    val title: String = "",
+    val cover: String = "",
+    val rating: String? = null,
+    val isTv: Boolean? = null,
+)
+
+@Serializable
+data class RecommendListResponse(
+    val items: List<RecommendItem> = emptyList(),
+)
+
+@Serializable
+data class BangumiCalendarDay(
+    val weekday: Int = 1,
+    val items: List<RecommendItem> = emptyList(),
+)
+
+@Serializable
+data class BangumiCalendarResponse(
+    val days: List<BangumiCalendarDay> = emptyList(),
+)
+
+// ==================== IPTV Live ====================
+
+@Serializable
+data class LiveChannel(
+    val id: String = "",
+    val name: String = "",
+    val url: String = "",
+    val logo: String? = null,
+    val group: String? = null,
+    val tvgId: String? = null,
+    val rawName: String? = null,
+)
+
+@Serializable
+data class LivePlaylistResponse(
+    val name: String? = null,
+    val channels: List<LiveChannel> = emptyList(),
+    val groups: List<String> = emptyList(),
+)
+
+@Serializable
+data class LiveProbeOutcome(
+    val url: String = "",
+    val ok: Boolean = false,
+    val status: Int? = null,
+    val ms: Int? = null,
+    val level: String? = null,
+    val error: String? = null,
+    val codec: String? = null,
+    val timedOut: Boolean? = null,
+    val kbps: Int? = null,
+)
+
+@Serializable
+data class EpgProgram(
+    val channelId: String = "",
+    val start: Long = 0L,
+    val stop: Long = 0L,
+    val title: String = "",
+    val desc: String? = null,
+)
+
+@Serializable
+data class LiveEpgResponse(
+    val channelId: String = "",
+    val current: EpgProgram? = null,
+    val next: EpgProgram? = null,
+    val programs: List<EpgProgram> = emptyList(),
+)
+
+// ==================== VOD ====================
+
+@Serializable
+data class SearchResultItem(
+    val sourceKey: String = "",
+    val sourceName: String = "",
+    val vodId: String = "",
+    val name: String = "",
+    val pic: String? = null,
+    val typeName: String? = null,
+    val year: String? = null,
+    val area: String? = null,
+    val remarks: String? = null,
+    val sourceUrl: String? = null,
+    val isAdult: Boolean? = null,
+)
+
+@Serializable
+data class VideoInfo(
+    val title: String? = null,
+    val cover: String? = null,
+    val desc: String? = null,
+    val typeName: String? = null,
+    val year: String? = null,
+    val area: String? = null,
+    val director: String? = null,
+    val actor: String? = null,
+    val remarks: String? = null,
+    val sourceKey: String = "",
+    val sourceName: String = "",
+    val sourceUrl: String? = null,
+)
+
+@Serializable
+data class EpisodeItem(
+    val url: String = "",
+    val name: String? = null,
+)
+
+@Serializable
+data class VideoDetail(
+    val episodes: List<String> = emptyList(),
+    val episodeItems: List<EpisodeItem>? = null,
+    val videoInfo: VideoInfo = VideoInfo(),
+) {
+    fun normalizedEpisodes(): List<EpisodeItem> {
+        if (!episodeItems.isNullOrEmpty()) {
+            return episodeItems.mapIndexed { idx, ep ->
+                EpisodeItem(url = ep.url, name = ep.name?.takeIf { it.isNotBlank() } ?: "第${idx + 1}集")
+            }
+        }
+        return episodes.mapIndexed { idx, url ->
+            EpisodeItem(url = url, name = "第${idx + 1}集")
+        }
+    }
+}
+
+@Serializable
+data class SourceListPayload(
+    val name: String? = null,
+    val sources: List<SourceConfig> = emptyList(),
+    val liveSources: List<LiveSourceConfig> = emptyList(),
+)
+
+@Serializable
+data class WatchHistoryItem(
+    val sourceKey: String,
+    val sourceName: String,
+    val sourceUrl: String? = null,
+    val vodId: String,
+    val title: String,
+    val cover: String? = null,
+    val episodeIndex: Int = 0,
+    val episodeName: String = "",
+    val positionMs: Long = 0L,
+    val updatedAt: Long = System.currentTimeMillis(),
+)
+
+@Serializable
+data class SearchStreamChunk(
+    val type: String = "",
+    val sourceKey: String? = null,
+    val ok: Boolean? = null,
+    val list: List<SearchResultItem> = emptyList(),
+    val error: String? = null,
+    val timedOut: Boolean? = null,
+    val ms: Int? = null,
+)
+
+@Serializable
+data class SearchRequestBody(
+    val wd: String,
+    val sources: List<SourcePayload>,
+    val filterAdult: Boolean = true,
+)
+
+@Serializable
+data class SourcePayload(
+    val key: String,
+    val name: String,
+    val url: String,
+    val detail: String? = null,
+    val isAdult: Boolean = false,
+)
+
+@Serializable
+data class ProbeRequestBody(
+    val urls: List<String>,
+)
+
+@Serializable
+data class LoginRequestBody(
+    val password: String,
+)
+
+// ==================== Standalone Fallback DTOs ====================
+
+@Serializable
+data class BangumiRawDay(
+    val weekday: BangumiWeekday? = null,
+    val items: List<BangumiRawItem> = emptyList(),
+)
+
+@Serializable
+data class BangumiWeekday(
+    val id: Int = 1,
+)
+
+@Serializable
+data class BangumiRawItem(
+    val id: Long = 0,
+    val name: String = "",
+    @SerialName("name_cn") val nameCn: String = "",
+    val images: BangumiRawImages? = null,
+    val rating: BangumiRawRating? = null,
+)
+
+@Serializable
+data class BangumiRawImages(
+    val large: String? = null,
+    val common: String? = null,
+    val medium: String? = null,
+)
+
+@Serializable
+data class BangumiRawRating(
+    val score: Double? = null,
+)
