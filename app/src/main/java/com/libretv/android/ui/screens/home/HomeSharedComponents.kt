@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.History
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.libretv.android.data.model.VodFavoriteItem
 import com.libretv.android.data.model.WatchHistoryItem
 import com.libretv.android.ui.theme.GlassConfirmDialog
 import com.libretv.android.ui.theme.GlassIconButton
@@ -207,6 +209,110 @@ internal fun FloatingStickyFilterOverlay(
                 showSearchButton = showSearchButton,
                 compact = compact,
             )
+        }
+    }
+}
+
+/** 精致剧场「继续观看」横向滑动条（竖屏与横屏共用，支持单条移除、一键清空与进度指示） */
+@Composable
+internal fun VodFavoritesRow(
+    vm: MainViewModel,
+    favorites: List<VodFavoriteItem>,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val p = LocalGlassPalette.current
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                Icons.Rounded.Bookmark,
+                contentDescription = null,
+                tint = Color(0xFFFBBF24),
+                modifier = Modifier.size(if (compact) 15.dp else 16.dp),
+            )
+            Text(
+                text = "追剧收藏 (${favorites.size})",
+                color = p.textPrimary,
+                fontSize = if (compact) 13.5.sp else 15.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            itemsIndexed(favorites, key = { idx, fav -> "fav_${idx}_${fav.sourceKey}_${fav.vodId}" }) { _, fav ->
+                val cardW = if (compact) 118.dp else 132.dp
+                val coverUrl = vm.resolveImageUrl(fav.cover)
+                val shape = RoundedCornerShape(14.dp)
+                val interaction = remember { MutableInteractionSource() }
+                val isFocused by interaction.collectIsFocusedAsState()
+                Column(
+                    modifier = Modifier
+                        .width(cardW)
+                        .clip(shape)
+                        .then(if (isFocused) Modifier.border(BorderStroke(1.8.dp, p.focusRing), shape) else Modifier)
+                        .clickable(interactionSource = interaction, indication = null) { vm.openVodFromFavorite(fav) },
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 10f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (p.isDark) Color(0xFF141B2D) else Color(0xFFE2E8F0)),
+                    ) {
+                        if (coverUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = coverUrl,
+                                contentDescription = fav.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(5.dp)
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x99020617))
+                                .clickable { vm.removeVodFavorite(fav.title) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "取消收藏", tint = Color.White, modifier = Modifier.size(12.dp))
+                        }
+                        fav.remarks?.takeIf { it.isNotBlank() }?.let { r ->
+                            Text(
+                                text = r,
+                                color = Color.White,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(5.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Color(0xAA020617))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = fav.title,
+                        color = p.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }

@@ -1,0 +1,13 @@
+name = "hg-cms-bridge"
+main = "src/index.js"
+compatibility_date = "2025-03-01"
+
+[vars]
+# 播放模式："redirect"（默认，302 直连 CDN，省 Worker 流量）或 "proxy"（代理 m3u8 文本）
+PLAY_MODE = "redirect"
+
+# 可选：自定义上游线路（逗号分隔，优先使用前面的）
+# HG_ORIGINS = "https://huangguoai.com,https://thu.yvpasnlo.cc"
+
+# 可选：开启访问鉴权（建议通过 `npx wrangler secret put ACCESS_TOKEN` 配置）
+# ACCESS_TOKEN = "your-secret-token"

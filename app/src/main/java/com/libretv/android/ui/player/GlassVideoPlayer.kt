@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -84,7 +86,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
+import com.libretv.android.data.model.EpisodeItem
 import com.libretv.android.data.model.LiveChannel
+import com.libretv.android.data.model.SearchResultItem
+import com.libretv.android.data.model.VodSourceSpeedOutcome
 import com.libretv.android.player.PlaybackEngine
 import com.libretv.android.ui.theme.LiquidButton
 import com.libretv.android.ui.theme.LiquidGlassBox
@@ -113,12 +118,25 @@ fun GlassVideoPlayer(
     onCloseFullscreen: (() -> Unit)? = null,
     onCast: (() -> Unit)? = null,
     isCasting: Boolean = false,
+    isInPipMode: Boolean = false,
+    onEnterPip: (() -> Unit)? = null,
     inlinePreviewMode: Boolean = false,
     previewFocusRequester: FocusRequester? = null,
     osdChannels: List<LiveChannel> = emptyList(),
     osdGroups: List<String> = emptyList(),
     currentChannelUrl: String? = null,
     onSelectChannel: ((LiveChannel) -> Unit)? = null,
+    onSelectChannelByNumber: ((Int) -> Unit)? = null,
+    osdEpisodes: List<EpisodeItem> = emptyList(),
+    currentEpisodeIndex: Int = -1,
+    onSelectEpisode: ((Int) -> Unit)? = null,
+    osdVodVariants: List<SearchResultItem> = emptyList(),
+    currentVodVariantKey: String? = null,
+    vodSpeedOutcomes: Map<String, VodSourceSpeedOutcome> = emptyMap(),
+    onSelectVodVariant: ((SearchResultItem) -> Unit)? = null,
+    skipIntroSec: Int = 0,
+    skipOutroSec: Int = 0,
+    onOpenSkipConfig: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalGlassPalette.current
@@ -127,7 +145,12 @@ fun GlassVideoPlayer(
 
     var showControls by remember { mutableStateOf(!playback.isFullscreen) }
     var showChannelDrawer by remember { mutableStateOf(false) }
+    var showVodDrawer by remember { mutableStateOf(false) }
     var hudInteractionTick by remember { mutableIntStateOf(0) }
+
+    // TV 遥控器数字键直切直播频道（0-9 累积输入，1.1 秒后或按确认键直接切台）
+    var tvChannelDigits by remember { mutableStateOf("") }
+    var tvChannelDigitTick by remember { mutableIntStateOf(0) }
 
     // TV 遥控器连续左右快进/快退专用轻量 OSD（不唤起底栏、不抢焦点、防抖一次 seek 零卡顿）
     var tvSeekPreviewMs by remember { mutableStateOf<Long?>(null) }
@@ -143,18 +166,32 @@ fun GlassVideoPlayer(
 
     val latestPlayback by rememberUpdatedState(playback)
     val latestPlayerState by rememberUpdatedState(playerState)
+    val latestIsInPip by rememberUpdatedState(isInPipMode)
     val latestOnPrev by rememberUpdatedState(onPrev)
     val latestOnNext by rememberUpdatedState(onNext)
     val latestOnToggleFullscreen by rememberUpdatedState(onToggleFullscreen)
     val latestOnCloseFullscreen by rememberUpdatedState(onCloseFullscreen ?: onToggleFullscreen)
+    val latestOnSelectChannelByNumber by rememberUpdatedState(onSelectChannelByNumber)
 
     // 切入全屏时保持纯净影院态（不自动弹出底栏抢焦点，遥控器立刻就能左右连续快进/快退）
     LaunchedEffect(playback.isFullscreen) {
         if (playback.isFullscreen) {
             showControls = false
+            showVodDrawer = false
             tvSeekPreviewMs = null
             tvSeekDeltaSec = 0
             tvSeekPendingCommit = false
+        }
+    }
+
+    // TV 数字键切台防抖提交
+    LaunchedEffect(tvChannelDigitTick) {
+        if (tvChannelDigitTick == 0 || tvChannelDigits.isEmpty()) return@LaunchedEffect
+        delay(1100)
+        val num = tvChannelDigits.toIntOrNull()
+        tvChannelDigits = ""
+        if (num != null && num > 0) {
+            latestOnSelectChannelByNumber?.invoke(num)
         }
     }
 
@@ -172,10 +209,11 @@ fun GlassVideoPlayer(
         tvSeekDeltaSec = 0
     }
 
-    // 退后台 / 锁屏自动暂停并保存进度
+    // 退后台 / 锁屏 / 关闭画中画小窗时（ON_STOP）自动暂停并保存进度；
+    // Android 画中画与分屏模式下 Activity 处于 PAUSED 但仍可见（不触发 ON_STOP），因此绝不能在 ON_PAUSE 暂停！
     DisposableEffect(lifecycleOwner, engine) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
+            if (event == Lifecycle.Event.ON_STOP) {
                 engine.pauseForBackground()
             }
         }
@@ -184,16 +222,16 @@ fun GlassVideoPlayer(
     }
 
     // 播放时自动隐藏顶/底控制栏（每次按键交互都会刷新计时，绝不在遥控器选按钮中途消失）
-    LaunchedEffect(showControls, playerState.isPlaying, showChannelDrawer, hudInteractionTick) {
-        if (showControls && playerState.isPlaying && !showChannelDrawer) {
+    LaunchedEffect(showControls, playerState.isPlaying, showChannelDrawer, showVodDrawer, hudInteractionTick) {
+        if (showControls && playerState.isPlaying && !showChannelDrawer && !showVodDrawer) {
             delay(4500)
             showControls = false
         }
     }
 
     // 进入全屏或退出抽屉/隐藏 HUD 时，将焦点稳稳交回播放器根容器以便方向键立即可用
-    LaunchedEffect(playback.isFullscreen, showControls, showChannelDrawer) {
-        if (playback.isFullscreen && !showChannelDrawer) {
+    LaunchedEffect(playback.isFullscreen, showControls, showChannelDrawer, showVodDrawer) {
+        if (playback.isFullscreen && !showChannelDrawer && !showVodDrawer) {
             if (showControls) {
                 runCatching { playPauseFocusRequester.requestFocus() }
             } else {
@@ -205,6 +243,7 @@ fun GlassVideoPlayer(
     val resizeMode = PlaybackEngine.RESIZE_MODES[playerState.resizeModeIndex]
     val currentSpeed = PlaybackEngine.PLAYBACK_SPEEDS[playerState.speedIndex]
     val canOpenOsd = playback.isFullscreen && playback.isLive && osdChannels.isNotEmpty() && onSelectChannel != null
+    val canOpenVodOsd = playback.isFullscreen && !playback.isLive && (osdEpisodes.isNotEmpty() || osdVodVariants.size > 1) && onSelectEpisode != null
 
     Box(
         modifier = modifier
@@ -221,10 +260,12 @@ fun GlassVideoPlayer(
                     return@onPreviewKeyEvent true
                 }
 
-                // 菜单键：全屏直播呼出/关闭选台抽屉，其余呼出控制栏
+                // 菜单键：全屏直播呼出选台抽屉，全屏点播呼出选集/换源抽屉，其余呼出控制栏
                 if (code == KeyEvent.KEYCODE_MENU) {
                     if (canOpenOsd) {
                         showChannelDrawer = !showChannelDrawer
+                    } else if (canOpenVodOsd) {
+                        showVodDrawer = !showVodDrawer
                     } else {
                         showControls = !showControls
                         hudInteractionTick++
@@ -232,10 +273,14 @@ fun GlassVideoPlayer(
                     return@onPreviewKeyEvent true
                 }
 
-                // 返回键分级退出：先关频道抽屉 -> 再隐藏全屏控制栏 -> 再退出全屏
+                // 返回键分级退出：先关抽屉 -> 再隐藏全屏控制栏 -> 再退出全屏
                 if (code == KeyEvent.KEYCODE_BACK) {
                     if (showChannelDrawer) {
                         showChannelDrawer = false
+                        return@onPreviewKeyEvent true
+                    }
+                    if (showVodDrawer) {
+                        showVodDrawer = false
                         return@onPreviewKeyEvent true
                     }
                     if (latestPlayback.isFullscreen) {
@@ -249,8 +294,23 @@ fun GlassVideoPlayer(
                     return@onPreviewKeyEvent false
                 }
 
-                // 频道抽屉打开时全部交由抽屉自身导航处理
-                if (showChannelDrawer) return@onPreviewKeyEvent false
+                // 抽屉打开时全部交由抽屉自身导航处理
+                if (showChannelDrawer || showVodDrawer) return@onPreviewKeyEvent false
+
+                // TV 全屏直播数字键 0-9 直切频道
+                if (latestPlayback.isFullscreen && latestPlayback.isLive && latestOnSelectChannelByNumber != null) {
+                    val digit = when (code) {
+                        in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> code - KeyEvent.KEYCODE_0
+                        in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> code - KeyEvent.KEYCODE_NUMPAD_0
+                        else -> -1
+                    }
+                    if (digit >= 0) {
+                        val nextDigits = (tvChannelDigits + digit.toString()).take(3)
+                        tvChannelDigits = nextDigits
+                        tvChannelDigitTick++
+                        return@onPreviewKeyEvent true
+                    }
+                }
 
                 // 横屏/TV 小窗极简预览态：不拦截任何方向键，确保视频舞台点击/确认键 100% 直达全屏
                 if (isSimpleInlinePreview) return@onPreviewKeyEvent false
@@ -273,7 +333,11 @@ fun GlassVideoPlayer(
                 // 控制栏隐藏时的 TV 快捷操控：
                 when (code) {
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        if (!latestPlayback.isFullscreen) {
+                        if (tvChannelDigits.isNotEmpty() && latestOnSelectChannelByNumber != null) {
+                            val num = tvChannelDigits.toIntOrNull()
+                            tvChannelDigits = ""
+                            if (num != null && num > 0) latestOnSelectChannelByNumber?.invoke(num)
+                        } else if (!latestPlayback.isFullscreen) {
                             // 小窗聚焦时按确认键：一键极速全屏！
                             latestOnToggleFullscreen()
                         } else if (tvSeekPendingCommit && tvSeekPreviewMs != null) {
@@ -301,6 +365,9 @@ fun GlassVideoPlayer(
                     KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
                         if (latestPlayback.isFullscreen && latestPlayback.isLive && latestOnNext != null) {
                             latestOnNext?.invoke()
+                            true
+                        } else if (latestPlayback.isFullscreen && !latestPlayback.isLive && canOpenVodOsd) {
+                            showVodDrawer = true
                             true
                         } else if (latestPlayback.isFullscreen) {
                             showControls = true
@@ -483,7 +550,7 @@ fun GlassVideoPlayer(
         }
 
         // Buffering / Reconnect indicator
-        if (playerState.isBuffering && playerState.errorMessage == null) {
+        if (!isInPipMode && playerState.isBuffering && playerState.errorMessage == null) {
             LiquidGlassBox(
                 modifier = Modifier.align(Alignment.Center),
                 shape = RoundedCornerShape(999.dp),
@@ -511,7 +578,7 @@ fun GlassVideoPlayer(
         }
 
         // Error overlay with quick retry & route switch
-        if (playerState.errorMessage != null) {
+        if (!isInPipMode && playerState.errorMessage != null) {
             LiquidGlassBox(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -568,9 +635,9 @@ fun GlassVideoPlayer(
             }
         }
 
-        // Glass Overlay Controls（横屏小窗极简预览态不叠 10 个小按钮，避免抢遥控器焦点与遮挡）
+        // Glass Overlay Controls（横屏小窗极简预览态或 PiP 画中画态不叠控制栏）
         AnimatedVisibility(
-            visible = !isSimpleInlinePreview && showControls && !showChannelDrawer,
+            visible = !isInPipMode && !isSimpleInlinePreview && showControls && !showChannelDrawer && !showVodDrawer,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
@@ -618,43 +685,87 @@ fun GlassVideoPlayer(
                         Text(
                             text = playback.title,
                             color = Color.White,
-                            fontSize = 15.sp,
+                            fontSize = if (playback.isFullscreen) 15.sp else 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (playback.subtitle.isNotBlank()) {
+                        val subLine = listOf(playback.subtitle, playerState.videoQualityLabel)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" · ")
+                        if (subLine.isNotBlank()) {
                             Text(
-                                text = playback.subtitle,
+                                text = subLine,
                                 color = Color(0xFFCBD5E1),
-                                fontSize = 12.sp,
+                                fontSize = 11.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
 
-                    // 多协议投屏按钮（DLNA / AirPlay / Kodi / LibreTV / 系统投屏）
-                    if (onCast != null && !playback.rawUrl.startsWith("file://", ignoreCase = true)) {
+                    // 手机竖屏小窗用紧凑图标按钮防挤压；全屏空间充裕时展示清晰等高胶囊
+                    if (onEnterPip != null) {
                         LiquidGlassBox(
-                            modifier = Modifier.height(30.dp),
-                            shape = RoundedCornerShape(999.dp),
-                            selected = isCasting,
-                            onClick = onCast,
-                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier.size(30.dp),
+                            shape = CircleShape,
+                            onClick = onEnterPip,
+                            contentPadding = PaddingValues(0.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.align(Alignment.Center),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            Icon(
+                                Icons.Rounded.PictureInPictureAlt,
+                                contentDescription = "画中画",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp).align(Alignment.Center),
+                            )
+                        }
+                    }
+
+                    // 多协议投屏按钮（小窗仅图标，全屏图标+文字）
+                    if (onCast != null && !playback.rawUrl.startsWith("file://", ignoreCase = true)) {
+                        if (playback.isFullscreen) {
+                            LiquidGlassBox(
+                                modifier = Modifier.height(30.dp),
+                                shape = RoundedCornerShape(999.dp),
+                                selected = isCasting,
+                                onClick = onCast,
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.align(Alignment.Center),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        if (isCasting) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                                        contentDescription = "投屏",
+                                        tint = if (isCasting) palette.accent else Color.White,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = if (isCasting) "投屏中" else "投屏",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+                        } else {
+                            LiquidGlassBox(
+                                modifier = Modifier.size(30.dp),
+                                shape = CircleShape,
+                                selected = isCasting,
+                                onClick = onCast,
+                                contentPadding = PaddingValues(0.dp),
                             ) {
                                 Icon(
                                     if (isCasting) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
                                     contentDescription = "投屏",
                                     tint = if (isCasting) palette.accent else Color.White,
-                                    modifier = Modifier.size(14.dp),
+                                    modifier = Modifier.size(14.dp).align(Alignment.Center),
                                 )
-                                Text(if (isCasting) "投屏中" else "投屏", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                             }
                         }
                     }
@@ -673,7 +784,60 @@ fun GlassVideoPlayer(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.List, contentDescription = "频道列表", tint = Color.White, modifier = Modifier.size(14.dp))
-                                Text("频道", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                Text("频道", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+
+                    // 全屏点播选集 / 换源 OSD 抽屉按钮
+                    if (canOpenVodOsd) {
+                        LiquidGlassBox(
+                            modifier = Modifier.height(30.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            onClick = { showVodDrawer = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.align(Alignment.Center),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.List, contentDescription = "选集与片源", tint = Color.White, modifier = Modifier.size(14.dp))
+                                Text("选集", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+
+                    // 全屏点播本剧片头/片尾跳过设置
+                    if (playback.isFullscreen && !playback.isLive && onOpenSkipConfig != null) {
+                        val skipActive = skipIntroSec > 0 || skipOutroSec > 0
+                        val skipLabel = when {
+                            skipIntroSec > 0 && skipOutroSec > 0 -> "头${skipIntroSec}/尾${skipOutroSec}"
+                            skipIntroSec > 0 -> "片头${skipIntroSec}s"
+                            skipOutroSec > 0 -> "片尾${skipOutroSec}s"
+                            else -> "片头尾"
+                        }
+                        LiquidGlassBox(
+                            modifier = Modifier.height(30.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            selected = skipActive,
+                            onClick = onOpenSkipConfig,
+                            contentPadding = PaddingValues(horizontal = 9.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.align(Alignment.Center),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Icon(Icons.Rounded.FastForward, contentDescription = "片头片尾跳过", tint = if (skipActive) palette.accent else Color.White, modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = skipLabel,
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
                             }
                         }
                     }
@@ -692,7 +856,7 @@ fun GlassVideoPlayer(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
                                 Icon(Icons.Rounded.Bolt, contentDescription = "选最速片源", tint = Color(0xFF4ADE80), modifier = Modifier.size(14.dp))
-                                Text("最速源", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text("最速源", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -964,8 +1128,32 @@ fun GlassVideoPlayer(
             }
         }
 
+        // TV 遥控器数字键直切台悬浮指示
+        AnimatedVisibility(
+            visible = !isInPipMode && playback.isFullscreen && playback.isLive && tvChannelDigits.isNotEmpty(),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 24.dp, end = 28.dp),
+        ) {
+            LiquidGlassBox(
+                shape = RoundedCornerShape(16.dp),
+                strong = true,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("切台", color = Color(0xFF94A3B8), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(tvChannelDigits, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+        }
+
         // 全屏直播悬浮选台抽屉（OSD）
-        if (canOpenOsd) {
+        if (!isInPipMode && canOpenOsd) {
             FullscreenChannelDrawer(
                 visible = showChannelDrawer,
                 channels = osdChannels,
@@ -973,6 +1161,21 @@ fun GlassVideoPlayer(
                 currentChannelUrl = currentChannelUrl,
                 onSelectChannel = { ch -> onSelectChannel?.invoke(ch) },
                 onDismiss = { showChannelDrawer = false },
+            )
+        }
+
+        // 全屏点播悬浮选集 / 换源抽屉（OSD）
+        if (!isInPipMode && canOpenVodOsd) {
+            FullscreenVodDrawer(
+                visible = showVodDrawer,
+                episodes = osdEpisodes,
+                currentEpisodeIndex = currentEpisodeIndex,
+                onSelectEpisode = { idx -> onSelectEpisode?.invoke(idx) },
+                variants = osdVodVariants,
+                currentVariantKey = currentVodVariantKey,
+                speedOutcomes = vodSpeedOutcomes,
+                onSelectVariant = onSelectVodVariant,
+                onDismiss = { showVodDrawer = false },
             )
         }
     }

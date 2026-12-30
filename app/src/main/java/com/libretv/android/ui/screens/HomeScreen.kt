@@ -17,12 +17,15 @@ fun HomeScreen(
 ) {
     val state by vm.uiState.collectAsState()
     val history by vm.watchHistory.collectAsState()
+    val vodFavorites by vm.vodFavorites.collectAsState()
 
     if (metrics.isPortrait) {
         PortraitHomeScreen(
             vm = vm,
             state = state,
             history = history,
+            favorites = vodFavorites,
+            metrics = metrics,
             bottomPadding = bottomPadding,
         )
     } else {
@@ -30,6 +33,7 @@ fun HomeScreen(
             vm = vm,
             state = state,
             history = history,
+            favorites = vodFavorites,
             metrics = metrics,
         )
     }

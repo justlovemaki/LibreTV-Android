@@ -2,6 +2,7 @@ package com.libretv.android.ui
 
 import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -36,16 +37,21 @@ enum class MainDestination(val label: String) {
 }
 
 @Composable
-fun rememberAdaptiveMetrics(): AdaptiveMetrics {
+fun rememberAdaptiveMetrics(forceTvMode: Boolean = false): AdaptiveMetrics {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    val isTv = remember(context) {
+    val detectedTv = remember(context) {
         val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-        uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        val isTvUiMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        val pm = context.packageManager
+        val hasLeanback = pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val noTouchscreen = !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+        isTvUiMode || hasLeanback || noTouchscreen
     }
     val w = configuration.screenWidthDp
     val h = configuration.screenHeightDp
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE || w > h
+    val isTv = detectedTv || (forceTvMode && isLandscape)
     val formFactor = when {
         isTv -> DeviceFormFactor.TV
         isLandscape && h < 520 -> DeviceFormFactor.PHONE_LANDSCAPE

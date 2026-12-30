@@ -1,7 +1,11 @@
 package com.libretv.android
 
+import android.app.PictureInPictureParams
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -48,6 +52,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -73,6 +78,7 @@ import com.libretv.android.ui.screens.HomeScreen
 import com.libretv.android.ui.screens.IptvScreen
 import com.libretv.android.ui.screens.SettingsScreen
 import com.libretv.android.ui.screens.VodScreen
+import com.libretv.android.ui.screens.VodSkipIntroOutroDialog
 import com.libretv.android.ui.theme.CinematicGlassCanvas
 import com.libretv.android.ui.theme.LibreTvGlassTheme
 import com.libretv.android.ui.theme.LiquidGlassBox
@@ -83,28 +89,39 @@ import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
 
+    private var isInPipModeState by mutableStateOf(false)
+    private var canAutoEnterPip: () -> Boolean = { false }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             val vm: MainViewModel = viewModel()
             val state by vm.uiState.collectAsState()
-            val metrics = rememberAdaptiveMetrics()
+            val engineState by vm.playbackEngine.state.collectAsState()
+            val metrics = rememberAdaptiveMetrics(forceTvMode = state.serverConfig.forceTvMode)
+
+            DisposableEffect(state.playback, engineState.isPlaying, metrics.isTv) {
+                val shouldAutoPip = !metrics.isTv && state.playback != null && engineState.isPlaying
+                canAutoEnterPip = { shouldAutoPip }
+                updatePipParams(autoEnter = shouldAutoPip)
+                onDispose {}
+            }
 
             val isFullscreen = state.playback?.isFullscreen == true
-            DisposableEffect(isFullscreen, metrics.isTv) {
+            DisposableEffect(isFullscreen, metrics.isTv, isInPipModeState) {
                 runCatching {
                     val controller = WindowCompat.getInsetsController(window, window.decorView)
                     controller.systemBarsBehavior =
                         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                    if (isFullscreen) {
+                    if (isFullscreen && !isInPipModeState) {
                         controller.hide(WindowInsetsCompat.Type.systemBars())
                         if (!metrics.isTv) {
                             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                         }
                     } else {
                         controller.show(WindowInsetsCompat.Type.systemBars())
-                        if (!metrics.isTv) {
+                        if (!metrics.isTv && !isInPipModeState) {
                             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                         }
                     }
@@ -113,8 +130,53 @@ class MainActivity : ComponentActivity() {
             }
 
             LibreTvGlassTheme(darkTheme = state.serverConfig.darkTheme) {
-                MainRootScaffold(vm = vm, metrics = metrics)
+                MainRootScaffold(
+                    vm = vm,
+                    metrics = metrics,
+                    isInPipMode = isInPipModeState,
+                    onEnterPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !metrics.isTv) {
+                        { enterPipIfSupported() }
+                    } else null,
+                    onExitApp = { finish() },
+                )
             }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (canAutoEnterPip()) {
+            enterPipIfSupported()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipModeState = isInPictureInPictureMode
+    }
+
+    private fun buildPipParams(autoEnter: Boolean): PictureInPictureParams? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnter)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    private fun updatePipParams(autoEnter: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        runCatching {
+            buildPipParams(autoEnter)?.let { setPictureInPictureParams(it) }
+        }
+    }
+
+    private fun enterPipIfSupported() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        runCatching {
+            buildPipParams(autoEnter = true)?.let { enterPictureInPictureMode(it) }
         }
     }
 }
@@ -123,11 +185,18 @@ class MainActivity : ComponentActivity() {
 private fun MainRootScaffold(
     vm: MainViewModel,
     metrics: AdaptiveMetrics,
+    isInPipMode: Boolean,
+    onEnterPip: (() -> Unit)?,
+    onExitApp: () -> Unit,
 ) {
     val state by vm.uiState.collectAsState()
     val castState by vm.castState.collectAsState()
     val filteredChannels by vm.filteredChannels.collectAsState()
+    val vodSkipIntros by vm.vodSkipIntros.collectAsState()
+    val vodSkipOutros by vm.vodSkipOutros.collectAsState()
+    var showFullscreenSkipDialog by remember { mutableStateOf(false) }
     var visibleToast by remember { mutableStateOf<String?>(null) }
+    var lastExitBackMs by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(state.toastMessage) {
         val msg = state.toastMessage
@@ -139,9 +208,33 @@ private fun MainRootScaffold(
         }
     }
 
+    // PiP 画中画态：只渲染纯净视频画面，隐藏全部 UI
+    val activePlayback = state.playback
+    if (isInPipMode && activePlayback != null) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            GlassVideoPlayer(
+                playback = activePlayback.copy(isFullscreen = true),
+                engine = vm.playbackEngine,
+                isInPipMode = true,
+                onToggleFullscreen = {},
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        return
+    }
+
     val fullscreenPlayback = state.playback?.takeIf { it.isFullscreen }
     if (fullscreenPlayback != null) {
-        BackHandler { vm.setPlayerFullscreen(false) }
+        val vodEpisodes = state.currentVodDetail?.normalizedEpisodes().orEmpty()
+        val curVarKey = state.selectedVodItem?.let { "${it.sourceKey}_${it.vodId}" }
+        val curFilmTitle = state.currentVodDetail?.videoInfo?.title?.takeIf { it.isNotBlank() }
+            ?: state.selectedVodItem?.name.orEmpty()
+        val curSkipIntroSec = remember(vodSkipIntros, curFilmTitle) { vm.skipIntroSecForTitle(curFilmTitle) }
+        val curSkipOutroSec = remember(vodSkipOutros, curFilmTitle) { vm.skipOutroSecForTitle(curFilmTitle) }
+        BackHandler {
+            if (showFullscreenSkipDialog) showFullscreenSkipDialog = false
+            else vm.setPlayerFullscreen(false)
+        }
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
             GlassVideoPlayer(
                 playback = fullscreenPlayback,
@@ -163,10 +256,23 @@ private fun MainRootScaffold(
                 onSelectFastestSource = if (!fullscreenPlayback.isLive && state.vodSourceVariants.size > 1) ({ vm.selectFastestVodSource() }) else null,
                 onCast = { vm.openCastDialog() },
                 isCasting = castState.connectedDevice != null,
+                isInPipMode = false,
+                onEnterPip = onEnterPip,
                 osdChannels = if (fullscreenPlayback.isLive) filteredChannels else emptyList(),
                 osdGroups = if (fullscreenPlayback.isLive) state.channelGroups else emptyList(),
                 currentChannelUrl = state.currentChannel?.url,
                 onSelectChannel = if (fullscreenPlayback.isLive) ({ ch -> vm.playLiveChannel(ch, fullscreen = true) }) else null,
+                onSelectChannelByNumber = if (fullscreenPlayback.isLive) ({ num -> vm.playLiveChannelByNumber(num) }) else null,
+                osdEpisodes = if (!fullscreenPlayback.isLive) vodEpisodes else emptyList(),
+                currentEpisodeIndex = state.currentEpisodeIndex,
+                onSelectEpisode = if (!fullscreenPlayback.isLive) ({ idx -> vm.playVodEpisode(idx, fullscreen = true) }) else null,
+                osdVodVariants = if (!fullscreenPlayback.isLive) state.vodSourceVariants else emptyList(),
+                currentVodVariantKey = curVarKey,
+                vodSpeedOutcomes = state.vodSpeedOutcomes,
+                onSelectVodVariant = if (!fullscreenPlayback.isLive) ({ variant -> vm.switchVodSource(variant) }) else null,
+                skipIntroSec = curSkipIntroSec,
+                skipOutroSec = curSkipOutroSec,
+                onOpenSkipConfig = if (!fullscreenPlayback.isLive) ({ showFullscreenSkipDialog = true }) else null,
                 modifier = Modifier.fillMaxSize(),
             )
             GlassFloatingToast(
@@ -175,6 +281,18 @@ private fun MainRootScaffold(
                     .align(Alignment.TopCenter)
                     .padding(top = 18.dp, start = 20.dp, end = 20.dp),
             )
+            if (showFullscreenSkipDialog && !fullscreenPlayback.isLive) {
+                VodSkipIntroOutroDialog(
+                    filmTitle = curFilmTitle,
+                    currentIntroSec = curSkipIntroSec,
+                    currentOutroSec = curSkipOutroSec,
+                    currentPlaybackSec = (vm.playbackEngine.currentPositionMs() / 1000L).toInt(),
+                    durationSec = (vm.playbackEngine.state.value.durationMs / 1000L).toInt(),
+                    onSelectIntroSec = { vm.setCurrentVodSkipIntroSec(it) },
+                    onSelectOutroSec = { vm.setCurrentVodSkipOutroSec(it) },
+                    onDismiss = { showFullscreenSkipDialog = false },
+                )
+            }
             if (state.showCastDialog) {
                 CastDialog(vm = vm, onDismiss = { vm.closeCastDialog() })
             }
@@ -182,7 +300,7 @@ private fun MainRootScaffold(
         return
     }
 
-    // 统一系统返回手势/返回键导航：严格遵循「从哪来回哪去」
+    // 统一系统返回手势/返回键导航：严格遵循「从哪来回哪去」，首页防误触双击退出
     BackHandler(enabled = state.currentTab == MainDestination.VOD && state.selectedVodItem != null) {
         vm.closeVodDetail()
     }
@@ -192,6 +310,17 @@ private fun MainRootScaffold(
     ) {
         vm.navigateBackTab()
     }
+    BackHandler(
+        enabled = state.currentTab == MainDestination.HOME && !state.hasTabBackStack,
+    ) {
+        val now = System.currentTimeMillis()
+        if (now - lastExitBackMs <= 2_000L) {
+            onExitApp()
+        } else {
+            lastExitBackMs = now
+            vm.showToast("再按一次返回退出 LibreTV")
+        }
+    }
 
     val ambientPoster = if (state.currentTab == MainDestination.HOME) {
         state.recommendItems.firstOrNull()?.cover?.let { vm.resolveImageUrl(it) }
@@ -199,12 +328,14 @@ private fun MainRootScaffold(
 
     CinematicGlassCanvas(ambientImageUrl = ambientPoster) {
         if (metrics.isLandscapeOrWide) {
-            // 横屏 / 平板 / Android TV：极窄悬浮液态玻璃侧栏，最大化宽屏观影与内容展示区
+            // 横屏 / 平板 / Android TV：极窄悬浮液态玻璃侧栏，TV 模式附加防 Overscan 裁切安全边距
+            val tvOverscanMod = if (metrics.isTv) Modifier.padding(horizontal = 14.dp, vertical = 8.dp) else Modifier
             Row(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .navigationBarsPadding(),
+                    .navigationBarsPadding()
+                    .then(tvOverscanMod),
             ) {
                 SlimGlassRail(
                     current = state.currentTab,
@@ -218,11 +349,13 @@ private fun MainRootScaffold(
                         tab = state.currentTab,
                         metrics = metrics,
                         bottomPadding = PaddingValues(0.dp),
+                        onEnterPip = onEnterPip,
                     )
                 }
             }
         } else {
-            // 手机竖屏：底部悬浮精致液态玻璃胶囊 Dock，单手拇指触达
+            // 手机竖屏：底部悬浮精致液态玻璃胶囊 Dock；进入点播详情页时自动隐藏 Dock 释放全屏高度
+            val showPortraitDock = !(state.currentTab == MainDestination.VOD && state.selectedVodItem != null)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -233,15 +366,18 @@ private fun MainRootScaffold(
                     vm = vm,
                     tab = state.currentTab,
                     metrics = metrics,
-                    bottomPadding = PaddingValues(bottom = 82.dp),
+                    bottomPadding = PaddingValues(bottom = if (showPortraitDock) 82.dp else 0.dp),
+                    onEnterPip = onEnterPip,
                 )
-                FloatingLiquidDock(
-                    current = state.currentTab,
-                    onSelect = vm::selectTab,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                )
+                if (showPortraitDock) {
+                    FloatingLiquidDock(
+                        current = state.currentTab,
+                        onSelect = vm::selectTab,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                    )
+                }
             }
         }
 
@@ -309,11 +445,12 @@ private fun DestinationContent(
     tab: MainDestination,
     metrics: AdaptiveMetrics,
     bottomPadding: PaddingValues,
+    onEnterPip: (() -> Unit)? = null,
 ) {
     when (tab) {
         MainDestination.HOME -> HomeScreen(vm = vm, metrics = metrics, bottomPadding = bottomPadding)
-        MainDestination.IPTV -> IptvScreen(vm = vm, metrics = metrics, bottomPadding = bottomPadding)
-        MainDestination.VOD -> VodScreen(vm = vm, metrics = metrics, bottomPadding = bottomPadding)
+        MainDestination.IPTV -> IptvScreen(vm = vm, metrics = metrics, bottomPadding = bottomPadding, onEnterPip = onEnterPip)
+        MainDestination.VOD -> VodScreen(vm = vm, metrics = metrics, bottomPadding = bottomPadding, onEnterPip = onEnterPip)
         MainDestination.SETTINGS -> SettingsScreen(vm = vm, metrics = metrics, bottomPadding = bottomPadding)
     }
 }

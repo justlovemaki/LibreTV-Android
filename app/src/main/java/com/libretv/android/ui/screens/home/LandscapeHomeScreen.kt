@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.libretv.android.data.model.RecommendItem
+import com.libretv.android.data.model.VodFavoriteItem
 import com.libretv.android.data.model.WatchHistoryItem
 import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.MainDestination
@@ -78,6 +79,7 @@ internal fun LandscapeHomeScreen(
     vm: MainViewModel,
     state: MainUiState,
     history: List<WatchHistoryItem>,
+    favorites: List<VodFavoriteItem>,
     metrics: AdaptiveMetrics,
 ) {
     val gridState = rememberLazyGridState()
@@ -175,6 +177,15 @@ internal fun LandscapeHomeScreen(
                         ContinueWatchingTheaterRow(
                             vm = vm,
                             history = history,
+                            compact = metrics.isCompactHeight,
+                        )
+                    }
+                }
+                if (favorites.isNotEmpty()) {
+                    item(key = "lg_fav_top", span = { GridItemSpan(maxLineSpan) }) {
+                        VodFavoritesRow(
+                            vm = vm,
+                            favorites = favorites,
                             compact = metrics.isCompactHeight,
                         )
                     }

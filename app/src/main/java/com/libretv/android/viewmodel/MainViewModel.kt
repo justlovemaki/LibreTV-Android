@@ -11,6 +11,7 @@ import com.libretv.android.data.local.SettingsStore
 import com.libretv.android.data.model.BangumiCalendarDay
 import com.libretv.android.data.model.DownloadStatus
 import com.libretv.android.data.model.DownloadTask
+import com.libretv.android.data.model.LastLivePlayback
 import com.libretv.android.data.model.LiveChannel
 import com.libretv.android.data.model.LiveEpgResponse
 import com.libretv.android.data.model.LiveProbeOutcome
@@ -20,6 +21,7 @@ import com.libretv.android.data.model.SearchResultItem
 import com.libretv.android.data.model.ServerConnectionConfig
 import com.libretv.android.data.model.SourceConfig
 import com.libretv.android.data.model.VideoDetail
+import com.libretv.android.data.model.VodFavoriteItem
 import com.libretv.android.data.model.VodGroup
 import com.libretv.android.data.model.VodSourceHealthOutcome
 import com.libretv.android.data.model.VodSourceSpeedOutcome
@@ -97,6 +99,8 @@ data class MainUiState(
     val vodSearching: Boolean = false,
     val vodSearchStatus: String = "支持中文或拼音首字母缩写搜索（如 qyn → 庆余年）",
     val vodResults: List<SearchResultItem> = emptyList(),
+    val vodSelectedSourceKey: String? = null,
+    val vodSearchedScopeKey: String? = null,
     val vodSuggestions: List<String> = emptyList(),
     val vodSuggestLoading: Boolean = false,
     val vodResolvedFromPinyin: String? = null,
@@ -106,6 +110,7 @@ data class MainUiState(
     val vodSpeedTesting: Boolean = false,
     val vodSpeedProgress: String = "",
     val vodSourceHealth: Map<String, VodSourceHealthOutcome> = emptyMap(),
+    val vodProbingSourceKeys: Set<String> = emptySet(),
     val vodSourceProbing: Boolean = false,
     val vodSourceProbeProgress: String = "",
     val vodDetailLoading: Boolean = false,
@@ -146,6 +151,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onAutoFallback = { tryFallbackPlaybackRoute() },
         onAutoSwitchVodSource = { tryAutoSwitchNextVodSource() },
         onVodEnded = { playNextEpisodeIfAvailable() },
+        onVodOutroSkip = { handleVodOutroSkip() },
         onVodProgressPersist = { posMs, durMs -> persistCurrentVodProgress(posMs, durMs) },
     )
 
@@ -201,6 +207,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val favoriteChannels: StateFlow<Set<String>> = store.favoriteChannelsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
+    /** 点播收藏 / 追剧清单（按标准化片名去重） */
+    val vodFavorites: StateFlow<List<VodFavoriteItem>> = store.vodFavoritesFlow
+        .map { list ->
+            list.sortedByDescending { it.addedAt }
+                .distinctBy { VodAggregator.normalizeTitle(it.title) }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** 每部影片独立的「跳过片头秒数」（按标准化片名持久化） */
+    val vodSkipIntros: StateFlow<Map<String, Int>> = store.vodSkipIntrosFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** 每部影片独立的「跳过片尾剩余秒数」（按标准化片名持久化） */
+    val vodSkipOutros: StateFlow<Map<String, Int>> = store.vodSkipOutrosFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    private val lastLivePlayback: StateFlow<LastLivePlayback?> = store.lastLivePlaybackFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     /** 观看历史按标准化片名去重（同名不同源自动合并，保留最后观看的源与断点进度） */
     val watchHistory: StateFlow<List<WatchHistoryItem>> = store.watchHistoryFlow
         .map { list ->
@@ -221,9 +246,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val norm = s.url.trimEnd('/')
                     if (norm.isNotEmpty() && seen.add(norm)) add(s)
                 }
+                SettingsStore.BUILTIN_DEFAULT_VOD_SOURCES.forEach { s ->
+                    val norm = s.url.trimEnd('/')
+                    if (norm.isNotEmpty() && seen.add(norm)) add(s)
+                }
             }
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsStore.BUILTIN_DEFAULT_VOD_SOURCES)
 
     val allLiveSources: StateFlow<List<LiveSourceConfig>> = customLiveSources
         .map { custom ->
@@ -269,13 +298,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** 后台线程跨源聚合点播结果，同名不同源折叠为单卡片并按关键词精准度排序 */
-    val vodGroups: StateFlow<List<VodGroup>> = _uiState
+    /** 后台线程跨源聚合点播结果（支持按所选点播源实时过滤），同名不同源折叠为单卡片并按关键词精准度排序 */
+    val vodGroups: StateFlow<List<VodGroup>> = combine(
+        _uiState.map {
+            VodGroupCriteria(
+                results = it.vodResults,
+                query = it.vodSearchQuery,
+                selectedSourceKey = it.vodSelectedSourceKey,
+            )
+        }.distinctUntilChanged(),
+        allVodSources,
+        disabledVodKeys,
+    ) { c, all, disabled ->
+        val activeKey = c.selectedSourceKey?.takeIf { key ->
+            all.any { it.key == key && !disabled.contains(it.key) } || c.results.any { it.sourceKey == key }
+        }
+        val filtered = if (activeKey != null) c.results.filter { it.sourceKey == activeKey } else c.results
+        VodAggregator.aggregate(filtered, c.query)
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** 当前搜索结果中各点播源命中的影片数量（用于来源筛选胶囊徽标与排序） */
+    val vodSourceHitCounts: StateFlow<Map<String, Int>> = _uiState
+        .map { it.vodResults }
+        .distinctUntilChanged()
+        .map { results -> results.groupingBy { it.sourceKey }.eachCount() }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** 全部源聚合后的影片总数（用于在单源筛选状态下仍显示「全部 (N)」） */
+    val vodAllGroupCount: StateFlow<Int> = _uiState
         .map { it.vodResults to it.vodSearchQuery }
         .distinctUntilChanged()
-        .map { (results, kw) -> VodAggregator.aggregate(results, kw) }
+        .map { (results, kw) -> VodAggregator.aggregate(results, kw).size }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     private var probeJob: Job? = null
     private var vodSourceProbeJob: Job? = null
@@ -353,9 +410,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         if (tab == MainDestination.IPTV && _uiState.value.channels.isEmpty() && !_uiState.value.liveLoading) {
-            val first = allLiveSources.value.firstOrNull()
-            if (first != null) {
-                loadLiveSource(first)
+            val saved = lastLivePlayback.value
+            val preferred = saved?.sourceUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                allLiveSources.value.find { it.url == url }
+            } ?: allLiveSources.value.firstOrNull()
+            if (preferred != null) {
+                loadLiveSource(preferred)
             }
         }
     }
@@ -391,6 +451,130 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (origin != MainDestination.VOD) {
             selectTab(MainDestination.VOD, recordHistory = true)
         }
+    }
+
+    /** 从「我的追剧/收藏」直接打开播放：记住来源页便于返回 */
+    fun openVodFromFavorite(fav: VodFavoriteItem) {
+        val origin = _uiState.value.currentTab
+        vodDetailReturnTab = if (origin != MainDestination.VOD) origin else null
+        selectTab(MainDestination.VOD, recordHistory = false)
+        openVodDetail(
+            item = SearchResultItem(
+                sourceKey = fav.sourceKey,
+                sourceName = fav.sourceName,
+                sourceUrl = fav.sourceUrl,
+                vodId = fav.vodId,
+                name = fav.title,
+                pic = fav.cover,
+                remarks = fav.remarks,
+            ),
+        )
+    }
+
+    fun toggleCurrentVodFavorite() {
+        val item = _uiState.value.selectedVodItem ?: return
+        val detail = _uiState.value.currentVodDetail
+        val title = detail?.videoInfo?.title?.takeIf { it.isNotBlank() } ?: item.name
+        val norm = VodAggregator.normalizeTitle(title)
+        viewModelScope.launch {
+            val cur = vodFavorites.value
+            val exists = cur.any { VodAggregator.normalizeTitle(it.title) == norm }
+            if (exists) {
+                store.saveVodFavorites(cur.filterNot { VodAggregator.normalizeTitle(it.title) == norm })
+                showToast("已取消追剧收藏")
+            } else {
+                val added = VodFavoriteItem(
+                    sourceKey = item.sourceKey,
+                    sourceName = item.sourceName,
+                    sourceUrl = item.sourceUrl ?: allVodSources.value.find { it.key == item.sourceKey }?.url,
+                    vodId = item.vodId,
+                    title = title,
+                    cover = detail?.videoInfo?.cover ?: item.pic,
+                    remarks = detail?.videoInfo?.remarks ?: item.remarks,
+                )
+                store.saveVodFavorites(listOf(added) + cur)
+                showToast("已加入追剧收藏")
+            }
+        }
+    }
+
+    fun removeVodFavorite(title: String) {
+        val norm = VodAggregator.normalizeTitle(title)
+        viewModelScope.launch {
+            store.saveVodFavorites(vodFavorites.value.filterNot { VodAggregator.normalizeTitle(it.title) == norm })
+            showToast("已移除收藏")
+        }
+    }
+
+    fun skipIntroSecForTitle(title: String?): Int {
+        if (title.isNullOrBlank()) return 0
+        val key = VodAggregator.normalizeTitle(title)
+        return vodSkipIntros.value[key] ?: 0
+    }
+
+    fun skipOutroSecForTitle(title: String?): Int {
+        if (title.isNullOrBlank()) return 0
+        val key = VodAggregator.normalizeTitle(title)
+        return vodSkipOutros.value[key] ?: 0
+    }
+
+    fun currentVodTitle(): String {
+        val st = _uiState.value
+        return st.currentVodDetail?.videoInfo?.title?.takeIf { it.isNotBlank() }
+            ?: st.selectedVodItem?.name.orEmpty()
+    }
+
+    fun setCurrentVodSkipIntroSec(sec: Int) {
+        val title = currentVodTitle()
+        if (title.isBlank()) return
+        val key = VodAggregator.normalizeTitle(title)
+        val safe = sec.coerceIn(0, 300)
+        viewModelScope.launch {
+            val next = LinkedHashMap(vodSkipIntros.value)
+            next.remove(key)
+            if (safe > 0) next[key] = safe
+            store.saveVodSkipIntros(next)
+            showToast(if (safe > 0) "《$title》跳过片头：${safe}秒" else "《$title》已关闭跳过片头")
+        }
+    }
+
+    fun setCurrentVodSkipOutroSec(sec: Int) {
+        val title = currentVodTitle()
+        if (title.isBlank()) return
+        val key = VodAggregator.normalizeTitle(title)
+        val safe = sec.coerceIn(0, 300)
+        playbackEngine.setSkipOutroMs(safe * 1000L)
+        viewModelScope.launch {
+            val next = LinkedHashMap(vodSkipOutros.value)
+            next.remove(key)
+            if (safe > 0) next[key] = safe
+            store.saveVodSkipOutros(next)
+            showToast(if (safe > 0) "《$title》跳过片尾：剩余${safe}秒切下集" else "《$title》已关闭跳过片尾")
+        }
+    }
+
+    private fun handleVodOutroSkip(): Boolean {
+        if (!hasAdjacentEpisode(forward = true)) return false
+        val st = _uiState.value
+        val item = st.selectedVodItem
+        val detail = st.currentVodDetail
+        val idx = st.currentEpisodeIndex
+        val eps = detail?.normalizedEpisodes().orEmpty()
+        if (item != null && idx in eps.indices) {
+            saveWatchHistoryEntry(
+                item = item,
+                title = detail?.videoInfo?.title ?: item.name,
+                cover = detail?.videoInfo?.cover ?: item.pic,
+                episodeIndex = idx,
+                episodeName = eps[idx].name ?: "第${idx + 1}集",
+                positionMs = 0L,
+            )
+        }
+        val switched = playNextEpisodeIfAvailable()
+        if (switched) {
+            showToast("已跳过片尾，自动播放下一集")
+        }
+        return switched
     }
 
     /** 从「继续观看」直接续播：记住来源页（如首页），点返回或手势返回时直接回到原页面 */
@@ -595,6 +779,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 currentTab = MainDestination.VOD,
                 hasTabBackStack = tabBackStack.isNotEmpty(),
                 vodSearchQuery = title,
+                vodSelectedSourceKey = null,
+                vodSearchedScopeKey = null,
                 selectedVodItem = null,
                 vodSourceVariants = emptyList(),
                 currentVodDetail = null,
@@ -638,6 +824,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         channelGroups = groups,
                         liveError = if (playlist.channels.isEmpty()) "未解析到有效直播频道" else null,
                     )
+                }
+                // 开启「自动续播上次频道」且当前未在播时，自动切回上次观看的频道
+                val saved = lastLivePlayback.value
+                if (
+                    _uiState.value.serverConfig.autoResumeLastLive &&
+                    _uiState.value.playback == null &&
+                    _uiState.value.currentTab == MainDestination.IPTV &&
+                    saved != null &&
+                    saved.channelUrl.isNotBlank()
+                ) {
+                    val matched = playlist.channels.find { it.url == saved.channelUrl }
+                    if (matched != null) {
+                        playLiveChannel(matched, fullscreen = false)
+                    }
                 }
             }.onFailure { err ->
                 _uiState.update {
@@ -695,6 +895,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         playbackEngine.load(playableUrl = first.first, isLive = true, forceReload = true)
         loadEpgForChannel(channel)
+        val srcUrl = _uiState.value.selectedLiveSourceUrl
+        if (srcUrl.isNotBlank() && channel.url.isNotBlank()) {
+            viewModelScope.launch {
+                store.saveLastLivePlayback(LastLivePlayback(sourceUrl = srcUrl, channelUrl = channel.url))
+            }
+        }
+    }
+
+    /** TV 遥控器数字键直切频道（1-based 序号） */
+    fun playLiveChannelByNumber(number: Int) {
+        val list = filteredChannels.value
+        val idx = number - 1
+        if (idx in list.indices) {
+            val target = list[idx]
+            playLiveChannel(target, fullscreen = _uiState.value.playback?.isFullscreen == true)
+            showToast("已切至 $number · ${target.name}")
+        } else {
+            showToast("无第 $number 频道（共 ${list.size} 个）")
+        }
     }
 
     fun switchChannelRelative(delta: Int) {
@@ -780,13 +999,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         setVodSearchQuery(_uiState.value.vodSearchQuery + ch)
     }
 
+    private fun defaultVodSearchHint(selectedSourceKey: String? = _uiState.value.vodSelectedSourceKey): String {
+        val srcName = selectedSourceKey?.let { key ->
+            allVodSources.value.find { it.key == key && !disabledVodKeys.value.contains(it.key) }?.name
+        }
+        return if (!srcName.isNullOrBlank()) {
+            "已选来源「$srcName」· 支持中文或拼音首字母缩写搜索"
+        } else {
+            "支持中文或拼音首字母缩写搜索（如 qyn → 庆余年）"
+        }
+    }
+
+    fun selectVodSourceFilter(sourceKey: String?) {
+        val targetKey = sourceKey?.takeIf { it.isNotBlank() }
+        val st = _uiState.value
+        if (st.vodSelectedSourceKey == targetKey) return
+
+        val hasActiveSearch = st.vodSearchQuery.isNotBlank() &&
+            (st.vodResults.isNotEmpty() || st.vodSearching || st.vodSearchedScopeKey != null)
+
+        if (!hasActiveSearch) {
+            _uiState.update {
+                it.copy(
+                    vodSelectedSourceKey = targetKey,
+                    vodSearchStatus = defaultVodSearchHint(targetKey),
+                )
+            }
+            return
+        }
+
+        // 若上次仅搜了单个源，现在切到「全部源」或另一个源，自动按新范围重新搜索
+        if (st.vodSearchedScopeKey != null && st.vodSearchedScopeKey != targetKey) {
+            _uiState.update { it.copy(vodSelectedSourceKey = targetKey) }
+            searchVod(keywordOverride = st.vodSearchQuery, forceRaw = true)
+            return
+        }
+
+        // 上次已搜全部源 → 零请求本地瞬间筛选
+        val srcName = targetKey?.let { key -> allVodSources.value.find { it.key == key }?.name }
+        val nextStatus = if (st.vodSearching) {
+            st.vodSearchStatus
+        } else if (targetKey != null && !srcName.isNullOrBlank()) {
+            val count = st.vodResults.count { it.sourceKey == targetKey }
+            "已筛选「$srcName」· 共 $count 部影片（全部源共 ${st.vodResults.size} 个片源）"
+        } else {
+            val groupedCount = VodAggregator.aggregate(st.vodResults, st.vodSearchQuery).size
+            "共聚合 $groupedCount 部影片（${st.vodResults.size} 个片源）"
+        }
+        _uiState.update {
+            it.copy(
+                vodSelectedSourceKey = targetKey,
+                vodSearchStatus = nextStatus,
+            )
+        }
+    }
+
     fun backspaceVodSearchQuery() {
         val cur = _uiState.value.vodSearchQuery
         if (cur.isNotEmpty()) {
             val next = cur.dropLast(1)
             setVodSearchQuery(next)
             if (next.isEmpty()) {
-                _uiState.update { it.copy(vodResults = emptyList(), vodSearchStatus = "支持中文或拼音首字母缩写搜索（如 qyn → 庆余年）") }
+                _uiState.update {
+                    it.copy(
+                        vodResults = emptyList(),
+                        vodSearchedScopeKey = null,
+                        vodSearchStatus = defaultVodSearchHint(),
+                    )
+                }
             }
         }
     }
@@ -799,10 +1079,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 vodSearchQuery = "",
                 vodSearching = false,
                 vodResults = emptyList(),
+                vodSearchedScopeKey = null,
                 vodSuggestions = emptyList(),
                 vodSuggestLoading = false,
                 vodResolvedFromPinyin = null,
-                vodSearchStatus = "支持中文或拼音首字母缩写搜索（如 qyn → 庆余年）",
+                vodSearchStatus = defaultVodSearchHint(),
             )
         }
     }
@@ -813,7 +1094,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 vodSearching = false,
                 vodResults = emptyList(),
-                vodSearchStatus = "支持中文或拼音首字母缩写搜索（如 qyn → 庆余年）",
+                vodSearchedScopeKey = null,
+                vodSearchStatus = defaultVodSearchHint(),
             )
         }
         val curQ = _uiState.value.vodSearchQuery
@@ -896,6 +1178,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        val activeSourceKey = _uiState.value.vodSelectedSourceKey?.takeIf { key ->
+            enabledSources.any { it.key == key }
+        }
+        val targetSources = if (activeSourceKey != null) {
+            enabledSources.filter { it.key == activeSourceKey }
+        } else {
+            enabledSources
+        }
+        val singleSourceName = if (activeSourceKey != null) targetSources.firstOrNull()?.name else null
+
         vodSearchJob?.cancel()
         vodSuggestJob?.cancel()
         vodSpeedJob?.cancel()
@@ -913,6 +1205,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         vodSearchQuery = rawKw,
                         vodSearching = true,
                         vodResults = emptyList(),
+                        vodSelectedSourceKey = activeSourceKey,
+                        vodSearchedScopeKey = activeSourceKey,
                         vodSearchStatus = "正在按拼音缩写「$rawKw」联想影片...",
                     )
                 }
@@ -934,6 +1228,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             recordSearchHistory(kw)
             val st = _uiState.value
+            val scopeLabel = if (!singleSourceName.isNullOrBlank()) "「$singleSourceName」" else "${targetSources.size} 个点播源"
             _uiState.update {
                 it.copy(
                     vodSearchQuery = kw,
@@ -942,6 +1237,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     vodSuggestLoading = false,
                     vodSearching = true,
                     vodResults = emptyList(),
+                    vodSelectedSourceKey = activeSourceKey,
+                    vodSearchedScopeKey = activeSourceKey,
                     selectedVodItem = null,
                     vodSourceVariants = emptyList(),
                     vodSpeedOutcomes = emptyMap(),
@@ -949,9 +1246,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     vodSpeedProgress = "",
                     currentVodDetail = null,
                     vodSearchStatus = if (resolvedFrom != null) {
-                        "已按拼音「$resolvedFrom」联想搜索「$kw」(${enabledSources.size} 源)..."
+                        "已按拼音「$resolvedFrom」联想搜索「$kw」($scopeLabel)..."
+                    } else if (!singleSourceName.isNullOrBlank()) {
+                        "正在搜索「$singleSourceName」..."
                     } else {
-                        "正在并行搜索 ${enabledSources.size} 个点播源..."
+                        "正在并行搜索 ${targetSources.size} 个点播源..."
                     },
                 )
             }
@@ -960,7 +1259,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val acc = mutableListOf<SearchResultItem>()
             var responded = 0
 
-            apiClient.searchVodStream(kw, enabledSources, st.serverConfig, false)
+            apiClient.searchVodStream(kw, targetSources, st.serverConfig, false)
                 .catch { err ->
                     _uiState.update {
                         it.copy(vodSearching = false, vodSearchStatus = "搜索失败：${err.message}")
@@ -977,7 +1276,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             _uiState.update {
                                 it.copy(
                                     vodResults = acc.toList(),
-                                    vodSearchStatus = "已聚合 $groupedCount 部（${acc.size} 个片源）· 进度 $responded/${enabledSources.size}",
+                                    vodSearchStatus = if (!singleSourceName.isNullOrBlank()) {
+                                        "「$singleSourceName」已找到 ${acc.size} 部影片..."
+                                    } else {
+                                        "已聚合 $groupedCount 部（${acc.size} 个片源）· 进度 $responded/${targetSources.size}"
+                                    },
                                 )
                             }
                         }
@@ -985,11 +1288,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             val rawFinal = chunk.list.ifEmpty { acc.toList() }
                             val finalList = VodAggregator.filterRelevant(rawFinal, kw)
                             val groupedCount = VodAggregator.aggregate(finalList, kw).size
+                            val curFilterKey = _uiState.value.vodSelectedSourceKey
+                            val finalStatus = when {
+                                !singleSourceName.isNullOrBlank() -> "「$singleSourceName」共找到 ${finalList.size} 部影片"
+                                curFilterKey != null -> {
+                                    val filterName = allVodSources.value.find { it.key == curFilterKey }?.name ?: curFilterKey
+                                    val filteredCnt = finalList.count { it.sourceKey == curFilterKey }
+                                    "已筛选「$filterName」· 共 $filteredCnt 部影片（全部源共 ${finalList.size} 个片源）"
+                                }
+                                else -> "共聚合 $groupedCount 部影片（${finalList.size} 个片源）"
+                            }
                             _uiState.update {
                                 it.copy(
                                     vodSearching = false,
                                     vodResults = finalList,
-                                    vodSearchStatus = "共聚合 $groupedCount 部影片（${finalList.size} 个片源）",
+                                    vodSearchStatus = finalStatus,
                                 )
                             }
                         }
@@ -1002,9 +1315,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openVodGroup(group: VodGroup) {
         triedVodVariantIds.clear()
         vodDetailReturnTab = null
+        val allVariants = if (_uiState.value.vodSelectedSourceKey != null) {
+            val others = VodAggregator.findAlternatives(group.primary, _uiState.value.vodResults)
+                .filterNot { it.sourceKey == group.primary.sourceKey && it.vodId == group.primary.vodId }
+            listOf(group.primary) + others
+        } else {
+            group.variants
+        }
         openVodDetail(
             item = group.primary,
-            variants = group.variants,
+            variants = allVariants,
         )
     }
 
@@ -1412,16 +1732,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val first = candidates.firstOrNull() ?: (ep.url to "直连")
 
         val item = st.selectedVodItem
+        val skipIntroSecForFilm = skipIntroSecForTitle(title)
+        val skipOutroSecForFilm = skipOutroSecForTitle(title)
+        playbackEngine.setSkipOutroMs(skipOutroSecForFilm * 1000L)
+        val skipIntroMs = skipIntroSecForFilm.coerceAtLeast(0) * 1000L
         val resolvedStart = if (startPositionMs >= 0L) {
-            startPositionMs
+            if (startPositionMs == 0L && skipIntroMs > 0L) skipIntroMs else startPositionMs
         } else {
             val saved = if (item != null) {
                 watchHistory.value.find {
                     it.sourceKey == item.sourceKey && it.vodId == item.vodId && it.episodeIndex == index
                 }
             } else null
-            saved?.positionMs?.takeIf { it > 3_000L } ?: 0L
+            saved?.positionMs?.takeIf { it > 3_000L } ?: skipIntroMs
         }
+        val usedSkipIntro = skipIntroMs > 0L && resolvedStart == skipIntroMs && (startPositionMs <= 0L)
 
         _uiState.update {
             it.copy(
@@ -1445,7 +1770,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             startPositionMs = resolvedStart,
             forceReload = true,
         )
-        if (resolvedStart > 3_000L) {
+        if (usedSkipIntro) {
+            showToast("已为本剧跳过片头 ${skipIntroSecForFilm} 秒")
+        } else if (resolvedStart > 3_000L) {
             showToast("已续播至 ${formatBriefTime(resolvedStart)}")
         }
 
@@ -1731,6 +2058,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 单个点播源测活（与 LibreTV Web 对齐：搜索 `wd=test` 校验搜索可用性与耗时，不静默修改启用勾选） */
+    fun probeSingleVodSource(source: SourceConfig) {
+        if (_uiState.value.vodProbingSourceKeys.contains(source.key)) return
+        _uiState.update { cur ->
+            cur.copy(vodProbingSourceKeys = cur.vodProbingSourceKeys + source.key)
+        }
+        viewModelScope.launch {
+            val outcome = apiClient.probeSingleVodSource(source, _uiState.value.serverConfig)
+            _uiState.update { cur ->
+                cur.copy(
+                    vodProbingSourceKeys = cur.vodProbingSourceKeys - source.key,
+                    vodSourceHealth = cur.vodSourceHealth + (source.key to outcome),
+                )
+            }
+            val msg = if (outcome.ok) {
+                "「${source.name}」可用（${outcome.ms}ms）"
+            } else {
+                "「${source.name}」不可用：${outcome.error ?: "测活失败"}"
+            }
+            showToast(msg)
+        }
+    }
+
     /** 一键测活所有点播源并自动暂停（停用）失效源；再次点击可随时暂停测活 */
     fun toggleVodSourceHealthProbe(autoDisableFailed: Boolean = true) {
         if (_uiState.value.vodSourceProbing) {
@@ -1742,6 +2092,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     vodSourceProbing = false,
+                    vodProbingSourceKeys = emptySet(),
                     vodSourceProbeProgress = "已暂停测活：已测 ${tested.size} 个（$okCount 可用 · $failCount 失效）",
                 )
             }
@@ -1759,6 +2110,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 vodSourceHealth = emptyMap(),
+                vodProbingSourceKeys = sources.map { s -> s.key }.toSet(),
                 vodSourceProbing = true,
                 vodSourceProbeProgress = "测活中 0/${sources.size}...",
             )
@@ -1773,7 +2125,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             apiClient.probeVodSources(sources, _uiState.value.serverConfig)
                 .catch { err ->
                     _uiState.update {
-                        it.copy(vodSourceProbing = false, vodSourceProbeProgress = "测活异常：${err.message}")
+                        it.copy(
+                            vodSourceProbing = false,
+                            vodProbingSourceKeys = emptySet(),
+                            vodSourceProbeProgress = "测活异常：${err.message}",
+                        )
                     }
                 }
                 .collect { outcome ->
@@ -1790,6 +2146,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     _uiState.update { cur ->
                         cur.copy(
+                            vodProbingSourceKeys = cur.vodProbingSourceKeys - outcome.key,
                             vodSourceHealth = cur.vodSourceHealth + (outcome.key to outcome),
                             vodSourceProbeProgress = "测活中 $done/${sources.size} · $okCount 可用 · $failCount 失效",
                         )
@@ -1800,6 +2157,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     vodSourceProbing = false,
+                    vodProbingSourceKeys = emptySet(),
                     vodSourceProbeProgress = "测活完成：$okCount 可用 · $failCount 失效$suffix",
                 )
             }
@@ -1823,6 +2181,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             store.saveDisabledVodKeys(emptySet())
             showToast("已全部启用所有点播源")
+        }
+    }
+
+    /** 一键清理所有测活判定失效的本地/订阅点播源 */
+    fun removeFailedVodSources() {
+        val failedKeys = _uiState.value.vodSourceHealth.values.filterNot { it.ok }.map { it.key }.toSet()
+        if (failedKeys.isEmpty()) {
+            showToast("当前没有检测到失效点播源")
+            return
+        }
+        viewModelScope.launch {
+            val cur = customVodSources.value
+            val remaining = cur.filterNot { failedKeys.contains(it.key) }
+            val removed = cur.size - remaining.size
+            if (removed <= 0) {
+                showToast("没有可删除的本地/订阅失效源")
+                return@launch
+            }
+            store.saveCustomVodSources(remaining)
+            store.saveDisabledVodKeys(disabledVodKeys.value - failedKeys)
+            _uiState.update { st ->
+                st.copy(
+                    vodSourceHealth = st.vodSourceHealth.filterKeys { !failedKeys.contains(it) },
+                    vodSourceProbeProgress = "已清理 $removed 个失效点播源",
+                )
+            }
+            showToast("已删除 $removed 个失效点播源")
         }
     }
 
@@ -2079,4 +2464,10 @@ private data class ChannelFilterCriteria(
     val query: String,
     val filter: String,
     val probeOutcomes: Map<String, LiveProbeOutcome>,
+)
+
+private data class VodGroupCriteria(
+    val results: List<SearchResultItem>,
+    val query: String,
+    val selectedSourceKey: String?,
 )

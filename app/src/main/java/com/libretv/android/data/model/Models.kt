@@ -18,6 +18,9 @@ data class ServerConnectionConfig(
     val episodeDescending: Boolean = false,   // 持久化选集展示顺序：false=正序, true=倒序
     val playOrderReverse: Boolean = false,    // 持久化连播方向：false=向右, true=向左
     val enableMultiThreadBuffer: Boolean = true, // 点播 HLS 多线程分片预缓冲加速
+    val forceTvMode: Boolean = false,         // 手动开启 TV 大屏模式（适配非标准盒子）
+    val autoResumeLastLive: Boolean = true,   // 进入直播页自动续播上次观看频道
+    val skipIntroSec: Int = 0,                // 追剧自动跳过片头秒数（0=关闭）
 )
 
 @Serializable
@@ -282,6 +285,24 @@ data class WatchHistoryItem(
 )
 
 @Serializable
+data class VodFavoriteItem(
+    val sourceKey: String,
+    val sourceName: String,
+    val sourceUrl: String? = null,
+    val vodId: String,
+    val title: String,
+    val cover: String? = null,
+    val remarks: String? = null,
+    val addedAt: Long = System.currentTimeMillis(),
+)
+
+@Serializable
+data class LastLivePlayback(
+    val sourceUrl: String = "",
+    val channelUrl: String = "",
+)
+
+@Serializable
 data class SearchStreamChunk(
     val type: String = "",
     val sourceKey: String? = null,
@@ -384,10 +405,11 @@ data class DownloadTask(
     val createdAt: Long = System.currentTimeMillis(),
 )
 
-/** 点播源一键测活结果（接口可达性、延迟与失败原因） */
+/** 点播源测活结果（与 LibreTV /api/source/test 对齐：耗时、命中数与失败原因） */
 data class VodSourceHealthOutcome(
     val key: String,
     val ok: Boolean,
     val ms: Int = 0,
+    val count: Int? = null,
     val error: String? = null,
 )

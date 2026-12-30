@@ -5,9 +5,11 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.libretv.android.data.model.DownloadTask
+import com.libretv.android.data.model.LastLivePlayback
 import com.libretv.android.data.model.LiveSourceConfig
 import com.libretv.android.data.model.ServerConnectionConfig
 import com.libretv.android.data.model.SourceConfig
+import com.libretv.android.data.model.VodFavoriteItem
 import com.libretv.android.data.model.WatchHistoryItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -33,6 +35,10 @@ class SettingsStore(private val context: Context) {
         private val KEY_DISABLED_VOD_KEYS = stringPreferencesKey("disabled_vod_keys")
         private val KEY_CUSTOM_LIVE_SOURCES = stringPreferencesKey("custom_live_sources")
         private val KEY_FAVORITE_CHANNELS = stringPreferencesKey("favorite_channels")
+        private val KEY_VOD_FAVORITES = stringPreferencesKey("vod_favorites")
+        private val KEY_VOD_SKIP_INTROS = stringPreferencesKey("vod_skip_intros")
+        private val KEY_VOD_SKIP_OUTROS = stringPreferencesKey("vod_skip_outros")
+        private val KEY_LAST_LIVE_PLAYBACK = stringPreferencesKey("last_live_playback")
         private val KEY_WATCH_HISTORY = stringPreferencesKey("watch_history")
         private val KEY_SEARCH_HISTORY = stringPreferencesKey("search_history")
         private val KEY_DOWNLOAD_TASKS = stringPreferencesKey("download_tasks")
@@ -41,6 +47,85 @@ class SettingsStore(private val context: Context) {
 
         const val LOCAL_M3U_SCHEME = "localfile://"
         private const val LOCAL_M3U_DIR = "local_m3u"
+
+        val BUILTIN_DEFAULT_VOD_SOURCES = listOf(
+            SourceConfig(
+                key = "builtin_vod_xigua",
+                name = "西瓜",
+                url = "https://caiji.xgzyapi.com/api.php/provide/vod",
+                isAdult = false,
+                origin = "default",
+            ),
+            SourceConfig(
+                key = "builtin_vod_liangzi",
+                name = "量子",
+                url = "https://cj.lziapi.com/api.php/provide/vod",
+                isAdult = false,
+                origin = "default",
+            ),
+            SourceConfig(
+                key = "builtin_vod_uku",
+                name = "U酷",
+                url = "https://api.ukuapi88.com/api.php/provide/vod",
+                isAdult = false,
+                origin = "default",
+            ),
+            SourceConfig(
+                key = "builtin_vod_dytt",
+                name = "电影天堂",
+                url = "https://caiji.dyttzyapi.com/api.php/provide/vod",
+                isAdult = false,
+                origin = "default",
+            ),
+            SourceConfig(
+                key = "builtin_vod_feifan",
+                name = "非凡",
+                url = "https://api.ffzyapi.com/api.php/provide/vod",
+                isAdult = false,
+                origin = "default",
+            ),
+            SourceConfig(
+                key = "builtin_vod_ruyi",
+                name = "如意",
+                url = "https://cj.rycjapi.com/api.php/provide/vod",
+                isAdult = false,
+                origin = "default",
+            ),
+            SourceConfig(
+                key = "builtin_vod_baofeng",
+                name = "暴风",
+                url = "https://bfzyapi.com/api.php/provide/vod",
+                isAdult = false,
+                origin = "default",
+            ),
+            SourceConfig(
+                key = "builtin_vod_modu",
+                name = "魔都",
+                url = "https://www.mdzyapi.com/api.php/provide/vod",
+                isAdult = false,
+                origin = "default",
+            ),
+            SourceConfig(
+                key = "builtin_vod_jinying",
+                name = "金庸",
+                url = "https://jinyingzy.com/api.php/provide/vod",
+                isAdult = false,
+                origin = "default",
+            ),
+            SourceConfig(
+                key = "builtin_vod_haohua",
+                name = "豪华",
+                url = "https://hhzyapi.com/api.php/provide/vod",
+                isAdult = false,
+                origin = "default",
+            ),
+        )
+
+        private val BUILTIN_VOD_URL_SET: Set<String> =
+            BUILTIN_DEFAULT_VOD_SOURCES.map { it.url.trimEnd('/').lowercase() }.toSet()
+
+        fun isBuiltinVodUrl(url: String): Boolean =
+            BUILTIN_VOD_URL_SET.contains(url.trim().trimEnd('/').lowercase())
 
         val BUILTIN_DEFAULT_LIVE_SOURCES = listOf(
             LiveSourceConfig(
@@ -88,6 +173,32 @@ class SettingsStore(private val context: Context) {
         } ?: emptySet()
     }
 
+    val vodFavoritesFlow: Flow<List<VodFavoriteItem>> = context.dataStore.data.map { prefs ->
+        prefs[KEY_VOD_FAVORITES]?.let { raw ->
+            runCatching { json.decodeFromString<List<VodFavoriteItem>>(raw) }.getOrNull()
+        } ?: emptyList()
+    }
+
+    /** 按标准化片名独立存储的「跳过片头秒数」映射 */
+    val vodSkipIntrosFlow: Flow<Map<String, Int>> = context.dataStore.data.map { prefs ->
+        prefs[KEY_VOD_SKIP_INTROS]?.let { raw ->
+            runCatching { json.decodeFromString<Map<String, Int>>(raw) }.getOrNull()
+        } ?: emptyMap()
+    }
+
+    /** 按标准化片名独立存储的「跳过片尾剩余秒数」映射 */
+    val vodSkipOutrosFlow: Flow<Map<String, Int>> = context.dataStore.data.map { prefs ->
+        prefs[KEY_VOD_SKIP_OUTROS]?.let { raw ->
+            runCatching { json.decodeFromString<Map<String, Int>>(raw) }.getOrNull()
+        } ?: emptyMap()
+    }
+
+    val lastLivePlaybackFlow: Flow<LastLivePlayback?> = context.dataStore.data.map { prefs ->
+        prefs[KEY_LAST_LIVE_PLAYBACK]?.let { raw ->
+            runCatching { json.decodeFromString<LastLivePlayback>(raw) }.getOrNull()
+        }
+    }
+
     val watchHistoryFlow: Flow<List<WatchHistoryItem>> = context.dataStore.data.map { prefs ->
         prefs[KEY_WATCH_HISTORY]?.let { raw ->
             runCatching { json.decodeFromString<List<WatchHistoryItem>>(raw) }.getOrNull()
@@ -124,6 +235,28 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveFavoriteChannels(urls: Set<String>) {
         context.dataStore.edit { it[KEY_FAVORITE_CHANNELS] = json.encodeToString(urls.toList()) }
+    }
+
+    suspend fun saveVodFavorites(items: List<VodFavoriteItem>) {
+        context.dataStore.edit { it[KEY_VOD_FAVORITES] = json.encodeToString(items.take(80)) }
+    }
+
+    suspend fun saveVodSkipIntros(map: Map<String, Int>) {
+        val trimmed = if (map.size > 200) {
+            map.entries.toList().takeLast(200).associate { it.key to it.value }
+        } else map
+        context.dataStore.edit { it[KEY_VOD_SKIP_INTROS] = json.encodeToString(trimmed) }
+    }
+
+    suspend fun saveVodSkipOutros(map: Map<String, Int>) {
+        val trimmed = if (map.size > 200) {
+            map.entries.toList().takeLast(200).associate { it.key to it.value }
+        } else map
+        context.dataStore.edit { it[KEY_VOD_SKIP_OUTROS] = json.encodeToString(trimmed) }
+    }
+
+    suspend fun saveLastLivePlayback(last: LastLivePlayback) {
+        context.dataStore.edit { it[KEY_LAST_LIVE_PLAYBACK] = json.encodeToString(last) }
     }
 
     suspend fun saveWatchHistory(items: List<WatchHistoryItem>) {

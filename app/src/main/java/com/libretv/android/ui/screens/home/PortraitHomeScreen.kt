@@ -28,8 +28,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -50,7 +52,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.libretv.android.data.model.RecommendItem
+import com.libretv.android.data.model.VodFavoriteItem
 import com.libretv.android.data.model.WatchHistoryItem
+import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.MainDestination
 import com.libretv.android.ui.theme.CinemaPosterCard
 import com.libretv.android.ui.theme.GlassIconButton
@@ -82,11 +86,14 @@ private fun Modifier.fullBleedHorizontal(horizontalPadding: Dp): Modifier = this
  * - 统一 14.dp 左右 contentPadding，保证 3 列海报墙左/中/右卡片像素级完全等宽等高
  * - 同排按钮严格等高（36.dp），无大小不一现象
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PortraitHomeScreen(
     vm: MainViewModel,
     state: MainUiState,
     history: List<WatchHistoryItem>,
+    favorites: List<VodFavoriteItem>,
+    metrics: AdaptiveMetrics,
     bottomPadding: PaddingValues,
 ) {
     val gridState = rememberLazyGridState()
@@ -94,7 +101,8 @@ internal fun PortraitHomeScreen(
     val isHotList = state.recommendSource == "hot-list"
     val shimmer = rememberGlassShimmerBrush()
     val edgePad = 14.dp
-    val filterItemIndex = if (history.isNotEmpty()) 2 else 1
+    val filterItemIndex = 1 + (if (history.isNotEmpty()) 1 else 0) + (if (favorites.isNotEmpty()) 1 else 0)
+    val heroHeight = (metrics.screenHeightDp * 0.44f).dp.coerceIn(280.dp, 370.dp)
 
     val showStickyFilters by remember(filterItemIndex) {
         derivedStateOf {
@@ -122,7 +130,11 @@ internal fun PortraitHomeScreen(
         if (shouldLoadMore) vm.loadMoreRecommendations()
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    PullToRefreshBox(
+        isRefreshing = state.recommendLoading && state.recommendItems.isNotEmpty(),
+        onRefresh = { vm.loadRecommendations() },
+        modifier = Modifier.fillMaxSize(),
+    ) {
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(3),
@@ -135,12 +147,13 @@ internal fun PortraitHomeScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1. 顶部全出血自动轮播大幅封面 Hero（利用 fullBleedHorizontal 撑满全宽，不影响下方 3 列等宽）
+            // 1. 顶部全出血自动轮播大幅封面 Hero（按屏高自适应高度，利用 fullBleedHorizontal 撑满全宽）
             item(span = { GridItemSpan(maxLineSpan) }) {
                 PortraitHeroCarouselStage(
                     vm = vm,
                     state = state,
                     heroItems = heroItems,
+                    stageHeight = heroHeight,
                     shimmer = shimmer,
                     modifier = Modifier.fullBleedHorizontal(edgePad),
                 )
@@ -150,6 +163,13 @@ internal fun PortraitHomeScreen(
             if (history.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     ContinueWatchingTheaterRow(vm = vm, history = history)
+                }
+            }
+
+            // 2b. 追剧收藏条
+            if (favorites.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    VodFavoritesRow(vm = vm, favorites = favorites)
                 }
             }
 
@@ -230,11 +250,11 @@ private fun PortraitHeroCarouselStage(
     vm: MainViewModel,
     state: MainUiState,
     heroItems: List<RecommendItem>,
+    stageHeight: Dp,
     shimmer: Brush,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalGlassPalette.current
-    val stageHeight = 360.dp
 
     Box(
         modifier = modifier

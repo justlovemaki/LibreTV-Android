@@ -33,11 +33,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Movie
@@ -56,6 +59,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,6 +68,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,7 +77,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.libretv.android.data.model.DownloadStatus
 import com.libretv.android.data.model.SearchResultItem
+import com.libretv.android.data.model.SourceConfig
 import com.libretv.android.data.model.VodSourceSpeedOutcome
+import com.libretv.android.domain.VodAggregator
 import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.player.GlassVideoPlayer
 import com.libretv.android.ui.screens.settings.BatchDownloadDialog
@@ -79,6 +87,8 @@ import com.libretv.android.ui.screens.vod.SearchResultSuggestionStrip
 import com.libretv.android.ui.screens.vod.TvBoxSearchHub
 import com.libretv.android.ui.theme.CinemaPosterCard
 import com.libretv.android.ui.theme.GlassIconButton
+import com.libretv.android.ui.theme.GlassModalDialog
+import com.libretv.android.ui.theme.GlassPillTab
 import com.libretv.android.ui.theme.GlassSegmentedControl
 import com.libretv.android.ui.theme.GlassTextField
 import com.libretv.android.ui.theme.LiquidButton
@@ -91,22 +101,36 @@ fun VodScreen(
     vm: MainViewModel,
     metrics: AdaptiveMetrics,
     bottomPadding: PaddingValues,
+    onEnterPip: (() -> Unit)? = null,
 ) {
     val state by vm.uiState.collectAsState()
     val allVodSources by vm.allVodSources.collectAsState()
     val disabledKeys by vm.disabledVodKeys.collectAsState()
     val vodGroups by vm.vodGroups.collectAsState()
+    val vodSourceHitCounts by vm.vodSourceHitCounts.collectAsState()
+    val vodAllGroupCount by vm.vodAllGroupCount.collectAsState()
     val searchHistory by vm.searchHistory.collectAsState()
     val downloadTasks by vm.downloadTasks.collectAsState()
     val activeDlCount = downloadTasks.count { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED }
     val p = LocalGlassPalette.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val runSearch: (String?, Boolean) -> Unit = { kw, forceRaw ->
+        keyboardController?.hide()
+        focusManager.clearFocus()
+        vm.searchVod(keywordOverride = kw, forceRaw = forceRaw)
+    }
 
     if (state.selectedVodItem != null) {
-        VodDetailScreen(vm = vm, metrics = metrics, bottomPadding = bottomPadding)
+        VodDetailScreen(vm = vm, metrics = metrics, bottomPadding = bottomPadding, onEnterPip = onEnterPip)
         return
     }
 
-    val enabledCount = allVodSources.count { !disabledKeys.contains(it.key) }
+    val enabledSources = remember(allVodSources, disabledKeys) {
+        allVodSources.filterNot { disabledKeys.contains(it.key) }
+    }
+    val enabledCount = enabledSources.size
+    val hasSearchResults = state.vodResults.isNotEmpty() || state.vodSearching
     val padH = if (metrics.isTv) 26.dp else 14.dp
     val gridColumns = when {
         metrics.isTv -> GridCells.Adaptive(156.dp)
@@ -151,10 +175,10 @@ fun VodScreen(
                     }
                 } else null,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { vm.searchVod() }),
+                keyboardActions = KeyboardActions(onSearch = { runSearch(null, false) }),
                 modifier = Modifier.weight(1f),
             )
-            if (metrics.isLandscapeOrWide && (vodGroups.isNotEmpty() || state.vodSearching)) {
+            if (metrics.isLandscapeOrWide && hasSearchResults) {
                 GlassIconButton(
                     size = 40.dp,
                     subtle = true,
@@ -168,7 +192,7 @@ fun VodScreen(
                 compact = true,
                 height = 40.dp,
                 horizontalPadding = 16.dp,
-                onClick = { vm.searchVod() },
+                onClick = { runSearch(null, false) },
             ) {
                 Text(
                     text = if (state.vodSearching) "搜索中" else "搜索",
@@ -249,7 +273,7 @@ fun VodScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (vodGroups.isNotEmpty() || state.vodSearching) {
+                    if (hasSearchResults) {
                         GlassIconButton(
                             size = 30.dp,
                             subtle = true,
@@ -302,7 +326,19 @@ fun VodScreen(
             }
         }
 
-        if (vodGroups.isEmpty() && !state.vodSearching) {
+        if (enabledSources.size > 1) {
+            VodSourceFilterBar(
+                enabledSources = enabledSources,
+                selectedSourceKey = state.vodSelectedSourceKey,
+                searchedScopeKey = state.vodSearchedScopeKey,
+                hasResults = state.vodResults.isNotEmpty(),
+                allGroupCount = vodAllGroupCount,
+                hitCounts = vodSourceHitCounts,
+                onSelect = vm::selectVodSourceFilter,
+            )
+        }
+
+        if (!hasSearchResults) {
             if (enabledCount == 0) {
                 Box(
                     modifier = Modifier
@@ -367,7 +403,7 @@ fun VodScreen(
                     onAppendChar = vm::appendVodSearchChar,
                     onBackspace = vm::backspaceVodSearchQuery,
                     onClearQuery = vm::clearVodSearchQuery,
-                    onExecuteSearch = { kw, forceRaw -> vm.searchVod(keywordOverride = kw, forceRaw = forceRaw) },
+                    onExecuteSearch = { kw, forceRaw -> runSearch(kw, forceRaw) },
                     onRemoveHistory = vm::removeSearchHistoryItem,
                     onClearHistory = vm::clearSearchHistory,
                     modifier = Modifier.weight(1f),
@@ -378,33 +414,63 @@ fun VodScreen(
                 currentQuery = state.vodSearchQuery,
                 resolvedFromPinyin = state.vodResolvedFromPinyin,
                 suggestions = state.vodSuggestions,
-                onSelect = { kw, forceRaw -> vm.searchVod(keywordOverride = kw, forceRaw = forceRaw) },
+                onSelect = { kw, forceRaw -> runSearch(kw, forceRaw) },
             )
-            LazyVerticalGrid(
-                columns = gridColumns,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 4.dp,
-                    end = 4.dp,
-                    top = 4.dp,
-                    bottom = bottomPadding.calculateBottomPadding() + 24.dp,
-                ),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                itemsIndexed(vodGroups, key = { idx, group -> "vg_${idx}_${group.groupKey}" }) { _, group ->
-                    val item = group.primary
-                    val sub = listOfNotNull(item.year, item.typeName).filter { it.isNotBlank() }.joinToString(" · ")
-                    val sourceBadge = if (group.sourceCount > 1) "${group.sourceCount} 源" else item.sourceName.ifBlank { null }
-                    CinemaPosterCard(
-                        title = item.name,
-                        imageUrl = vm.resolveImageUrl(item.pic),
-                        imageCandidates = vm.resolveImageCandidates(item.pic),
-                        subtitle = sub.ifBlank { null },
-                        topLeftBadge = sourceBadge,
-                        bottomRightBadge = item.remarks,
-                        onClick = { vm.openVodGroup(group) },
-                    )
+            if (vodGroups.isEmpty() && !state.vodSearching) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(24.dp),
+                    ) {
+                        Text(
+                            text = "当前点播源下暂无匹配结果",
+                            color = p.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (state.vodSelectedSourceKey != null) {
+                            LiquidButton(
+                                primary = true,
+                                compact = true,
+                                onClick = { vm.selectVodSourceFilter(null) },
+                            ) {
+                                val label = if (vodAllGroupCount > 0) "查看全部源 ($vodAllGroupCount)" else "切换全部源"
+                                Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = gridColumns,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 4.dp,
+                        end = 4.dp,
+                        top = 4.dp,
+                        bottom = bottomPadding.calculateBottomPadding() + 24.dp,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    itemsIndexed(vodGroups, key = { idx, group -> "vg_${idx}_${group.groupKey}" }) { _, group ->
+                        val item = group.primary
+                        val sub = listOfNotNull(item.year, item.typeName).filter { it.isNotBlank() }.joinToString(" · ")
+                        val sourceBadge = if (group.sourceCount > 1) "${group.sourceCount} 源" else item.sourceName.ifBlank { null }
+                        CinemaPosterCard(
+                            title = item.name,
+                            imageUrl = vm.resolveImageUrl(item.pic),
+                            imageCandidates = vm.resolveImageCandidates(item.pic),
+                            subtitle = sub.ifBlank { null },
+                            topLeftBadge = sourceBadge,
+                            bottomRightBadge = item.remarks,
+                            onClick = { vm.openVodGroup(group) },
+                        )
+                    }
                 }
             }
         }
@@ -412,14 +478,69 @@ fun VodScreen(
 }
 
 @Composable
+private fun VodSourceFilterBar(
+    enabledSources: List<SourceConfig>,
+    selectedSourceKey: String?,
+    searchedScopeKey: String?,
+    hasResults: Boolean,
+    allGroupCount: Int,
+    hitCounts: Map<String, Int>,
+    onSelect: (String?) -> Unit,
+) {
+    val activeKey = selectedSourceKey?.takeIf { key -> enabledSources.any { it.key == key } }
+    val orderedSources = remember(enabledSources, hasResults, searchedScopeKey, hitCounts) {
+        if (hasResults && searchedScopeKey == null) {
+            enabledSources.sortedByDescending { hitCounts[it.key] ?: 0 }
+        } else {
+            enabledSources
+        }
+    }
+    val allLabel = if (hasResults && searchedScopeKey == null) {
+        "全部 ($allGroupCount)"
+    } else {
+        "全部源 (${enabledSources.size})"
+    }
+
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        item(key = "vod_src_all") {
+            GlassPillTab(
+                label = allLabel,
+                selected = activeKey == null,
+                onClick = { onSelect(null) },
+            )
+        }
+        itemsIndexed(orderedSources, key = { _, src -> "vod_src_${src.key}" }) { _, src ->
+            val hits = hitCounts[src.key] ?: 0
+            val showCount = hasResults && (searchedScopeKey == null || searchedScopeKey == src.key) && hits > 0
+            val label = if (showCount) "${src.name} ($hits)" else src.name
+            GlassPillTab(
+                label = label,
+                selected = activeKey == src.key,
+                onClick = { onSelect(src.key) },
+            )
+        }
+    }
+}
+
+private const val EPISODE_RANGE_SIZE = 30
+
+@Composable
 private fun VodDetailScreen(
     vm: MainViewModel,
     metrics: AdaptiveMetrics,
     bottomPadding: PaddingValues,
+    onEnterPip: (() -> Unit)? = null,
 ) {
     val state by vm.uiState.collectAsState()
     val castState by vm.castState.collectAsState()
     val downloadTasks by vm.downloadTasks.collectAsState()
+    val vodFavorites by vm.vodFavorites.collectAsState()
+    val vodSkipIntros by vm.vodSkipIntros.collectAsState()
+    val vodSkipOutros by vm.vodSkipOutros.collectAsState()
     val p = LocalGlassPalette.current
     val item = state.selectedVodItem ?: return
     val detail = state.currentVodDetail
@@ -428,8 +549,53 @@ private fun VodDetailScreen(
         val indexed = episodes.mapIndexed { idx, ep -> idx to ep }
         if (state.episodeDescending) indexed.reversed() else indexed
     }
+    val totalEpRanges = ((orderedEpisodes.size + EPISODE_RANGE_SIZE - 1) / EPISODE_RANGE_SIZE).coerceAtLeast(1)
+    var selectedEpRange by remember(item.vodId, state.episodeDescending, totalEpRanges) {
+        val posInOrdered = orderedEpisodes.indexOfFirst { it.first == state.currentEpisodeIndex }.coerceAtLeast(0)
+        mutableIntStateOf((posInOrdered / EPISODE_RANGE_SIZE).coerceIn(0, totalEpRanges - 1))
+    }
+    LaunchedEffect(state.currentEpisodeIndex, state.episodeDescending) {
+        val posInOrdered = orderedEpisodes.indexOfFirst { it.first == state.currentEpisodeIndex }
+        if (posInOrdered >= 0) {
+            selectedEpRange = (posInOrdered / EPISODE_RANGE_SIZE).coerceIn(0, totalEpRanges - 1)
+        }
+    }
+    val visibleEpisodes = remember(orderedEpisodes, selectedEpRange) {
+        if (orderedEpisodes.size <= EPISODE_RANGE_SIZE) orderedEpisodes
+        else {
+            val from = (selectedEpRange * EPISODE_RANGE_SIZE).coerceAtMost(orderedEpisodes.size)
+            val to = ((selectedEpRange + 1) * EPISODE_RANGE_SIZE).coerceAtMost(orderedEpisodes.size)
+            orderedEpisodes.subList(from, to)
+        }
+    }
+
+    val filmTitle = detail?.videoInfo?.title?.takeIf { it.isNotBlank() } ?: item.name
+    val isFavorited = remember(vodFavorites, filmTitle) {
+        val norm = VodAggregator.normalizeTitle(filmTitle)
+        vodFavorites.any { VodAggregator.normalizeTitle(it.title) == norm }
+    }
+    val currentSkipIntroSec = remember(vodSkipIntros, filmTitle) {
+        vm.skipIntroSecForTitle(filmTitle)
+    }
+    val currentSkipOutroSec = remember(vodSkipOutros, filmTitle) {
+        vm.skipOutroSecForTitle(filmTitle)
+    }
     val vodPlayback = state.playback?.takeIf { !it.isLive }
     var showBatchDownload by remember { mutableStateOf(false) }
+    var showSkipIntroDialog by remember { mutableStateOf(false) }
+
+    if (showSkipIntroDialog) {
+        VodSkipIntroOutroDialog(
+            filmTitle = filmTitle,
+            currentIntroSec = currentSkipIntroSec,
+            currentOutroSec = currentSkipOutroSec,
+            currentPlaybackSec = (vm.playbackEngine.currentPositionMs() / 1000L).toInt(),
+            durationSec = (vm.playbackEngine.state.value.durationMs / 1000L).toInt(),
+            onSelectIntroSec = { vm.setCurrentVodSkipIntroSec(it) },
+            onSelectOutroSec = { vm.setCurrentVodSkipOutroSec(it) },
+            onDismiss = { showSkipIntroDialog = false },
+        )
+    }
 
     if (showBatchDownload && episodes.isNotEmpty()) {
         BatchDownloadDialog(
@@ -544,6 +710,19 @@ private fun VodDetailScreen(
                             }
                             GlassIconButton(
                                 size = 36.dp,
+                                selected = isFavorited,
+                                subtle = !isFavorited,
+                                onClick = { vm.toggleCurrentVodFavorite() },
+                            ) {
+                                Icon(
+                                    if (isFavorited) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                    contentDescription = if (isFavorited) "取消收藏" else "追剧收藏",
+                                    tint = if (isFavorited) Color(0xFFFBBF24) else p.textPrimary,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                            GlassIconButton(
+                                size = 36.dp,
                                 selected = castState.connectedDevice != null,
                                 subtle = castState.connectedDevice == null,
                                 onClick = { vm.openCastDialog() },
@@ -633,6 +812,15 @@ private fun VodDetailScreen(
                                     onToggleDirection = vm::togglePlayOrderReverse,
                                     onOpenDownload = { showBatchDownload = true },
                                 )
+                                if (totalEpRanges > 1) {
+                                    EpisodeRangeStrip(
+                                        totalEpisodes = orderedEpisodes.size,
+                                        totalRanges = totalEpRanges,
+                                        selectedRange = selectedEpRange,
+                                        descending = state.episodeDescending,
+                                        onSelectRange = { selectedEpRange = it },
+                                    )
+                                }
                             }
                             LazyVerticalGrid(
                                 columns = GridCells.Adaptive(minSize = 72.dp),
@@ -641,7 +829,7 @@ private fun VodDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 verticalArrangement = Arrangement.spacedBy(7.dp),
                             ) {
-                                itemsIndexed(orderedEpisodes, key = { _, pair -> "lep_${pair.first}" }) { _, (origIdx, ep) ->
+                                itemsIndexed(visibleEpisodes, key = { _, pair -> "lep_${pair.first}" }) { _, (origIdx, ep) ->
                                     LiquidGlassBox(
                                         shape = RoundedCornerShape(10.dp),
                                         selected = origIdx == state.currentEpisodeIndex,
@@ -665,8 +853,40 @@ private fun VodDetailScreen(
                     } else {
                         Column(
                             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            // 仅针对当前影片生效的「片头 / 片尾跳过」设置入口
+                            val skipSummary = when {
+                                currentSkipIntroSec > 0 && currentSkipOutroSec > 0 ->
+                                    "片头 ${currentSkipIntroSec}s · 片尾 ${currentSkipOutroSec}s"
+                                currentSkipIntroSec > 0 -> "跳过片头：${currentSkipIntroSec}s"
+                                currentSkipOutroSec > 0 -> "跳过片尾：剩${currentSkipOutroSec}s"
+                                else -> "跳过片头/片尾：未开启"
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = skipSummary,
+                                    color = if (currentSkipIntroSec > 0 || currentSkipOutroSec > 0) p.accent else p.textSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                LiquidButton(
+                                    compact = true,
+                                    height = 30.dp,
+                                    horizontalPadding = 10.dp,
+                                    onClick = { showSkipIntroDialog = true },
+                                ) {
+                                    Icon(Icons.Rounded.FastForward, contentDescription = null, modifier = Modifier.size(13.dp))
+                                    Text("片头尾", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                }
+                            }
                             detail?.videoInfo?.let { info ->
                                 val meta = listOfNotNull(info.year, info.area, info.typeName, info.remarks)
                                     .filter { it.isNotBlank() }
@@ -706,6 +926,7 @@ private fun VodDetailScreen(
                         onSelectFastestSource = if (state.vodSourceVariants.size > 1) ({ vm.selectFastestVodSource() }) else null,
                         onCast = { vm.openCastDialog() },
                         isCasting = castState.connectedDevice != null,
+                        onEnterPip = onEnterPip,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -730,12 +951,70 @@ private fun VodDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = detail?.videoInfo?.title ?: item.name,
-                        color = p.textPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = filmTitle,
+                            color = p.textPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        val hasSkip = currentSkipIntroSec > 0 || currentSkipOutroSec > 0
+                        val skipBadge = when {
+                            currentSkipIntroSec > 0 && currentSkipOutroSec > 0 -> "头${currentSkipIntroSec}/尾${currentSkipOutroSec}"
+                            currentSkipIntroSec > 0 -> "头${currentSkipIntroSec}s"
+                            currentSkipOutroSec > 0 -> "尾${currentSkipOutroSec}s"
+                            else -> "片头尾"
+                        }
+                        LiquidGlassBox(
+                            modifier = Modifier.height(34.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            selected = hasSkip,
+                            subtle = !hasSkip,
+                            onClick = { showSkipIntroDialog = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxHeight(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.FastForward,
+                                    contentDescription = "本剧跳过片头片尾",
+                                    tint = if (hasSkip) p.accent else p.textSecondary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = skipBadge,
+                                    color = p.textPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                        GlassIconButton(
+                            size = 34.dp,
+                            selected = isFavorited,
+                            subtle = !isFavorited,
+                            onClick = { vm.toggleCurrentVodFavorite() },
+                        ) {
+                            Icon(
+                                if (isFavorited) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                contentDescription = if (isFavorited) "取消收藏" else "追剧收藏",
+                                tint = if (isFavorited) Color(0xFFFBBF24) else p.textSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
                     val meta = listOfNotNull(
                         item.sourceName,
                         detail?.videoInfo?.year,
@@ -790,7 +1069,16 @@ private fun VodDetailScreen(
                         onToggleDirection = vm::togglePlayOrderReverse,
                         onOpenDownload = if (episodes.isNotEmpty()) ({ showBatchDownload = true }) else null,
                     )
-                    orderedEpisodes.chunked(4).forEach { row ->
+                    if (totalEpRanges > 1) {
+                        EpisodeRangeStrip(
+                            totalEpisodes = orderedEpisodes.size,
+                            totalRanges = totalEpRanges,
+                            selectedRange = selectedEpRange,
+                            descending = state.episodeDescending,
+                            onSelectRange = { selectedEpRange = it },
+                        )
+                    }
+                    visibleEpisodes.chunked(4).forEach { row ->
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { (origIdx, ep) ->
                                 LiquidGlassBox(
@@ -1165,6 +1453,141 @@ private fun speedBadgeColor(
     outcome.latencyMs <= 600 -> p.success
     outcome.latencyMs <= 1400 -> p.warning
     else -> p.textSecondary
+}
+
+/** 单部影片独立的「跳过片头 / 片尾」设置弹窗（支持预设秒数 + 一键以当前播放进度/剩余时长设定） */
+@Composable
+fun VodSkipIntroOutroDialog(
+    filmTitle: String,
+    currentIntroSec: Int,
+    currentOutroSec: Int,
+    currentPlaybackSec: Int,
+    durationSec: Int,
+    onSelectIntroSec: (Int) -> Unit,
+    onSelectOutroSec: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalGlassPalette.current
+    val introPresets = listOf(0 to "关闭", 30 to "30秒", 60 to "60秒", 90 to "90秒", 120 to "120秒")
+    val outroPresets = listOf(0 to "关闭", 60 to "60秒", 90 to "90秒", 120 to "120秒", 180 to "180秒")
+    val canUseIntroPos = currentPlaybackSec in 5..300
+    val remainingSec = if (durationSec > 0) (durationSec - currentPlaybackSec) else -1
+    val canUseOutroPos = remainingSec in 10..300
+
+    GlassModalDialog(
+        title = "本剧跳过片头 / 片尾",
+        onDismiss = onDismiss,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = "仅对《$filmTitle》生效（换源同样记住）；片尾仅在有下一集时自动提前切集。",
+                color = p.textMuted,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+            )
+
+            // 1. 跳过片头
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = if (currentIntroSec > 0) "跳过片头（当前：开头 ${currentIntroSec} 秒）" else "跳过片头（当前：关闭）",
+                    color = p.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    itemsIndexed(introPresets, key = { _, pair -> "skip_in_${pair.first}" }) { _, (sec, label) ->
+                        GlassPillTab(
+                            label = label,
+                            selected = currentIntroSec == sec,
+                            onClick = { onSelectIntroSec(sec) },
+                        )
+                    }
+                }
+                if (canUseIntroPos) {
+                    val fmt = String.format("%02d:%02d", currentPlaybackSec / 60, currentPlaybackSec % 60)
+                    LiquidButton(
+                        compact = true,
+                        height = 34.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { onSelectIntroSec(currentPlaybackSec) },
+                    ) {
+                        Icon(Icons.Rounded.FastForward, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Text("设当前进度为片头 ($fmt)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+
+            // 2. 跳过片尾
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = if (currentOutroSec > 0) "跳过片尾（当前：剩 ${currentOutroSec} 秒切下集）" else "跳过片尾（当前：关闭）",
+                    color = p.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    itemsIndexed(outroPresets, key = { _, pair -> "skip_out_${pair.first}" }) { _, (sec, label) ->
+                        GlassPillTab(
+                            label = label,
+                            selected = currentOutroSec == sec,
+                            onClick = { onSelectOutroSec(sec) },
+                        )
+                    }
+                }
+                if (canUseOutroPos) {
+                    val fmt = String.format("%02d:%02d", remainingSec / 60, remainingSec % 60)
+                    LiquidButton(
+                        compact = true,
+                        height = 34.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { onSelectOutroSec(remainingSec) },
+                    ) {
+                        Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Text("设当前剩余为片尾 (剩 $fmt)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 超过 30 集时的紧凑区间分段条（避免 60~100 集短剧一次性组合全部按钮卡顿） */
+@Composable
+private fun EpisodeRangeStrip(
+    totalEpisodes: Int,
+    totalRanges: Int,
+    selectedRange: Int,
+    descending: Boolean,
+    onSelectRange: (Int) -> Unit,
+) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items(totalRanges) { pageIdx ->
+            val startPos = pageIdx * EPISODE_RANGE_SIZE + 1
+            val endPos = ((pageIdx + 1) * EPISODE_RANGE_SIZE).coerceAtMost(totalEpisodes)
+            val label = if (!descending) {
+                "$startPos-$endPos"
+            } else {
+                val hi = totalEpisodes - startPos + 1
+                val lo = totalEpisodes - endPos + 1
+                "$hi-$lo"
+            }
+            GlassPillTab(
+                label = label,
+                selected = selectedRange == pageIdx,
+                onClick = { onSelectRange(pageIdx) },
+            )
+        }
+    }
 }
 
 /** 选集正序/倒序、连播方向与收起式缓存入口统一控制栏（竖屏/横屏共用，等高 30.dp） */

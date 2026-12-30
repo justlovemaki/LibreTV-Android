@@ -13,11 +13,27 @@ android {
         applicationId = "com.libretv.android"
         minSdk = 21
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = (findProperty("versionCode") as String?)?.toIntOrNull()
+            ?: System.getenv("APP_VERSION_CODE")?.toIntOrNull()
+            ?: 1
+        versionName = (findProperty("versionName") as String?)?.takeIf { it.isNotBlank() }
+            ?: System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
+            ?: "1.0.0"
 
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
         }
     }
 
@@ -28,6 +44,13 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            val releaseKeystore = System.getenv("KEYSTORE_PATH")
+            signingConfig = if (!releaseKeystore.isNullOrBlank() && file(releaseKeystore).exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                // 未配置正式签名 Keystore 时自动回退调试签名，确保 CI 产出的 Release APK 可直接安装
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

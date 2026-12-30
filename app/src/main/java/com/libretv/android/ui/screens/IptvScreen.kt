@@ -46,9 +46,11 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -84,11 +86,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IptvScreen(
     vm: MainViewModel,
     metrics: AdaptiveMetrics,
     bottomPadding: PaddingValues,
+    onEnterPip: (() -> Unit)? = null,
 ) {
     val state by vm.uiState.collectAsState()
     val castState by vm.castState.collectAsState()
@@ -97,12 +101,11 @@ fun IptvScreen(
     val filteredChannels by vm.filteredChannels.collectAsState()
     var showSourcePicker by remember { mutableStateOf(false) }
 
-    val activeSourceName = liveSources.find { it.url == state.selectedLiveSourceUrl }?.name
-        ?: liveSources.firstOrNull()?.name
-        ?: "选择直播源"
+    val activeSource = liveSources.find { it.url == state.selectedLiveSourceUrl } ?: liveSources.firstOrNull()
+    val activeSourceName = activeSource?.name ?: "选择直播源"
 
     if (metrics.isPortrait) {
-        // 手机竖屏专属排版：无边距贴顶 16:9 播放器 + 极简 EPG 条 + 轻量化单行工具栏 + 清爽无套盒频道列表
+        // 手机竖屏专属排版：无边距贴顶 16:9 播放器 + 极简 EPG 条 + 支持下拉刷新的清爽频道列表
         Column(modifier = Modifier.fillMaxSize()) {
             LivePlayerStage(
                 vm = vm,
@@ -110,21 +113,28 @@ fun IptvScreen(
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f),
                 cornerRadius = 0.dp,
+                onEnterPip = onEnterPip,
             )
             state.currentEpg?.let { epg ->
                 CompactEpgStrip(epg = epg)
             }
-            ChannelBrowserSection(
-                vm = vm,
-                activeSourceName = activeSourceName,
-                liveSources = liveSources,
-                filteredChannels = filteredChannels,
-                favorites = favorites,
-                onOpenSourcePicker = { showSourcePicker = true },
-                bottomSpace = bottomPadding.calculateBottomPadding() + 14.dp,
-                compactHeader = false,
+            PullToRefreshBox(
+                isRefreshing = state.liveLoading && state.channels.isNotEmpty(),
+                onRefresh = { activeSource?.let { vm.loadLiveSource(it, force = true) } },
                 modifier = Modifier.fillMaxWidth().weight(1f),
-            )
+            ) {
+                ChannelBrowserSection(
+                    vm = vm,
+                    activeSourceName = activeSourceName,
+                    liveSources = liveSources,
+                    filteredChannels = filteredChannels,
+                    favorites = favorites,
+                    onOpenSourcePicker = { showSourcePicker = true },
+                    bottomSpace = bottomPadding.calculateBottomPadding() + 14.dp,
+                    compactHeader = false,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     } else {
         // 横屏 / 平板 / TV 专属排版：左 62% 极简一键全屏预览窗 + 底部常驻 TV 快捷栏 + 右 38% 选台列表
@@ -314,6 +324,7 @@ private fun LivePlayerStage(
     modifier: Modifier,
     cornerRadius: Dp,
     inlinePreviewMode: Boolean = false,
+    onEnterPip: (() -> Unit)? = null,
 ) {
     val state by vm.uiState.collectAsState()
     val castState by vm.castState.collectAsState()
@@ -336,6 +347,7 @@ private fun LivePlayerStage(
                 onSwitchRoute = { vm.cyclePlaybackRoute() },
                 onCast = { vm.openCastDialog() },
                 isCasting = castState.connectedDevice != null,
+                onEnterPip = onEnterPip,
                 inlinePreviewMode = inlinePreviewMode,
                 modifier = Modifier.fillMaxSize(),
             )

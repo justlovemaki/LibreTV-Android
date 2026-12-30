@@ -21,9 +21,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
@@ -38,9 +42,11 @@ import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -64,8 +70,10 @@ import androidx.compose.ui.unit.sp
 import com.libretv.android.data.local.SettingsStore
 import com.libretv.android.data.model.LiveSourceConfig
 import com.libretv.android.data.model.SourceConfig
+import com.libretv.android.data.model.VodSourceHealthOutcome
 import com.libretv.android.ui.theme.GlassConfirmDialog
 import com.libretv.android.ui.theme.GlassIconButton
+import com.libretv.android.ui.theme.GlassPillTab
 import com.libretv.android.ui.theme.GlassTextField
 import com.libretv.android.ui.theme.LiquidButton
 import com.libretv.android.ui.theme.LocalGlassPalette
@@ -88,7 +96,6 @@ internal fun SettingsSectionContent(
     onOpenEditLive: (LiveSourceConfig) -> Unit,
     onOpenAddVod: () -> Unit,
     onOpenEditVod: (SourceConfig) -> Unit,
-    embedScroll: Boolean = true,
 ) {
     val state by vm.uiState.collectAsState()
     val allLiveSources by vm.allLiveSources.collectAsState()
@@ -100,8 +107,11 @@ internal fun SettingsSectionContent(
     var subInput by remember { mutableStateOf("") }
     var epgInput by remember(state.serverConfig.customEpgUrl) { mutableStateOf(state.serverConfig.customEpgUrl) }
     var fallbackProxyInput by remember(state.serverConfig.fallbackProxyUrl) { mutableStateOf(state.serverConfig.fallbackProxyUrl) }
+    var vodFilterQuery by remember { mutableStateOf("") }
+    var vodStatusFilter by remember { mutableStateOf("all") } // "all" | "enabled" | "disabled" | "failed"
     var showJsonImportDialog by remember { mutableStateOf(false) }
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
+    var showRemoveFailedConfirm by remember { mutableStateOf(false) }
 
     // 系统文件选择器：支持选择 .json / .txt（LibreTV 导出配置 / SourceList / TVBOX）以及 .m3u / .m3u8 本地直播列表
     val openFileLauncher = rememberLauncherForActivityResult(
@@ -153,117 +163,142 @@ internal fun SettingsSectionContent(
         )
     }
 
-    val contentBlock: @Composable () -> Unit = {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            when (section) {
-                SettingsSection.WEB_PUSH -> {
+    val failedRemovableCount = remember(allVodSources, state.vodSourceHealth) {
+        allVodSources.count { src -> src.origin != "server" && src.origin != "default" && state.vodSourceHealth[src.key]?.ok == false }
+    }
+    if (showRemoveFailedConfirm) {
+        GlassConfirmDialog(
+            title = "清理失效点播源",
+            message = "确定删除测活已判定失效的 $failedRemovableCount 个本地/订阅点播源吗？",
+            confirmText = "确认删除",
+            onConfirm = { vm.removeFailedVodSources() },
+            onDismiss = { showRemoveFailedConfirm = false },
+        )
+    }
+
+    // 统一虚拟化 LazyColumn：无论竖屏手机还是横屏老电视盒子，百级点播源/直播源都按需复用零卡顿
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        when (section) {
+            SettingsSection.WEB_PUSH -> {
+                item(key = "sec_web_push") {
                     WebPushSettingsSection(vm = vm)
                 }
+            }
 
-                SettingsSection.DOWNLOADS -> {
+            SettingsSection.DOWNLOADS -> {
+                item(key = "sec_downloads") {
                     DownloadManagerSection(vm = vm)
                 }
+            }
 
-                SettingsSection.SUBS -> {
-                    Text("配置导入 / 备份（兼容 LibreTV / TVBOX）", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text("支持导入导出 .json 配置与本地 .m3u 直播列表，完整保留片源、收藏、历史与偏好。", color = p.textMuted, fontSize = 12.sp)
-                    // 对称 2×2 等宽玻璃操作网格，任意屏宽下左右边缘严丝合缝对齐
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            LiquidButton(
-                                primary = true,
-                                compact = true,
-                                height = 38.dp,
-                                horizontalPadding = 10.dp,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    runCatching {
-                                        openFileLauncher.launch(arrayOf("application/json", "text/*", "audio/x-mpegurl", "*/*"))
-                                    }.onFailure {
-                                        vm.showToast("当前设备不支持系统文件选择器，请使用「粘贴 JSON」或远程订阅")
-                                    }
-                                },
+            SettingsSection.SUBS -> {
+                item(key = "sec_subs") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("配置导入 / 备份（兼容 LibreTV / TVBOX）", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("支持导入导出 .json 配置与本地 .m3u 直播列表，完整保留片源、收藏、历史与偏好。", color = p.textMuted, fontSize = 12.sp)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Text("文件导入", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                LiquidButton(
+                                    primary = true,
+                                    compact = true,
+                                    height = 38.dp,
+                                    horizontalPadding = 10.dp,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        runCatching {
+                                            openFileLauncher.launch(arrayOf("application/json", "text/*", "audio/x-mpegurl", "*/*"))
+                                        }.onFailure {
+                                            vm.showToast("当前设备不支持系统文件选择器，请使用「粘贴 JSON」或远程订阅")
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Text("文件导入", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
+                                LiquidButton(
+                                    compact = true,
+                                    height = 38.dp,
+                                    horizontalPadding = 10.dp,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { showJsonImportDialog = true },
+                                ) {
+                                    Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Text("粘贴 JSON", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                                }
                             }
-                            LiquidButton(
-                                compact = true,
-                                height = 38.dp,
-                                horizontalPadding = 10.dp,
-                                modifier = Modifier.weight(1f),
-                                onClick = { showJsonImportDialog = true },
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Text("粘贴 JSON", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                                LiquidButton(
+                                    compact = true,
+                                    height = 38.dp,
+                                    horizontalPadding = 10.dp,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        runCatching {
+                                            saveFileLauncher.launch("libretv-settings.json")
+                                        }.onFailure {
+                                            vm.showToast("当前设备不支持系统文件保存，请使用「复制配置」")
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Text("导出文件", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                                }
+                                LiquidButton(
+                                    compact = true,
+                                    height = 38.dp,
+                                    horizontalPadding = 10.dp,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        val exported = vm.exportConfigJsonText()
+                                        ClipboardHelper.writeText(context, "LibreTV Settings", exported)
+                                        vm.showToast("已导出配置 JSON 到剪贴板")
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Text("复制配置", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                                }
                             }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            LiquidButton(
-                                compact = true,
-                                height = 38.dp,
-                                horizontalPadding = 10.dp,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    runCatching {
-                                        saveFileLauncher.launch("libretv-settings.json")
-                                    }.onFailure {
-                                        vm.showToast("当前设备不支持系统文件保存，请使用「复制配置」")
-                                    }
-                                },
-                            ) {
-                                Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Text("导出文件", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
-                            }
-                            LiquidButton(
-                                compact = true,
-                                height = 38.dp,
-                                horizontalPadding = 10.dp,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    val exported = vm.exportConfigJsonText()
-                                    ClipboardHelper.writeText(context, "LibreTV Settings", exported)
-                                    vm.showToast("已导出配置 JSON 到剪贴板")
-                                },
-                            ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Text("复制配置", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
-                            }
-                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
+                        Text("远程订阅链接导入", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("支持 LibreTV-SourceList JSON 与 TVBOX 订阅 URL（内置 GitHub 镜像回退）", color = p.textMuted, fontSize = 12.sp)
+                        SettingInputActionRow(
+                            value = subInput,
+                            onValueChange = { subInput = it },
+                            placeholder = "https://example.com/sources.json",
+                            actionLabel = "导入",
+                            actionIcon = Icons.Rounded.Download,
+                            primary = true,
+                            onAction = { vm.importSubscription(subInput) },
+                        )
+                        HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
+                        Text("默认 XMLTV EPG 地址（支持 .xml / .xml.gz 与频道名模糊匹配）", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        SettingInputActionRow(
+                            value = epgInput,
+                            onValueChange = { epgInput = it },
+                            placeholder = "https://epg.example.com/e.xml.gz",
+                            actionLabel = "保存",
+                            onAction = {
+                                vm.updateServerPreferences { it.copy(customEpgUrl = epgInput.trim()) }
+                                vm.showToast("已保存默认 EPG")
+                            },
+                        )
                     }
-                    HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
-                    Text("远程订阅链接导入", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("支持 LibreTV-SourceList JSON 与 TVBOX 订阅 URL（内置 GitHub 镜像回退）", color = p.textMuted, fontSize = 12.sp)
-                    SettingInputActionRow(
-                        value = subInput,
-                        onValueChange = { subInput = it },
-                        placeholder = "https://example.com/sources.json",
-                        actionLabel = "导入",
-                        actionIcon = Icons.Rounded.Download,
-                        primary = true,
-                        onAction = { vm.importSubscription(subInput) },
-                    )
-                    HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
-                    Text("默认 XMLTV EPG 地址（支持 .xml / .xml.gz 与频道名模糊匹配）", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    SettingInputActionRow(
-                        value = epgInput,
-                        onValueChange = { epgInput = it },
-                        placeholder = "https://epg.example.com/e.xml.gz",
-                        actionLabel = "保存",
-                        onAction = {
-                            vm.updateServerPreferences { it.copy(customEpgUrl = epgInput.trim()) }
-                            vm.showToast("已保存默认 EPG")
-                        },
-                    )
                 }
+            }
 
-                SettingsSection.LIVE -> {
+            SettingsSection.LIVE -> {
+                item(key = "live_header") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -289,9 +324,11 @@ internal fun SettingsSectionContent(
                             Text("添加", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                     }
-                    allLiveSources.forEach { src ->
-                        val editable = src.origin == "custom" || src.origin == "subscription"
-                        val urlLabel = if (src.url.startsWith(SettingsStore.LOCAL_M3U_SCHEME)) "已持久化的本地 M3U 文件" else src.url
+                }
+                items(allLiveSources, key = { src -> "live_${src.key}_${src.url}" }) { src ->
+                    val editable = src.origin == "custom" || src.origin == "subscription"
+                    val urlLabel = if (src.url.startsWith(SettingsStore.LOCAL_M3U_SCHEME)) "已持久化的本地 M3U 文件" else src.url
+                    Column {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -318,235 +355,306 @@ internal fun SettingsSectionContent(
                         HorizontalDivider(thickness = 0.4.dp, color = p.hairline)
                     }
                 }
+            }
 
-                SettingsSection.VOD -> {
-                    val enabledCount = allVodSources.count { !disabledVodKeys.contains(it.key) }
-                    // 第一行始终保持单行均衡对齐：标题 + 测活/暂停 + 添加，绝不折行跳动
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "点播源 ($enabledCount/${allVodSources.size})",
-                            color = p.textPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (allVodSources.isNotEmpty()) {
-                            LiquidButton(
-                                primary = !state.vodSourceProbing,
-                                danger = state.vodSourceProbing,
-                                compact = true,
-                                height = 36.dp,
-                                horizontalPadding = 12.dp,
-                                onClick = { vm.toggleVodSourceHealthProbe(autoDisableFailed = true) },
-                            ) {
-                                Icon(
-                                    if (state.vodSourceProbing) Icons.Rounded.Pause else Icons.Rounded.NetworkCheck,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Text(
-                                    text = if (state.vodSourceProbing) "暂停" else "测活",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
-                        LiquidButton(
-                            compact = true,
-                            height = 36.dp,
-                            horizontalPadding = 12.dp,
-                            onClick = onOpenAddVod,
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Text("添加", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        }
+            SettingsSection.VOD -> {
+                val enabledCount = allVodSources.count { !disabledVodKeys.contains(it.key) }
+                val builtinCount = allVodSources.count { it.origin == "default" || SettingsStore.isBuiltinVodUrl(it.url) }
+                val disabledCount = allVodSources.size - enabledCount
+                val failedTotal = allVodSources.count { state.vodSourceHealth[it.key]?.ok == false }
+                val trimmedQuery = vodFilterQuery.trim()
+                val filteredVodSources = allVodSources.filter { src ->
+                    val enabled = !disabledVodKeys.contains(src.key)
+                    val isBuiltin = src.origin == "default" || SettingsStore.isBuiltinVodUrl(src.url)
+                    val isFailed = state.vodSourceHealth[src.key]?.ok == false
+                    val statusOk = when (vodStatusFilter) {
+                        "builtin" -> isBuiltin
+                        "enabled" -> enabled
+                        "disabled" -> !enabled
+                        "failed" -> isFailed
+                        else -> true
                     }
+                    val queryOk = trimmedQuery.isEmpty() ||
+                        src.name.contains(trimmedQuery, ignoreCase = true) ||
+                        src.url.contains(trimmedQuery, ignoreCase = true)
+                    statusOk && queryOk
+                }
 
-                    // 第二行仅展示测活进度/停用汇总 + 单个「全部启用」按钮（测活本身已自动停用失效源，无需多出一排按钮）
-                    if (state.vodSourceProbeProgress.isNotBlank() || disabledVodKeys.isNotEmpty()) {
+                item(key = "vod_header") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // 第一行：标题 + 测活/暂停 + 添加，严格单行等高（36.dp）
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = state.vodSourceProbeProgress.ifBlank { "已停用 ${disabledVodKeys.size} 个失效/禁用源" },
-                                color = if (state.vodSourceProbing) p.accent else p.textMuted,
-                                fontSize = 11.5.sp,
-                                maxLines = 2,
+                                text = "点播源 ($enabledCount/${allVodSources.size})",
+                                color = p.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (disabledVodKeys.isNotEmpty() && !state.vodSourceProbing) {
+                            if (allVodSources.isNotEmpty()) {
                                 LiquidButton(
+                                    primary = !state.vodSourceProbing,
+                                    danger = state.vodSourceProbing,
                                     compact = true,
-                                    height = 30.dp,
-                                    horizontalPadding = 10.dp,
-                                    onClick = { vm.enableAllVodSources() },
+                                    height = 36.dp,
+                                    horizontalPadding = 12.dp,
+                                    onClick = { vm.toggleVodSourceHealthProbe(autoDisableFailed = true) },
                                 ) {
-                                    Text("全部启用", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                    Icon(
+                                        if (state.vodSourceProbing) Icons.Rounded.Pause else Icons.Rounded.NetworkCheck,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = if (state.vodSourceProbing) "暂停" else "测活",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+                            LiquidButton(
+                                compact = true,
+                                height = 36.dp,
+                                horizontalPadding = 12.dp,
+                                onClick = onOpenAddVod,
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Text("添加", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
+                        }
+
+                        // 第二行（紧贴顶栏下方）：左测活/停用摘要 + 右对齐「全部启用 / 清理失效」批量按钮
+                        if (state.vodSourceProbeProgress.isNotBlank() || disabledCount > 0 || failedRemovableCount > 0) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = state.vodSourceProbeProgress.ifBlank { "已停用 $disabledCount 个源" },
+                                    color = if (state.vodSourceProbing) p.accent else p.textMuted,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (!state.vodSourceProbing) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (disabledCount > 0) {
+                                            LiquidButton(
+                                                compact = true,
+                                                height = 30.dp,
+                                                horizontalPadding = 10.dp,
+                                                onClick = { vm.enableAllVodSources() },
+                                            ) {
+                                                Text("全部启用", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                            }
+                                        }
+                                        if (failedRemovableCount > 0) {
+                                            LiquidButton(
+                                                danger = true,
+                                                compact = true,
+                                                height = 30.dp,
+                                                horizontalPadding = 10.dp,
+                                                onClick = { showRemoveFailedConfirm = true },
+                                            ) {
+                                                Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(13.dp))
+                                                Text("清理失效", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 第三行：源数量 >= 4 时展示紧凑搜索框
+                        if (allVodSources.size >= 4) {
+                            GlassTextField(
+                                value = vodFilterQuery,
+                                onValueChange = { vodFilterQuery = it },
+                                placeholder = "筛选点播源名称或地址...",
+                                height = 36.dp,
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Search, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(16.dp))
+                                },
+                                trailingIcon = if (vodFilterQuery.isNotEmpty()) {
+                                    {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clip(CircleShape)
+                                                .clickable { vodFilterQuery = "" },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "清空", tint = p.textMuted, modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                } else null,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
+                        // 第四行（紧贴列表上方）：状态/来源筛选胶囊（全部 / 内置 / 已启用 / 已停用 / 失效）
+                        if (allVodSources.isNotEmpty()) {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                item(key = "vf_all") {
+                                    GlassPillTab(
+                                        label = "全部 (${allVodSources.size})",
+                                        selected = vodStatusFilter == "all",
+                                        onClick = { vodStatusFilter = "all" },
+                                    )
+                                }
+                                if (builtinCount > 0) {
+                                    item(key = "vf_builtin") {
+                                        GlassPillTab(
+                                            label = "内置 ($builtinCount)",
+                                            selected = vodStatusFilter == "builtin",
+                                            onClick = { vodStatusFilter = "builtin" },
+                                        )
+                                    }
+                                }
+                                item(key = "vf_en") {
+                                    GlassPillTab(
+                                        label = "已启用 ($enabledCount)",
+                                        selected = vodStatusFilter == "enabled",
+                                        onClick = { vodStatusFilter = "enabled" },
+                                    )
+                                }
+                                if (disabledCount > 0) {
+                                    item(key = "vf_dis") {
+                                        GlassPillTab(
+                                            label = "已停用 ($disabledCount)",
+                                            selected = vodStatusFilter == "disabled",
+                                            onClick = { vodStatusFilter = "disabled" },
+                                        )
+                                    }
+                                }
+                                if (failedTotal > 0) {
+                                    item(key = "vf_fail") {
+                                        GlassPillTab(
+                                            label = "失效 ($failedTotal)",
+                                            selected = vodStatusFilter == "failed",
+                                            onClick = { vodStatusFilter = "failed" },
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                }
 
-                    if (allVodSources.isEmpty()) {
+                if (allVodSources.isEmpty()) {
+                    item(key = "vod_empty") {
                         Text("暂无点播源，点击右上角「添加」、去「网页推送」或「导入与备份」批量导入。", color = p.textMuted, fontSize = 12.sp)
-                    } else {
-                        allVodSources.forEach { src ->
-                            val enabled = !disabledVodKeys.contains(src.key)
-                            val health = state.vodSourceHealth[src.key]
-                            val editable = src.origin != "server"
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                                    Checkbox(
-                                        checked = enabled,
-                                        onCheckedChange = { vm.toggleVodSourceEnabled(src.key) },
-                                        colors = CheckboxDefaults.colors(checkedColor = p.accent),
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        Text(
-                                            text = src.name,
-                                            color = if (enabled) p.textPrimary else p.textMuted,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        if (health != null) {
-                                            val (hText, hColor) = if (health.ok) {
-                                                val lbl = if (health.ms >= 1000) String.format("%.1fs", health.ms / 1000f) else "${health.ms}ms"
-                                                lbl to (if (health.ms < 1200) p.success else p.warning)
-                                            } else {
-                                                (health.error ?: "失效") to p.danger
-                                            }
-                                            Text(
-                                                text = hText,
-                                                color = hColor,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(5.dp))
-                                                    .background(hColor.copy(alpha = 0.16f))
-                                                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                                            )
-                                        }
-                                        // 仅对不可编辑的服务端源在标题旁显示 18+ 标签（本地源右侧自带紧凑 18+/常规切换胶囊，避免重复）
-                                        if (src.isAdult && !editable) {
-                                            Text(
-                                                text = "18+",
-                                                color = p.danger,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(5.dp))
-                                                    .background(p.danger.copy(alpha = 0.16f))
-                                                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                                            )
-                                        }
-                                    }
-                                    Text("${originLabel(src.origin)} · ${src.url}", color = p.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                if (editable) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        CompactTagToggle(
-                                            label = if (src.isAdult) "18+" else "常规",
-                                            active = src.isAdult,
-                                            onClick = { vm.toggleVodSourceAdult(src.url) },
-                                        )
-                                        GlassIconButton(size = 32.dp, subtle = true, onClick = { onOpenEditVod(src) }) {
-                                            Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = p.textSecondary, modifier = Modifier.size(15.dp))
-                                        }
-                                        GlassIconButton(size = 32.dp, subtle = true, onClick = { vm.removeLocalVodSource(src.url) }) {
-                                            Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = p.danger, modifier = Modifier.size(15.dp))
-                                        }
-                                    }
-                                }
-                            }
+                    }
+                } else if (filteredVodSources.isEmpty()) {
+                    item(key = "vod_filter_empty") {
+                        Text("没有符合筛选条件的点播源。", color = p.textMuted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
+                    }
+                } else {
+                    items(filteredVodSources, key = { src -> "vod_${src.key}" }) { src ->
+                        val enabled = !disabledVodKeys.contains(src.key)
+                        val isBuiltin = src.origin == "default" || SettingsStore.isBuiltinVodUrl(src.url)
+                        val health = state.vodSourceHealth[src.key]
+                        val probingThis = state.vodProbingSourceKeys.contains(src.key)
+                        val editable = src.origin != "server" && src.origin != "default"
+                        Column {
+                            VodSourceManageRow(
+                                source = src,
+                                enabled = enabled,
+                                isBuiltin = isBuiltin,
+                                editable = editable,
+                                health = health,
+                                isProbing = probingThis,
+                                onToggleEnabled = { vm.toggleVodSourceEnabled(src.key) },
+                                onProbeSingle = { vm.probeSingleVodSource(src) },
+                                onToggleAdult = { vm.toggleVodSourceAdult(src.url) },
+                                onEdit = { onOpenEditVod(src) },
+                                onDelete = { vm.removeLocalVodSource(src.url) },
+                            )
                             HorizontalDivider(thickness = 0.4.dp, color = p.hairline)
                         }
                     }
                 }
+            }
 
-                SettingsSection.PREFS -> {
-                    Text("外观与播放偏好", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    CleanSwitchRow(
-                        title = "深色影院玻璃主题",
-                        subtitle = "开启深邃暗色液态玻璃，关闭切换柔和浅色主题",
-                        checked = state.serverConfig.darkTheme,
-                    ) { v ->
-                        vm.updateServerPreferences { it.copy(darkTheme = v) }
-                    }
-                    CleanSwitchRow("过滤成人分类", "点播搜索时跳过标记 18+ 的源与成人分类", state.serverConfig.filterAdult) { v ->
-                        vm.updateServerPreferences { it.copy(filterAdult = v) }
-                    }
-                    CleanSwitchRow(
-                        title = "多线程预缓冲加速",
-                        subtitle = "点播 HLS 后台并发预拉取后续分片（老盒子自动限流 2 线程/12MB）",
-                        checked = state.serverConfig.enableMultiThreadBuffer,
-                    ) { v ->
-                        vm.updateServerPreferences { it.copy(enableMultiThreadBuffer = v) }
-                    }
-                    HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
-                    Text("自定义回退代理前缀（可选）", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("仅在直连失败时兜底，作用于封面图、豆瓣推荐、远程订阅/M3U、直播与点播流（支持 {url} 占位符或直接拼接）", color = p.textMuted, fontSize = 11.5.sp)
-                    SettingInputActionRow(
-                        value = fallbackProxyInput,
-                        onValueChange = { fallbackProxyInput = it },
-                        placeholder = "如 https://your-proxy.example.com/?url=",
-                        actionLabel = "保存",
-                        onAction = {
-                            vm.updateServerPreferences { it.copy(fallbackProxyUrl = fallbackProxyInput.trim()) }
-                            vm.showToast("已保存自定义回退代理")
-                        },
-                    )
-                    HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
-                    LiquidButton(
-                        danger = true,
-                        compact = true,
-                        height = 40.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { showClearHistoryConfirm = true },
-                    ) {
-                        Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text("清空本地观看历史", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+            SettingsSection.PREFS -> {
+                item(key = "sec_prefs") {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("外观与播放偏好", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        CleanSwitchRow(
+                            title = "深色影院玻璃主题",
+                            subtitle = "开启深邃暗色液态玻璃，关闭切换柔和浅色主题",
+                            checked = state.serverConfig.darkTheme,
+                        ) { v ->
+                            vm.updateServerPreferences { it.copy(darkTheme = v) }
+                        }
+                        CleanSwitchRow(
+                            title = "TV 大屏模式",
+                            subtitle = "横屏强制使用 TV 客厅安全边距与遥控器大屏间距（适配非标准电视盒子）",
+                            checked = state.serverConfig.forceTvMode,
+                        ) { v ->
+                            vm.updateServerPreferences { it.copy(forceTvMode = v) }
+                        }
+                        CleanSwitchRow("过滤成人分类", "点播搜索时跳过标记 18+ 的源与成人分类", state.serverConfig.filterAdult) { v ->
+                            vm.updateServerPreferences { it.copy(filterAdult = v) }
+                        }
+                        CleanSwitchRow(
+                            title = "直播自动续播上次频道",
+                            subtitle = "进入直播页时自动恢复上次观看的频道",
+                            checked = state.serverConfig.autoResumeLastLive,
+                        ) { v ->
+                            vm.updateServerPreferences { it.copy(autoResumeLastLive = v) }
+                        }
+                        CleanSwitchRow(
+                            title = "多线程预缓冲加速",
+                            subtitle = "点播 HLS 后台并发预拉取后续分片（老盒子自动限流 2 线程/12MB）",
+                            checked = state.serverConfig.enableMultiThreadBuffer,
+                        ) { v ->
+                            vm.updateServerPreferences { it.copy(enableMultiThreadBuffer = v) }
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
+                        Text("自定义回退代理前缀（可选）", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("仅在直连失败时兜底，作用于封面图、豆瓣推荐、远程订阅/M3U、直播与点播流（支持 {url} 占位符或直接拼接）", color = p.textMuted, fontSize = 11.5.sp)
+                        SettingInputActionRow(
+                            value = fallbackProxyInput,
+                            onValueChange = { fallbackProxyInput = it },
+                            placeholder = "如 https://your-proxy.example.com/?url=",
+                            actionLabel = "保存",
+                            onAction = {
+                                vm.updateServerPreferences { it.copy(fallbackProxyUrl = fallbackProxyInput.trim()) }
+                                vm.showToast("已保存自定义回退代理")
+                            },
+                        )
+                        HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
+                        LiquidButton(
+                            danger = true,
+                            compact = true,
+                            height = 40.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { showClearHistoryConfirm = true },
+                        ) {
+                            Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text("清空本地观看历史", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }
         }
-    }
-
-    if (embedScroll) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-        ) {
-            item { contentBlock() }
-        }
-    } else {
-        contentBlock()
     }
 }
 
@@ -620,6 +728,249 @@ private fun SettingInputActionRow(
     }
 }
 
+/**
+ * 点播源管理双行列表项（保持原透明无套盒风格 + 分割线）：
+ * - 第一行：勾选启用 + 充裕宽度的名称/来源标签 + 完整接口地址；
+ * - 第二行：左侧展示测活状态/耗时/失效原因徽标，右侧整齐排列「单个测活 / 常规·18+ / 编辑 / 删除」。
+ */
+@Composable
+private fun VodSourceManageRow(
+    source: SourceConfig,
+    enabled: Boolean,
+    isBuiltin: Boolean,
+    editable: Boolean,
+    health: VodSourceHealthOutcome?,
+    isProbing: Boolean,
+    onToggleEnabled: () -> Unit,
+    onProbeSingle: () -> Unit,
+    onToggleAdult: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val p = LocalGlassPalette.current
+    val originText = if (isBuiltin) "内置" else originLabel(source.origin)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        // 第一行：勾选框 + 名称 + URL
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(modifier = Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                Checkbox(
+                    checked = enabled,
+                    onCheckedChange = { onToggleEnabled() },
+                    colors = CheckboxDefaults.colors(checkedColor = p.accent),
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = source.name,
+                        color = if (enabled) p.textPrimary else p.textMuted,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (source.isAdult && !editable) {
+                        Text(
+                            text = "18+",
+                            color = p.danger,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(p.danger.copy(alpha = 0.16f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = "$originText · ${source.url}",
+                    color = p.textMuted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        // 第二行：左侧测活状态 + 内置标识，右侧「单源测活 / 常规·18+ / 编辑 / 删除」操作条
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 36.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (isBuiltin) {
+                    Text(
+                        text = "内置",
+                        color = p.accent,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(p.accent.copy(alpha = 0.15f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+                when {
+                    isProbing -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(12.dp),
+                                color = p.accent,
+                                strokeWidth = 1.8.dp,
+                            )
+                            Text(
+                                text = "测活中...",
+                                color = p.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                    health != null -> {
+                        val (hText, hColor) = if (health.ok) {
+                            val lat = if (health.ms >= 1000) String.format("%.1fs", health.ms / 1000f) else "${health.ms}ms"
+                            "✓ $lat" to (if (health.ms < 1500) p.success else p.warning)
+                        } else {
+                            "✕ ${health.error ?: "不可用"}" to p.danger
+                        }
+                        Text(
+                            text = hText,
+                            color = hColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(hColor.copy(alpha = 0.15f))
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    }
+                    else -> {
+                        Text(
+                            text = if (enabled) "未测活" else "已停用",
+                            color = p.textMuted.copy(alpha = 0.75f),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                CompactProbePill(
+                    isProbing = isProbing,
+                    onClick = onProbeSingle,
+                )
+                if (editable) {
+                    CompactTagToggle(
+                        label = if (source.isAdult) "18+" else "常规",
+                        active = source.isAdult,
+                        onClick = onToggleAdult,
+                    )
+                    GlassIconButton(size = 30.dp, subtle = true, onClick = onEdit) {
+                        Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = p.textSecondary, modifier = Modifier.size(14.dp))
+                    }
+                    GlassIconButton(size = 30.dp, subtle = true, onClick = onDelete) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = p.danger, modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 单源测活紧凑胶囊按钮（支持触控与 TV 焦点高亮，测活中自动显示进度圈） */
+@Composable
+private fun CompactProbePill(
+    isProbing: Boolean,
+    onClick: () -> Unit,
+) {
+    val p = LocalGlassPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(999.dp)
+    val bg = if (isProbing) p.accent.copy(alpha = 0.18f) else p.glassSurface
+    val fg = if (isProbing) p.accent else p.textPrimary
+
+    Row(
+        modifier = Modifier
+            .height(30.dp)
+            .clip(shape)
+            .background(bg)
+            .then(
+                if (isFocused) Modifier.border(BorderStroke(1.6.dp, p.focusRing), shape)
+                else Modifier
+            )
+            .clickable(
+                enabled = !isProbing,
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (isProbing) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(11.dp),
+                color = p.accent,
+                strokeWidth = 1.6.dp,
+            )
+        } else {
+            Icon(
+                Icons.Rounded.NetworkCheck,
+                contentDescription = "单个测活",
+                tint = p.accent,
+                modifier = Modifier.size(13.dp),
+            )
+        }
+        Text(
+            text = if (isProbing) "探测中" else "测活",
+            color = fg,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
 /** 列表行内紧凑切换胶囊（如 点播源「常规 / 18+」），节省窄屏宽度且支持 TV 焦点高亮 */
 @Composable
 private fun CompactTagToggle(
@@ -660,6 +1011,6 @@ private fun CompactTagToggle(
 
 private fun originLabel(origin: String): String = when (origin) {
     "subscription" -> "订阅"
-    "default" -> "内置默认"
-    else -> "本地自定义"
+    "default" -> "内置"
+    else -> "本地"
 }

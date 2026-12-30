@@ -10,6 +10,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -50,6 +52,7 @@ data class PlaybackEngineState(
     val speedIndex: Int = 1, // 1.0x
     val resizeModeIndex: Int = 0, // FIT
     val reconnectAttempt: Int = 0,
+    val videoQualityLabel: String = "",
 )
 
 /** 独立进度流：仅在进度条可见时由叶子组件订阅，彻底隔离高频重组 */
@@ -75,6 +78,7 @@ class PlaybackEngine(
     private val onAutoFallback: () -> Boolean,
     private val onAutoSwitchVodSource: () -> Boolean,
     private val onVodEnded: () -> Unit,
+    private val onVodOutroSkip: () -> Boolean = { false },
     private val onVodProgressPersist: (positionMs: Long, durationMs: Long) -> Unit,
 ) {
     companion object {
@@ -246,6 +250,8 @@ class PlaybackEngine(
     private var forcedHlsAttempted: Boolean = false
     private var forcedRtspTcpAttempted: Boolean = false
     private var forcedCompatHttpAttempted: Boolean = false
+    private var skipOutroMs: Long = 0L
+    private var outroTriggeredForCurrentLoad: Boolean = false
     private var lastPersistedAt: Long = 0L
     private var tickerJob: Job? = null
     private var reconnectJob: Job? = null
@@ -297,6 +303,14 @@ class PlaybackEngine(
             if (!playing && !activeIsLive) {
                 persistProgressNow(force = true)
             }
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            updateVideoQualityLabel(videoSize.width, videoSize.height)
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            updateVideoQualityLabel(exoPlayer.videoSize.width, exoPlayer.videoSize.height)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -418,6 +432,12 @@ class PlaybackEngine(
         if (!enabled) segmentPrefetcher.reset()
     }
 
+    /** 设置当前点播影片的跳过片尾剩余时长（毫秒，0 表示关闭） */
+    fun setSkipOutroMs(ms: Long) {
+        skipOutroMs = ms.coerceAtLeast(0L)
+        if (skipOutroMs == 0L) outroTriggeredForCurrentLoad = false
+    }
+
     /** 加载新流；若与当前播放地址一致且未强制刷新，则无缝复用（切全屏零重载） */
     fun load(
         playableUrl: String,
@@ -444,6 +464,7 @@ class PlaybackEngine(
         forcedHlsAttempted = alreadyM3u8
         forcedRtspTcpAttempted = false
         forcedCompatHttpAttempted = false
+        outroTriggeredForCurrentLoad = false
         val safeStart = if (isLive) 0L else startPositionMs.coerceAtLeast(0L)
         _progress.value = PlaybackProgress(currentPosMs = safeStart, bufferedPosMs = safeStart, durationMs = 0L)
         _state.update {
@@ -452,6 +473,7 @@ class PlaybackEngine(
                 isBuffering = true,
                 durationMs = 0L,
                 reconnectAttempt = 0,
+                videoQualityLabel = "",
             )
         }
 
@@ -467,6 +489,33 @@ class PlaybackEngine(
             forceRtspTcp = false,
             useCompatHttp = false,
         )
+    }
+
+    private fun updateVideoQualityLabel(width: Int, height: Int) {
+        val fmt = exoPlayer.videoFormat
+        val h = if (height > 0) height else (fmt?.height ?: 0)
+        val w = if (width > 0) width else (fmt?.width ?: 0)
+        val resTag = when {
+            h >= 2000 || w >= 3600 -> "4K"
+            h >= 1400 || w >= 2400 -> "2K"
+            h >= 1000 || w >= 1800 -> "1080P"
+            h >= 680 || w >= 1200 -> "720P"
+            h >= 440 -> "480P"
+            h > 0 -> "${h}P"
+            else -> ""
+        }
+        val mime = fmt?.sampleMimeType?.lowercase().orEmpty()
+        val codecTag = when {
+            mime.contains("hevc") || mime.contains("h265") -> "HEVC"
+            mime.contains("av01") -> "AV1"
+            mime.contains("vp9") -> "VP9"
+            mime.contains("avc") || mime.contains("h264") -> "H.264"
+            else -> ""
+        }
+        val label = listOf(resTag, codecTag).filter { it.isNotBlank() }.joinToString(" · ")
+        if (label != _state.value.videoQualityLabel) {
+            _state.update { it.copy(videoQualityLabel = label) }
+        }
     }
 
     private fun prepareCurrentSource(
@@ -592,6 +641,7 @@ class PlaybackEngine(
         forcedHlsAttempted = false
         forcedRtspTcpAttempted = false
         forcedCompatHttpAttempted = false
+        outroTriggeredForCurrentLoad = false
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
         _progress.value = PlaybackProgress()
@@ -750,6 +800,21 @@ class PlaybackEngine(
                     }
                     if (!activeIsLive && isPlaying && pos > 2_000L) {
                         persistProgressNow(force = false)
+                    }
+                    if (
+                        !activeIsLive &&
+                        isPlaying &&
+                        hasRenderedReady &&
+                        !outroTriggeredForCurrentLoad &&
+                        skipOutroMs > 0L &&
+                        dur > skipOutroMs + 30_000L &&
+                        pos >= dur - skipOutroMs
+                    ) {
+                        outroTriggeredForCurrentLoad = true
+                        if (onVodOutroSkip()) {
+                            delay(1000)
+                            continue
+                        }
                     }
                 }
                 delay(1000)

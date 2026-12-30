@@ -4,15 +4,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -139,51 +140,47 @@ fun SettingsScreen(
             }
         }
     } else {
-        // 手机竖屏专属：极简标题 + 高频优先 6 分组横滑标签 + 液态玻璃内容卡
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 14.dp,
-                end = 14.dp,
-                top = 10.dp,
-                bottom = bottomPadding.calculateBottomPadding() + 26.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        // 手机竖屏专属：顶部固定标题与 6 分组横滑标签 + 下方独立虚拟化滚动玻璃内容卡（百源零卡顿）
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = 14.dp,
+                    end = 14.dp,
+                    top = 10.dp,
+                    bottom = bottomPadding.calculateBottomPadding() + 10.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item {
-                Text("设置", color = p.textPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-            }
-            item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(SettingsSection.entries) { sec ->
-                        GlassPillTab(
-                            label = sec.title,
-                            selected = activeSection == sec,
-                            onClick = { vm.setSettingsSection(sec.name) },
-                        )
-                    }
-                }
-            }
-            item {
-                LiquidGlassBox(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    subtle = true,
-                    contentPadding = PaddingValues(16.dp),
-                ) {
-                    SettingsSectionContent(
-                        section = activeSection,
-                        vm = vm,
-                        onOpenAddLive = { showAddLiveDialog = true },
-                        onOpenEditLive = { editingLiveSource = it },
-                        onOpenAddVod = { showAddVodDialog = true },
-                        onOpenEditVod = { editingVodSource = it },
-                        embedScroll = false,
+            Text("设置", color = p.textPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(SettingsSection.entries) { sec ->
+                    GlassPillTab(
+                        label = sec.title,
+                        selected = activeSection == sec,
+                        onClick = { vm.setSettingsSection(sec.name) },
                     )
                 }
+            }
+            LiquidGlassBox(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                shape = RoundedCornerShape(20.dp),
+                subtle = true,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                SettingsSectionContent(
+                    section = activeSection,
+                    vm = vm,
+                    onOpenAddLive = { showAddLiveDialog = true },
+                    onOpenEditLive = { editingLiveSource = it },
+                    onOpenAddVod = { showAddVodDialog = true },
+                    onOpenEditVod = { editingVodSource = it },
+                )
             }
         }
     }
