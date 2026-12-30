@@ -230,6 +230,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var probeJob: Job? = null
     private var vodSearchJob: Job? = null
     private var vodSpeedJob: Job? = null
+    private var vodAltDiscoveryJob: Job? = null
     private var initialLoaded = false
     private val triedVodVariantIds = LinkedHashSet<String>()
 
@@ -733,6 +734,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         vodSearchJob?.cancel()
         vodSpeedJob?.cancel()
+        vodAltDiscoveryJob?.cancel()
         val st = _uiState.value
         _uiState.update {
             it.copy(
@@ -813,6 +815,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (!preserveSpeedResults) {
             vodSpeedJob?.cancel()
+            vodAltDiscoveryJob?.cancel()
         }
         val variantKey = "${item.sourceKey}_${item.vodId}"
         triedVodVariantIds.add(variantKey)
@@ -869,9 +872,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 playVodEpisode(targetEp, startPositionMs = startPos)
             }
-            // 仅在首次打开多源影片时自动静默测速；同一影片内切源/选最速绝不重复触发测速
-            if (!preserveSpeedResults && resolvedVariants.size > 1) {
-                probeVodSources(autoSelectFastest = false, silent = true)
+            // 仅在首次打开影片时自动静默测速；若是从「继续观看」直达且尚无其他候选源，则后台补搜同名其他片源
+            if (!preserveSpeedResults) {
+                if (resolvedVariants.size > 1) {
+                    probeVodSources(autoSelectFastest = false, silent = true)
+                } else {
+                    discoverAlternateSourcesInBackground(item)
+                }
             }
         }
 
@@ -889,11 +896,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(vodDetailLoading = false, vodDetailError = err.message ?: "加载详情失败")
                     }
-                    // 详情本身就拉取失败时，若还有其他同名片源则自动切换或启动测速
-                    if (!tryAutoSwitchNextVodSource() && !preserveSpeedResults && resolvedVariants.size > 1) {
-                        probeVodSources(autoSelectFastest = false, silent = true)
+                    // 详情本身就拉取失败时，若还有其他同名片源则自动切换；若暂无候选源则后台补搜其他源
+                    if (!tryAutoSwitchNextVodSource() && !preserveSpeedResults) {
+                        if (resolvedVariants.size > 1) {
+                            probeVodSources(autoSelectFastest = false, silent = true)
+                        } else {
+                            discoverAlternateSourcesInBackground(item)
+                        }
                     }
                 }
+        }
+    }
+
+    /** 从「继续观看」直接续播时，后台静默跨源补搜同名影片的其他可用片源，方便随时换源与测速 */
+    private fun discoverAlternateSourcesInBackground(anchor: SearchResultItem) {
+        val disabled = disabledVodKeys.value
+        val enabledSources = allVodSources.value.filterNot { disabled.contains(it.key) }
+        if (enabledSources.size <= 1 || anchor.name.isBlank()) return
+
+        vodAltDiscoveryJob?.cancel()
+        val targetNorm = VodAggregator.normalizeTitle(anchor.name)
+        val st = _uiState.value
+
+        vodAltDiscoveryJob = viewModelScope.launch {
+            val found = LinkedHashMap<String, SearchResultItem>()
+            found["${anchor.sourceKey}_${anchor.vodId}"] = anchor
+
+            apiClient.searchVodStream(anchor.name, enabledSources, st.serverConfig, st.serverVerified)
+                .catch { /* 后台补源静默忽略错误 */ }
+                .collect { chunk ->
+                    var addedNew = false
+                    chunk.list.forEach { cand ->
+                        if (VodAggregator.normalizeTitle(cand.name) == targetNorm) {
+                            val key = "${cand.sourceKey}_${cand.vodId}"
+                            if (!found.containsKey(key)) {
+                                found[key] = cand
+                                addedNew = true
+                            }
+                        }
+                    }
+                    if (addedNew) {
+                        val curItem = _uiState.value.selectedVodItem
+                        if (curItem?.sourceKey == anchor.sourceKey && curItem.vodId == anchor.vodId) {
+                            _uiState.update { it.copy(vodSourceVariants = found.values.toList()) }
+                        }
+                    }
+                }
+
+            val curItem = _uiState.value.selectedVodItem
+            if (curItem?.sourceKey == anchor.sourceKey && curItem.vodId == anchor.vodId && found.size > 1) {
+                _uiState.update { it.copy(vodSourceVariants = found.values.toList()) }
+                if (!_uiState.value.vodSpeedTesting && _uiState.value.vodSpeedOutcomes.isEmpty()) {
+                    probeVodSources(autoSelectFastest = false, silent = true)
+                }
+            }
         }
     }
 
@@ -1076,6 +1132,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeVodDetail() {
         vodSpeedJob?.cancel()
+        vodAltDiscoveryJob?.cancel()
         if (_uiState.value.playback?.isLive == false) {
             stopPlayback()
         }
