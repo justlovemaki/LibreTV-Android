@@ -259,6 +259,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectTab(tab: MainDestination) {
+        // 再次点击当前「点播」Tab 时自动从详情页回到搜索列表（符合常见 App 交互直觉）
+        if (tab == MainDestination.VOD && _uiState.value.currentTab == MainDestination.VOD && _uiState.value.selectedVodItem != null) {
+            closeVodDetail()
+            return
+        }
         val currentPb = _uiState.value.playback
         // 离开正在播放的模块时主动停止播放，防止切回后幽灵续播或后台漏音
         if (currentPb != null) {
@@ -275,6 +280,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 loadLiveSource(first)
             }
         }
+    }
+
+    /** 从首页/其他入口点击「搜索」按钮：始终进入点播搜索页（关闭残留的影片详情页） */
+    fun openVodSearch() {
+        closeVodDetail()
+        selectTab(MainDestination.VOD)
     }
 
     fun clearToast() {

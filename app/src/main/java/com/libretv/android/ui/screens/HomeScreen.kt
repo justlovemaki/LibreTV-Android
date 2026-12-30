@@ -179,7 +179,7 @@ private fun PortraitHomeLayout(
                     }
                     LiquidGlassBox(
                         shape = CircleShape,
-                        onClick = { vm.selectTab(MainDestination.VOD) },
+                        onClick = { vm.openVodSearch() },
                         contentPadding = PaddingValues(8.dp),
                     ) {
                         Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = p.textPrimary, modifier = Modifier.size(18.dp))
@@ -410,7 +410,7 @@ private fun LandscapeAndTvHomeLayout(
                 }
                 LiquidGlassBox(
                     shape = CircleShape,
-                    onClick = { vm.selectTab(MainDestination.VOD) },
+                    onClick = { vm.openVodSearch() },
                     contentPadding = PaddingValues(8.dp),
                 ) {
                     Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = p.textPrimary, modifier = Modifier.size(16.dp))
