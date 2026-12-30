@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -107,6 +108,8 @@ fun GlassVideoPlayer(
     onSelectFastestSource: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
     onCloseFullscreen: (() -> Unit)? = null,
+    inlinePreviewMode: Boolean = false,
+    previewFocusRequester: FocusRequester? = null,
     osdChannels: List<LiveChannel> = emptyList(),
     osdGroups: List<String> = emptyList(),
     currentChannelUrl: String? = null,
@@ -121,10 +124,11 @@ fun GlassVideoPlayer(
     var showChannelDrawer by remember { mutableStateOf(false) }
     var hudInteractionTick by remember { mutableIntStateOf(0) }
 
-    val stageFocusRequester = remember { FocusRequester() }
+    val stageFocusRequester = previewFocusRequester ?: remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
     val stageInteractionSource = remember { MutableInteractionSource() }
     val isStageFocused by stageInteractionSource.collectIsFocusedAsState()
+    val isSimpleInlinePreview = inlinePreviewMode && !playback.isFullscreen
 
     val latestPlayback by rememberUpdatedState(playback)
     val latestOnPrev by rememberUpdatedState(onPrev)
@@ -211,6 +215,9 @@ fun GlassVideoPlayer(
 
                 // 频道抽屉打开时全部交由抽屉自身导航处理
                 if (showChannelDrawer) return@onPreviewKeyEvent false
+
+                // 横屏/TV 小窗极简预览态：不拦截任何方向键，确保视频舞台点击/确认键 100% 直达全屏
+                if (isSimpleInlinePreview) return@onPreviewKeyEvent false
 
                 // 控制栏展开时：绝不劫持确认键与方向键！让焦点所在按钮正常响应点击，仅顺延自动隐藏计时
                 if (showControls) {
@@ -312,50 +319,102 @@ fun GlassVideoPlayer(
             },
         )
 
-        // 手机/平板手势层（单击、双击快进/暂停、横滑进度、左滑亮度、右滑音量）
-        PlayerGestureOverlay(
-            isLive = playback.isLive,
-            isPlaying = playerState.isPlaying,
-            currentPosMs = playerState.currentPosMs,
-            durationMs = playerState.durationMs,
-            onSingleTap = {
-                if (showChannelDrawer) showChannelDrawer = false
-                else {
-                    showControls = !showControls
-                    hudInteractionTick++
-                }
-            },
-            onTogglePlayPause = { engine.togglePlayPause() },
-            onSeekTo = { engine.seekTo(it) },
-            onSeekBy = { engine.seekBy(it) },
-        )
-
-        // 控制栏隐藏时的可聚焦舞台锚点：小窗态遥控器聚焦显示白框与「按确认键全屏」提示，按确认一键全屏！
-        if (!showControls && !showChannelDrawer) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .focusRequester(stageFocusRequester)
-                    .focusable(interactionSource = stageInteractionSource)
-                    .then(
-                        if (!playback.isFullscreen && isStageFocused) {
-                            Modifier.border(BorderStroke(2.2.dp, palette.focusRing))
-                        } else Modifier
-                    ),
-            ) {
-                if (!playback.isFullscreen && isStageFocused) {
-                    Row(
+        if (isSimpleInlinePreview) {
+            // 横屏 / TV 小窗极简预览态：整个画面即一个干净的单焦点舞台，点击或按确认键 1 步秒进全屏！
+            if (playerState.errorMessage == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .focusRequester(stageFocusRequester)
+                        .clickable(
+                            interactionSource = stageInteractionSource,
+                            indication = null,
+                            onClick = { latestOnToggleFullscreen() },
+                        )
+                        .then(
+                            if (isStageFocused) Modifier.border(BorderStroke(2.5.dp, palette.focusRing))
+                            else Modifier
+                        ),
+                ) {
+                    // 底部微渐变 + 右下角清晰常驻「全屏」提示胶囊（聚焦时高亮为「按确认键全屏」）
+                    Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 14.dp)
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xAA020617)))),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0xCC07090F))
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                            .background(if (isStageFocused) Color(0xFFF8FAFC) else Color(0xB807090F))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Icon(Icons.Rounded.Fullscreen, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp))
-                        Text("按确认键全屏播放", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Icon(
+                            Icons.Rounded.Fullscreen,
+                            contentDescription = "全屏播放",
+                            tint = if (isStageFocused) Color(0xFF07090F) else Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = if (isStageFocused) "按确认键全屏" else "点击全屏",
+                            color = if (isStageFocused) Color(0xFF07090F) else Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+        } else {
+            // 手机竖屏小窗 & 全屏模式：完整手势层（单击、双击、横滑进度、亮度/音量）
+            PlayerGestureOverlay(
+                isLive = playback.isLive,
+                isPlaying = playerState.isPlaying,
+                currentPosMs = playerState.currentPosMs,
+                durationMs = playerState.durationMs,
+                onSingleTap = {
+                    if (showChannelDrawer) showChannelDrawer = false
+                    else {
+                        showControls = !showControls
+                        hudInteractionTick++
+                    }
+                },
+                onTogglePlayPause = { engine.togglePlayPause() },
+                onSeekTo = { engine.seekTo(it) },
+                onSeekBy = { engine.seekBy(it) },
+            )
+
+            // 控制栏隐藏时的可聚焦舞台锚点
+            if (!showControls && !showChannelDrawer) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .focusRequester(stageFocusRequester)
+                        .focusable(interactionSource = stageInteractionSource)
+                        .then(
+                            if (!playback.isFullscreen && isStageFocused) {
+                                Modifier.border(BorderStroke(2.2.dp, palette.focusRing))
+                            } else Modifier
+                        ),
+                ) {
+                    if (!playback.isFullscreen && isStageFocused) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 14.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0xCC07090F))
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(Icons.Rounded.Fullscreen, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp))
+                            Text("按确认键全屏播放", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -447,9 +506,9 @@ fun GlassVideoPlayer(
             }
         }
 
-        // Glass Overlay Controls
+        // Glass Overlay Controls（横屏小窗极简预览态不叠 10 个小按钮，避免抢遥控器焦点与遮挡）
         AnimatedVisibility(
-            visible = showControls && !showChannelDrawer,
+            visible = !isSimpleInlinePreview && showControls && !showChannelDrawer,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
@@ -743,14 +802,15 @@ fun GlassVideoPlayer(
 
                         LiquidGlassBox(
                             shape = CircleShape,
+                            selected = !playback.isFullscreen,
                             onClick = onToggleFullscreen,
-                            contentPadding = PaddingValues(8.dp),
+                            contentPadding = PaddingValues(9.dp),
                         ) {
                             Icon(
                                 if (playback.isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
                                 contentDescription = "全屏切换",
                                 tint = Color.White,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(21.dp),
                             )
                         }
                     }

@@ -36,6 +36,8 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
@@ -55,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -272,9 +275,19 @@ private fun VodDetailScreen(
     val vodPlayback = state.playback?.takeIf { !it.isLive }
 
     if (metrics.isLandscapeOrWide) {
-        // 横屏 / 平板 / TV 专属详情页：左 62% 纯净播放器 + 底部常驻 TV 快捷操作栏（返回 / 全屏播放 / 下一集 / 最速源，零重叠）+ 右 38% 选集/片源/简介侧栏
+        // 横屏 / 平板 / TV 专属详情页：左 62% 极简一键全屏预览窗 + 底部常驻 TV 快捷栏 + 右 38% 选集/片源/简介侧栏
         var sideTab by remember { mutableStateOf("episodes") }
         val hasMultiSources = state.vodSourceVariants.size > 1
+        val playerStageFocusRequester = remember { FocusRequester() }
+        val engineState by vm.playbackEngine.state.collectAsState()
+
+        // 进入点播详情并起播时，自动将遥控器焦点放到视频预览窗：按 1 下确认键即可秒进全屏！
+        LaunchedEffect(item.vodId, vodPlayback != null) {
+            if (vodPlayback != null && !vodPlayback.isFullscreen) {
+                runCatching { playerStageFocusRequester.requestFocus() }
+            }
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -306,12 +319,14 @@ private fun VodDetailScreen(
                             onSwitchRoute = { vm.cyclePlaybackRoute() },
                             onSwitchSource = if (hasMultiSources) ({ vm.cycleNextVodSource() }) else null,
                             onSelectFastestSource = if (hasMultiSources) ({ vm.selectFastestVodSource() }) else null,
+                            inlinePreviewMode = true,
+                            previewFocusRequester = playerStageFocusRequester,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }
 
-                // 播放器正下方常驻 TV 快捷操作条（遥控器 1 步直达全屏 / 下一集 / 最速源 / 返回，绝不重叠遮挡视频）
+                // 播放器正下方常驻 TV 快捷操作条（遥控器 1 步直达全屏 / 播放暂停 / 下一集 / 最速源 / 返回，绝不重叠遮挡视频）
                 LiquidGlassBox(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
@@ -343,6 +358,20 @@ private fun VodDetailScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        if (vodPlayback != null) {
+                            GlassIconButton(
+                                size = 36.dp,
+                                subtle = true,
+                                onClick = { vm.playbackEngine.togglePlayPause() },
+                            ) {
+                                Icon(
+                                    if (engineState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (engineState.isPlaying) "暂停" else "播放",
+                                    tint = p.textPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                         if (hasMultiSources) {
                             LiquidButton(

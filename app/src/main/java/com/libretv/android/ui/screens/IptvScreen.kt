@@ -38,6 +38,8 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
@@ -123,10 +125,11 @@ fun IptvScreen(
             )
         }
     } else {
-        // 横屏 / 平板 / TV 专属排版：左 62% 播放器 + 独立底部 TV 快捷栏（零按钮重叠！）+ 右 38% 选台列表
+        // 横屏 / 平板 / TV 专属排版：左 62% 极简一键全屏预览窗 + 底部常驻 TV 快捷栏 + 右 38% 选台列表
         var drawerVisible by remember { mutableStateOf(true) }
         val p = LocalGlassPalette.current
         val livePlayback = state.playback?.takeIf { it.isLive }
+        val engineState by vm.playbackEngine.state.collectAsState()
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -139,16 +142,17 @@ fun IptvScreen(
                     .fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // 纯净播放器舞台：外部绝不叠加任何浮动按钮或 EPG 条，彻底消除按钮重叠！
+                // 纯净一键全屏预览窗：不叠 10 个小控制按钮，点击画面或按确认键 1 步直达全屏！
                 LivePlayerStage(
                     vm = vm,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
                     cornerRadius = 18.dp,
+                    inlinePreviewMode = true,
                 )
 
-                // 播放器正下方常驻 TV 快捷操作与 EPG 信息条（遥控器 1 键直达全屏 / 换线路 / 收起频道栏）
+                // 播放器正下方常驻 TV 快捷操作与 EPG 信息条
                 LiquidGlassBox(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
@@ -158,7 +162,7 @@ fun IptvScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
                         val epgCur = state.currentEpg?.current
@@ -175,7 +179,7 @@ fun IptvScreen(
                                 text = if (epgCur != null) {
                                     "${epgCur.title} (${fmt.format(Date(epgCur.start))}-${fmt.format(Date(epgCur.stop))})"
                                 } else {
-                                    "选好频道后按确认键或点右侧「全屏」秒进全屏"
+                                    "点击视频画面、再点一次在播频道或按「全屏」均可秒进全屏"
                                 },
                                 color = if (epgCur != null) p.accent else p.textMuted,
                                 fontSize = 11.sp,
@@ -185,6 +189,18 @@ fun IptvScreen(
                         }
 
                         if (livePlayback != null) {
+                            GlassIconButton(
+                                size = 36.dp,
+                                subtle = true,
+                                onClick = { vm.playbackEngine.togglePlayPause() },
+                            ) {
+                                Icon(
+                                    if (engineState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (engineState.isPlaying) "暂停" else "播放",
+                                    tint = p.textPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                             if (livePlayback.candidates.size > 1) {
                                 LiquidButton(
                                     compact = true,
@@ -290,6 +306,7 @@ private fun LivePlayerStage(
     vm: MainViewModel,
     modifier: Modifier,
     cornerRadius: Dp,
+    inlinePreviewMode: Boolean = false,
 ) {
     val state by vm.uiState.collectAsState()
     val p = LocalGlassPalette.current
@@ -309,6 +326,7 @@ private fun LivePlayerStage(
                 onPrev = { vm.switchChannelRelative(-1) },
                 onNext = { vm.switchChannelRelative(1) },
                 onSwitchRoute = { vm.cyclePlaybackRoute() },
+                inlinePreviewMode = inlinePreviewMode,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
