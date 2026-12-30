@@ -46,6 +46,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -286,14 +287,33 @@ fun Modifier.glassOuterShadow(
 
     clipPath(path, clipOp = ClipOp.Difference) {
         drawIntoCanvas { canvas ->
-            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = color.toArgb()
-                maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = color.toArgb()
+                    maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+                }
+                canvas.nativeCanvas.save()
+                canvas.nativeCanvas.translate(0f, dyPx)
+                canvas.nativeCanvas.drawPath(androidPath, paint)
+                canvas.nativeCanvas.restore()
+            } else {
+                // Android 5.0-8.1 (API 21-27) 硬件加速画布不支持 BlurMaskFilter：用柔和双层半透明外轮廓替代
+                val outerPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = (blurPx * 0.6f).coerceIn(2f, 8f)
+                    this.color = color.copy(alpha = (color.alpha * 0.30f).coerceIn(0f, 1f)).toArgb()
+                }
+                val innerPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = (blurPx * 0.25f).coerceIn(1.5f, 4f)
+                    this.color = color.copy(alpha = (color.alpha * 0.50f).coerceIn(0f, 1f)).toArgb()
+                }
+                canvas.nativeCanvas.save()
+                canvas.nativeCanvas.translate(0f, dyPx * 0.5f)
+                canvas.nativeCanvas.drawPath(androidPath, outerPaint)
+                canvas.nativeCanvas.drawPath(androidPath, innerPaint)
+                canvas.nativeCanvas.restore()
             }
-            canvas.nativeCanvas.save()
-            canvas.nativeCanvas.translate(0f, dyPx)
-            canvas.nativeCanvas.drawPath(androidPath, paint)
-            canvas.nativeCanvas.restore()
         }
     }
 }
@@ -669,10 +689,15 @@ fun CinemaPosterCard(
     rating: String? = null,
     topLeftBadge: String? = null,
     bottomRightBadge: String? = null,
+    rankNumber: Int? = null,
+    onFocused: (() -> Unit)? = null,
 ) {
     val p = LocalGlassPalette.current
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
+    LaunchedEffect(isFocused) {
+        if (isFocused) onFocused?.invoke()
+    }
     var candidateIdx by remember(imageCandidates) { mutableIntStateOf(0) }
     val activeImageUrl = imageCandidates.getOrNull(candidateIdx).orEmpty()
     val scale by animateFloatAsState(
@@ -730,7 +755,28 @@ fun CinemaPosterCard(
                 )
             }
 
-            if (!topLeftBadge.isNullOrBlank()) {
+            if (rankNumber != null && rankNumber in 1..10) {
+                val badgeBg = when (rankNumber) {
+                    1 -> Brush.linearGradient(listOf(Color(0xFFF59E0B), Color(0xFFD97706)))
+                    2 -> Brush.linearGradient(listOf(Color(0xFFE2E8F0), Color(0xFF94A3B8)))
+                    3 -> Brush.linearGradient(listOf(Color(0xFFFB923C), Color(0xFFB45309)))
+                    else -> Brush.linearGradient(listOf(Color(0xCC0F172A), Color(0xCC1E293B)))
+                }
+                val badgeFg = if (rankNumber == 2) Color(0xFF0F172A) else Color.White
+                Text(
+                    text = if (rankNumber <= 3) "TOP $rankNumber" else "#$rankNumber",
+                    color = badgeFg,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(badgeBg)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            } else if (!topLeftBadge.isNullOrBlank()) {
                 Text(
                     text = topLeftBadge,
                     color = Color.White,
@@ -743,7 +789,6 @@ fun CinemaPosterCard(
                         .padding(6.dp)
                         .clip(RoundedCornerShape(7.dp))
                         .background(Color(0xB30F172A))
-                        .border(0.5.dp, Color(0x33FFFFFF), RoundedCornerShape(7.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }

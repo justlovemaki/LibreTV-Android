@@ -1,0 +1,381 @@
+package com.libretv.android.ui.screens.home
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.libretv.android.data.model.SearchResultItem
+import com.libretv.android.data.model.WatchHistoryItem
+import com.libretv.android.ui.MainDestination
+import com.libretv.android.ui.theme.GlassPillTab
+import com.libretv.android.ui.theme.LiquidButton
+import com.libretv.android.ui.theme.LiquidGlassBox
+import com.libretv.android.ui.theme.LocalGlassPalette
+import com.libretv.android.viewmodel.MainUiState
+import com.libretv.android.viewmodel.MainViewModel
+
+internal val HOT_LIST_TABS = listOf(
+    "douban_movie_weekly" to "电影周榜",
+    "douban_tv_chinese" to "华语剧集",
+    "douban_tv_global" to "全球剧集",
+    "douban_show_chinese" to "国内综艺",
+    "douban_show_global" to "国外综艺",
+    "baidu_teleplay" to "百度热播",
+)
+
+internal val DOUBAN_TAGS = listOf("热门", "最新", "豆瓣高分", "华语", "欧美", "日本", "韩国", "动画", "科幻", "悬疑")
+
+internal val WEEKDAYS = listOf(
+    1 to "周一",
+    2 to "周二",
+    3 to "周三",
+    4 to "周四",
+    5 to "周五",
+    6 to "周六",
+    7 to "周日",
+)
+
+internal val SOURCE_SEGMENTS = listOf(
+    "hot-list" to "热榜",
+    "douban" to "豆瓣",
+    "bangumi" to "新番",
+)
+
+@Composable
+internal fun SubCategoryStrip(vm: MainViewModel, state: MainUiState) {
+    when (state.recommendSource) {
+        "hot-list" -> LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            items(HOT_LIST_TABS) { (id, label) ->
+                GlassPillTab(label = label, selected = state.hotListId == id, onClick = { vm.setHotListId(id) })
+            }
+        }
+        "douban" -> LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            item {
+                GlassPillTab(
+                    label = if (state.doubanType == "movie") "电影 ▾" else "剧集 ▾",
+                    selected = true,
+                    onClick = { vm.setDoubanFilter(type = if (state.doubanType == "movie") "tv" else "movie") },
+                )
+            }
+            items(DOUBAN_TAGS) { tag ->
+                GlassPillTab(label = tag, selected = state.doubanTag == tag, onClick = { vm.setDoubanFilter(tag = tag) })
+            }
+        }
+        "bangumi" -> LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            items(WEEKDAYS) { (day, label) ->
+                GlassPillTab(label = label, selected = state.bangumiWeekday == day, onClick = { vm.setBangumiWeekday(day) })
+            }
+        }
+    }
+}
+
+/** 竖屏 16:9 精致剧场「继续观看」横向条（带底部微光进度条、单条移除与一键清空） */
+@Composable
+internal fun ContinueWatchingTheaterRow(
+    vm: MainViewModel,
+    history: List<WatchHistoryItem>,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalGlassPalette.current
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Rounded.History, contentDescription = null, tint = p.accent, modifier = Modifier.size(16.dp))
+                Text("继续观看", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+            LiquidGlassBox(
+                shape = RoundedCornerShape(999.dp),
+                subtle = true,
+                onClick = { vm.clearWatchHistory() },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = "清空记录", tint = p.textMuted, modifier = Modifier.size(13.dp))
+                    Text("清空", color = p.textMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            itemsIndexed(history.take(10), key = { idx, item -> "cw_${idx}_${item.sourceKey}_${item.vodId}" }) { _, item ->
+                ContinueWatchingTheaterCard(
+                    item = item,
+                    coverUrl = vm.resolveImageUrl(item.cover),
+                    onResume = { resumeFromHistory(vm, item) },
+                    onRemove = { vm.removeWatchHistoryItem(item.sourceKey, item.vodId, item.title) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueWatchingTheaterCard(
+    item: WatchHistoryItem,
+    coverUrl: String,
+    onResume: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    val p = LocalGlassPalette.current
+    val epLabel = formatHistoryProgress(item)
+
+    LiquidGlassBox(
+        modifier = Modifier.width(214.dp).height(94.dp),
+        shape = RoundedCornerShape(16.dp),
+        subtle = true,
+        onClick = onResume,
+        focusScale = 1.03f,
+    ) {
+        // 底层柔和电影海报羽化氛围
+        if (coverUrl.isNotBlank()) {
+            AsyncImage(
+                model = coverUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = if (p.isDark) 0.24f else 0.14f,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            0.0f to if (p.isDark) Color(0xCC090D16) else Color(0xE8FFFFFF),
+                            0.7f to if (p.isDark) Color(0xB3090D16) else Color(0xD9FFFFFF),
+                            1.0f to if (p.isDark) Color(0x99090D16) else Color(0xCCFFFFFF),
+                        )
+                    )
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 50.dp, height = 68.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0x22FFFFFF)),
+            ) {
+                if (coverUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = coverUrl,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xB307090F)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = item.title,
+                    color = p.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = epLabel,
+                    color = p.accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = item.sourceName,
+                    color = p.textMuted,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Icon(
+                Icons.Rounded.Close,
+                contentDescription = "移除记录",
+                tint = p.textMuted,
+                modifier = Modifier
+                    .align(Alignment.Top)
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onRemove),
+            )
+        }
+
+        // 底部极细流光进度指示条
+        val visualFraction = if (item.positionMs > 3_000L) {
+            ((item.positionMs / 1000f) / 2700f).coerceIn(0.12f, 0.92f)
+        } else 0.08f
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .height(2.5.dp)
+                .background(Color(0x22FFFFFF)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(visualFraction)
+                    .background(p.accent),
+            )
+        }
+    }
+}
+
+/** 优雅玻璃流光骨架屏（Shimmer）：替代切换分类时的突兀空白转圈 */
+@Composable
+internal fun rememberGlassShimmerBrush(): Brush {
+    val p = LocalGlassPalette.current
+    val transition = rememberInfiniteTransition(label = "glassShimmer")
+    val translate by transition.animateFloat(
+        initialValue = -300f,
+        targetValue = 900f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "shimmerTranslate",
+    )
+    val base = if (p.isDark) Color(0x16FFFFFF) else Color(0x220F172A)
+    val highlight = if (p.isDark) Color(0x2EFFFFFF) else Color(0x40FFFFFF)
+    return Brush.linearGradient(
+        colors = listOf(base, highlight, base),
+        start = Offset(translate, 0f),
+        end = Offset(translate + 280f, 220f),
+    )
+}
+
+@Composable
+internal fun PosterSkeletonCard(shimmer: Brush, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.68f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(shimmer),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.76f)
+                .height(11.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(shimmer),
+        )
+    }
+}
+
+@Composable
+internal fun RecommendErrorCard(vm: MainViewModel, state: MainUiState) {
+    val p = LocalGlassPalette.current
+    LiquidGlassBox(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(state.recommendError ?: "加载失败", color = p.textSecondary, fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LiquidButton(primary = true, compact = true, onClick = { vm.loadRecommendations() }) {
+                    Text("重试", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (!state.serverVerified) {
+                    LiquidButton(compact = true, onClick = { vm.selectTab(MainDestination.SETTINGS) }) {
+                        Text("连接服务端", fontSize = 12.5.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun resumeFromHistory(vm: MainViewModel, item: WatchHistoryItem) {
+    vm.selectTab(MainDestination.VOD)
+    vm.openVodDetail(
+        SearchResultItem(
+            sourceKey = item.sourceKey,
+            sourceName = item.sourceName,
+            sourceUrl = item.sourceUrl,
+            vodId = item.vodId,
+            name = item.title,
+            pic = item.cover,
+        ),
+        resumeEpisode = item.episodeIndex,
+        resumePositionMs = item.positionMs,
+    )
+}
+
+internal fun formatHistoryProgress(item: WatchHistoryItem): String {
+    return if (item.positionMs > 3_000L) {
+        val sec = item.positionMs / 1000L
+        "${item.episodeName} · ${String.format("%02d:%02d", sec / 60, sec % 60)}"
+    } else item.episodeName
+}

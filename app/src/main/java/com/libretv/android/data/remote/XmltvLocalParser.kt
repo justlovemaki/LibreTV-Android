@@ -228,11 +228,17 @@ object XmltvLocalParser {
         result.forEach { (chId, list) ->
             list.sortBy { it.start }
             sortedExact[chId] = list
-            byLower.putIfAbsent(chId.lowercase(Locale.ROOT), list)
-            normalizeChannelKey(chId).takeIf { it.isNotEmpty() }?.let { byNormalized.putIfAbsent(it, list) }
+            val lowerId = chId.lowercase(Locale.ROOT)
+            if (!byLower.containsKey(lowerId)) byLower[lowerId] = list
+            normalizeChannelKey(chId).takeIf { it.isNotEmpty() }?.let { k ->
+                if (!byNormalized.containsKey(k)) byNormalized[k] = list
+            }
             channelAliases[chId]?.forEach { alias ->
-                byLower.putIfAbsent(alias.lowercase(Locale.ROOT), list)
-                normalizeChannelKey(alias).takeIf { it.isNotEmpty() }?.let { byNormalized.putIfAbsent(it, list) }
+                val lowerAlias = alias.lowercase(Locale.ROOT)
+                if (!byLower.containsKey(lowerAlias)) byLower[lowerAlias] = list
+                normalizeChannelKey(alias).takeIf { it.isNotEmpty() }?.let { k ->
+                    if (!byNormalized.containsKey(k)) byNormalized[k] = list
+                }
             }
         }
         return XmltvIndex(

@@ -237,7 +237,11 @@ internal fun SettingsSectionContent(
                     Text("支持文件导入（LibreTV 导出 .json / TVBOX 配置 / 本地持久化 .m3u 列表），导入与导出对称保留源、收藏、历史与偏好。", color = p.textMuted, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LiquidButton(primary = true, compact = true, onClick = {
-                            openFileLauncher.launch(arrayOf("application/json", "text/*", "audio/x-mpegurl", "*/*"))
+                            runCatching {
+                                openFileLauncher.launch(arrayOf("application/json", "text/*", "audio/x-mpegurl", "*/*"))
+                            }.onFailure {
+                                vm.showToast("当前设备不支持系统文件选择器，请使用「粘贴 JSON」或远程订阅")
+                            }
                         }) {
                             Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(15.dp))
                             Text("选择文件导入", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
@@ -249,7 +253,11 @@ internal fun SettingsSectionContent(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LiquidButton(compact = true, onClick = {
-                            saveFileLauncher.launch("libretv-settings.json")
+                            runCatching {
+                                saveFileLauncher.launch("libretv-settings.json")
+                            }.onFailure {
+                                vm.showToast("当前设备不支持系统文件保存，请使用「复制到剪贴板」")
+                            }
                         }) {
                             Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(15.dp))
                             Text("导出为文件", fontSize = 12.5.sp)

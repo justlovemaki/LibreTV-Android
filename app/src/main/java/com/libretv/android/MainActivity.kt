@@ -82,18 +82,20 @@ class MainActivity : ComponentActivity() {
 
             val isFullscreen = state.playback?.isFullscreen == true
             DisposableEffect(isFullscreen, metrics.isTv) {
-                val controller = WindowCompat.getInsetsController(window, window.decorView)
-                controller.systemBarsBehavior =
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                if (isFullscreen) {
-                    controller.hide(WindowInsetsCompat.Type.systemBars())
-                    if (!metrics.isTv) {
-                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    }
-                } else {
-                    controller.show(WindowInsetsCompat.Type.systemBars())
-                    if (!metrics.isTv) {
-                        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                runCatching {
+                    val controller = WindowCompat.getInsetsController(window, window.decorView)
+                    controller.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    if (isFullscreen) {
+                        controller.hide(WindowInsetsCompat.Type.systemBars())
+                        if (!metrics.isTv) {
+                            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        }
+                    } else {
+                        controller.show(WindowInsetsCompat.Type.systemBars())
+                        if (!metrics.isTv) {
+                            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        }
                     }
                 }
                 onDispose {}
