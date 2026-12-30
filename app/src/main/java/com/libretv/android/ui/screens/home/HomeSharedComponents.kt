@@ -9,8 +9,12 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -271,15 +276,22 @@ private fun ContinueWatchingTheaterCard(
 ) {
     val p = LocalGlassPalette.current
     val epLabel = formatHistoryProgress(item)
+    val playInteraction = remember { MutableInteractionSource() }
+    val playFocused by playInteraction.collectIsFocusedAsState()
+    val delInteraction = remember { MutableInteractionSource() }
+    val delFocused by delInteraction.collectIsFocusedAsState()
+    val cardShape = RoundedCornerShape(if (compact) 14.dp else 16.dp)
 
+    // 外层容器不做整体 clickable，拆分为「左侧续播区」与「右侧独立删除按钮」两个平级焦点区，遥控器与触控都能精准点到删除！
     LiquidGlassBox(
         modifier = Modifier
-            .width(if (compact) 188.dp else 214.dp)
-            .height(if (compact) 76.dp else 94.dp),
-        shape = RoundedCornerShape(if (compact) 14.dp else 16.dp),
+            .width(if (compact) 198.dp else 222.dp)
+            .height(if (compact) 76.dp else 94.dp)
+            .then(
+                if (playFocused) Modifier.border(BorderStroke(1.8.dp, p.focusRing), cardShape) else Modifier
+            ),
+        shape = cardShape,
         subtle = true,
-        onClick = onResume,
-        focusScale = 1.03f,
     ) {
         // 底层柔和电影海报羽化氛围
         if (coverUrl.isNotBlank()) {
@@ -306,83 +318,105 @@ private fun ContinueWatchingTheaterCard(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 8.dp else 10.dp),
+                .padding(start = if (compact) 8.dp else 10.dp, end = 6.dp, top = if (compact) 6.dp else 8.dp, bottom = if (compact) 7.dp else 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(
+            // 平级焦点区 1：主体续播点击区
+            Row(
                 modifier = Modifier
-                    .size(
-                        width = if (compact) 42.dp else 50.dp,
-                        height = if (compact) 56.dp else 68.dp,
-                    )
-                    .clip(RoundedCornerShape(if (compact) 8.dp else 10.dp))
-                    .background(Color(0x22FFFFFF)),
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (playFocused) p.accentSoft else Color.Transparent)
+                    .clickable(interactionSource = playInteraction, indication = null, onClick = onResume)
+                    .padding(horizontal = 2.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
             ) {
-                if (coverUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = coverUrl,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
                 Box(
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(if (compact) 20.dp else 22.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xB307090F)),
-                    contentAlignment = Alignment.Center,
+                        .size(
+                            width = if (compact) 42.dp else 50.dp,
+                            height = if (compact) 56.dp else 68.dp,
+                        )
+                        .clip(RoundedCornerShape(if (compact) 8.dp else 10.dp))
+                        .background(Color(0x22FFFFFF)),
                 ) {
-                    Icon(
-                        Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(if (compact) 12.dp else 14.dp),
+                    if (coverUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = coverUrl,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(if (compact) 20.dp else 22.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xB307090F)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(if (compact) 12.dp else 14.dp),
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 3.dp),
+                ) {
+                    Text(
+                        text = item.title,
+                        color = p.textPrimary,
+                        fontSize = if (compact) 12.sp else 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = epLabel,
+                        color = p.accent,
+                        fontSize = if (compact) 10.5.sp else 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = item.sourceName,
+                        color = p.textMuted,
+                        fontSize = if (compact) 9.5.sp else 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
 
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 3.dp),
+            // 平级焦点区 2：独立大热区删除按钮（带清晰聚焦环与高亮底色）
+            Box(
+                modifier = Modifier
+                    .size(if (compact) 30.dp else 32.dp)
+                    .clip(CircleShape)
+                    .background(if (delFocused) p.danger.copy(alpha = 0.28f) else Color(0x1EFFFFFF))
+                    .then(
+                        if (delFocused) Modifier.border(BorderStroke(1.5.dp, p.danger), CircleShape) else Modifier
+                    )
+                    .clickable(interactionSource = delInteraction, indication = null, onClick = onRemove),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = item.title,
-                    color = p.textPrimary,
-                    fontSize = if (compact) 12.sp else 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = epLabel,
-                    color = p.accent,
-                    fontSize = if (compact) 10.5.sp else 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = item.sourceName,
-                    color = p.textMuted,
-                    fontSize = if (compact) 9.5.sp else 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Icon(
+                    Icons.Rounded.Close,
+                    contentDescription = "移除记录",
+                    tint = if (delFocused) p.danger else p.textSecondary,
+                    modifier = Modifier.size(if (compact) 15.dp else 16.dp),
                 )
             }
-
-            Icon(
-                Icons.Rounded.Close,
-                contentDescription = "移除记录",
-                tint = p.textMuted,
-                modifier = Modifier
-                    .align(Alignment.Top)
-                    .size(if (compact) 15.dp else 16.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onRemove),
-            )
         }
 
         // 底部极细流光进度指示条

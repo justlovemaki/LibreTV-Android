@@ -117,15 +117,20 @@ fun VodScreen(
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = p.accent, modifier = Modifier.size(18.dp)) },
                 trailingIcon = if (state.vodSearchQuery.isNotEmpty()) {
                     {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = "清空",
-                            tint = p.textMuted,
+                        Box(
                             modifier = Modifier
-                                .size(18.dp)
+                                .size(30.dp)
                                 .clip(CircleShape)
                                 .clickable { vm.setVodSearchQuery("") },
-                        )
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "清空",
+                                tint = p.textMuted,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 } else null,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

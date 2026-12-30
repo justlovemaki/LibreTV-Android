@@ -1,7 +1,9 @@
 package com.libretv.android.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -41,7 +43,6 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -562,6 +563,8 @@ private fun CleanChannelRow(
     val p = LocalGlassPalette.current
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
+    val favInteraction = remember { MutableInteractionSource() }
+    val favFocused by favInteraction.collectIsFocusedAsState()
 
     val rowBg = when {
         selected -> p.accentSoft
@@ -573,83 +576,101 @@ private fun CleanChannelRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 2.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(rowBg)
-                .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-                .padding(horizontal = 10.dp, vertical = 9.dp),
+                .padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (!channel.logo.isNullOrBlank()) {
-                AsyncImage(
-                    model = channel.logo,
-                    contentDescription = channel.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(Color(0x14FFFFFF))
-                        .padding(2.dp),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(if (selected) p.accent.copy(alpha = 0.2f) else Color(0x12FFFFFF)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.LiveTv,
-                        contentDescription = null,
-                        tint = if (selected) p.accent else p.textMuted,
-                        modifier = Modifier.size(15.dp),
+            // 平级焦点区 1：频道播放主体（遥控器与触控清晰高亮，不再与收藏按钮嵌套抢焦点）
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(rowBg)
+                    .then(if (isFocused) Modifier.border(BorderStroke(1.5.dp, p.focusRing), RoundedCornerShape(12.dp)) else Modifier)
+                    .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (!channel.logo.isNullOrBlank()) {
+                    AsyncImage(
+                        model = channel.logo,
+                        contentDescription = channel.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color(0x14FFFFFF))
+                            .padding(2.dp),
                     )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (selected) p.accent.copy(alpha = 0.2f) else Color(0x12FFFFFF)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.LiveTv,
+                            contentDescription = null,
+                            tint = if (selected) p.accent else p.textMuted,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = channel.name,
+                        color = if (selected) p.accent else p.textPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (!channel.group.isNullOrBlank()) {
+                            Text(channel.group, color = p.textMuted, fontSize = 11.sp, maxLines = 1)
+                        }
+                        if (probe?.codec?.contains("hvc", true) == true || probe?.codec?.contains("hev", true) == true) {
+                            Text("HEVC", color = p.warning, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                if (probe != null) {
+                    val (badgeText, badgeColor) = when {
+                        probe.ok -> {
+                            val ms = probe.ms?.let { "${it}ms" }.orEmpty()
+                            val spd = probe.kbps?.let {
+                                if (it >= 1000) String.format("%.1fM", it / 1000f) else "${it}K"
+                            }.orEmpty()
+                            val text = listOf(ms, spd).filter { it.isNotEmpty() }.joinToString("·").ifEmpty { "可用" }
+                            text to if ((probe.kbps ?: 9999) < 350) p.warning else p.success
+                        }
+                        probe.timedOut == true -> "超时" to p.warning
+                        else -> "失效" to p.danger
+                    }
+                    Text(badgeText, color = badgeColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = channel.name,
-                    color = if (selected) p.accent else p.textPrimary,
-                    fontSize = 13.5.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!channel.group.isNullOrBlank()) {
-                        Text(channel.group, color = p.textMuted, fontSize = 11.sp, maxLines = 1)
-                    }
-                    if (probe?.codec?.contains("hvc", true) == true || probe?.codec?.contains("hev", true) == true) {
-                        Text("HEVC", color = p.warning, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            if (probe != null) {
-                val (badgeText, badgeColor) = when {
-                    probe.ok -> {
-                        val ms = probe.ms?.let { "${it}ms" }.orEmpty()
-                        val spd = probe.kbps?.let {
-                            if (it >= 1000) String.format("%.1fM", it / 1000f) else "${it}K"
-                        }.orEmpty()
-                        val text = listOf(ms, spd).filter { it.isNotEmpty() }.joinToString("·").ifEmpty { "可用" }
-                        text to if ((probe.kbps ?: 9999) < 350) p.warning else p.success
-                    }
-                    probe.timedOut == true -> "超时" to p.warning
-                    else -> "失效" to p.danger
-                }
-                Text(badgeText, color = badgeColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-            }
-
-            IconButton(onClick = onToggleFav, modifier = Modifier.size(28.dp)) {
+            // 平级焦点区 2：独立收藏按钮（大热区 + 清晰焦点框）
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(if (favFocused) Color(0x30F43F5E) else Color.Transparent)
+                    .then(if (favFocused) Modifier.border(BorderStroke(1.5.dp, Color(0xFFF43F5E)), CircleShape) else Modifier)
+                    .clickable(interactionSource = favInteraction, indication = null, onClick = onToggleFav),
+                contentAlignment = Alignment.Center,
+            ) {
                 Icon(
                     if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     contentDescription = "收藏",
-                    tint = if (isFavorite) Color(0xFFF43F5E) else p.textMuted.copy(alpha = 0.6f),
-                    modifier = Modifier.size(16.dp),
+                    tint = if (isFavorite) Color(0xFFF43F5E) else p.textMuted.copy(alpha = 0.75f),
+                    modifier = Modifier.size(17.dp),
                 )
             }
         }

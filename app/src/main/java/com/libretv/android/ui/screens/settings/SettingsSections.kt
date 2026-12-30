@@ -43,7 +43,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -65,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import com.libretv.android.data.local.SettingsStore
 import com.libretv.android.data.model.LiveSourceConfig
 import com.libretv.android.data.model.SourceConfig
+import com.libretv.android.ui.theme.GlassIconButton
 import com.libretv.android.ui.theme.GlassPillTab
 import com.libretv.android.ui.theme.GlassTextField
 import com.libretv.android.ui.theme.LiquidButton
@@ -89,52 +89,61 @@ internal fun ServerStatusHeroCard(
     val state by vm.uiState.collectAsState()
     val p = LocalGlassPalette.current
 
-    LiquidGlassBox(
+    Row(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        onClick = onOpenDialog,
-        contentPadding = PaddingValues(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        LiquidGlassBox(
+            modifier = Modifier.weight(1f),
+            shape = RoundedCornerShape(22.dp),
+            onClick = onOpenDialog,
+            contentPadding = PaddingValues(16.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(if (state.serverVerified) p.success.copy(alpha = 0.18f) else p.glassSurface),
-                contentAlignment = Alignment.Center,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Icon(
-                    if (state.serverVerified) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
-                    contentDescription = null,
-                    tint = if (state.serverVerified) p.success else p.textMuted,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = if (state.serverVerified) "LibreTV ${state.serverVersion.ifBlank { "已连接" }}" else "连接 LibreTV 服务端",
-                    color = p.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = state.serverConfig.baseUrl.ifBlank { "未配置 · 点击登录同步云端源与可选代理回退" },
-                    color = p.textMuted,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (state.serverVerified) {
-                IconButton(onClick = { vm.logoutServer() }) {
-                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "断开", tint = p.danger, modifier = Modifier.size(18.dp))
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(if (state.serverVerified) p.success.copy(alpha = 0.18f) else p.glassSurface),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (state.serverVerified) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                        contentDescription = null,
+                        tint = if (state.serverVerified) p.success else p.textMuted,
+                        modifier = Modifier.size(22.dp),
+                    )
                 }
-            } else {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (state.serverVerified) "LibreTV ${state.serverVersion.ifBlank { "已连接" }}" else "连接 LibreTV 服务端",
+                        color = p.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = state.serverConfig.baseUrl.ifBlank { "未配置 · 点击登录同步云端源与可选代理回退" },
+                        color = p.textMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = p.textMuted)
+            }
+        }
+        if (state.serverVerified) {
+            GlassIconButton(
+                size = 44.dp,
+                subtle = true,
+                onClick = { vm.logoutServer() },
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "断开", tint = p.danger, modifier = Modifier.size(19.dp))
             }
         }
     }
@@ -340,12 +349,15 @@ internal fun SettingsSectionContent(
                                 Text("${originLabel(src.origin)} · $urlLabel", color = p.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             if (editable) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(onClick = { onOpenEditLive(src) }) {
-                                        Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = p.textSecondary, modifier = Modifier.size(17.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    GlassIconButton(size = 34.dp, subtle = true, onClick = { onOpenEditLive(src) }) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = p.textSecondary, modifier = Modifier.size(16.dp))
                                     }
-                                    IconButton(onClick = { vm.removeLocalLiveSource(src.url) }) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = p.danger, modifier = Modifier.size(17.dp))
+                                    GlassIconButton(size = 34.dp, subtle = true, onClick = { vm.removeLocalLiveSource(src.url) }) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = p.danger, modifier = Modifier.size(16.dp))
                                     }
                                 }
                             }
@@ -399,16 +411,21 @@ internal fun SettingsSectionContent(
                                     Text("${originLabel(src.origin)} · ${src.url}", color = p.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 if (src.origin != "server") {
-                                    GlassPillTab(
-                                        label = if (src.isAdult) "18+" else "常规",
-                                        selected = src.isAdult,
-                                        onClick = { vm.toggleVodSourceAdult(src.url) },
-                                    )
-                                    IconButton(onClick = { onOpenEditVod(src) }) {
-                                        Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = p.textSecondary, modifier = Modifier.size(17.dp))
-                                    }
-                                    IconButton(onClick = { vm.removeLocalVodSource(src.url) }) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = p.danger, modifier = Modifier.size(17.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        GlassPillTab(
+                                            label = if (src.isAdult) "18+" else "常规",
+                                            selected = src.isAdult,
+                                            onClick = { vm.toggleVodSourceAdult(src.url) },
+                                        )
+                                        GlassIconButton(size = 34.dp, subtle = true, onClick = { onOpenEditVod(src) }) {
+                                            Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = p.textSecondary, modifier = Modifier.size(16.dp))
+                                        }
+                                        GlassIconButton(size = 34.dp, subtle = true, onClick = { vm.removeLocalVodSource(src.url) }) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = p.danger, modifier = Modifier.size(16.dp))
+                                        }
                                     }
                                 }
                             }

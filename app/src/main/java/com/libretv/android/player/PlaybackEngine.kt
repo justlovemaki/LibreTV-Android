@@ -8,6 +8,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.rtmp.RtmpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -17,6 +18,7 @@ import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -105,11 +107,31 @@ class PlaybackEngine(
     private val httpDataSourceFactory: OkHttpDataSource.Factory =
         OkHttpDataSource.Factory(mediaHttpClient).setUserAgent(MEDIA_UA)
 
+    /** 兼容型 HttpURLConnection 数据源：专治 OkHttp 遇非标 IPTV / udpxy / HTTP-TS / ICY 流抛 java.io.IOException */
+    private val compatHttpDataSourceFactory: DefaultHttpDataSource.Factory =
+        DefaultHttpDataSource.Factory()
+            .setUserAgent(MEDIA_UA)
+            .setConnectTimeoutMs(12_000)
+            .setReadTimeoutMs(25_000)
+            .setAllowCrossProtocolRedirects(true)
+
+    private val loadErrorPolicy = DefaultLoadErrorHandlingPolicy(3)
+
     private val defaultMediaSourceFactory: DefaultMediaSourceFactory =
-        DefaultMediaSourceFactory(httpDataSourceFactory)
+        DefaultMediaSourceFactory(httpDataSourceFactory).setLoadErrorHandlingPolicy(loadErrorPolicy)
+
+    private val compatMediaSourceFactory: DefaultMediaSourceFactory =
+        DefaultMediaSourceFactory(compatHttpDataSourceFactory).setLoadErrorHandlingPolicy(loadErrorPolicy)
 
     private val hlsMediaSourceFactory: HlsMediaSource.Factory =
-        HlsMediaSource.Factory(httpDataSourceFactory).setAllowChunklessPreparation(true)
+        HlsMediaSource.Factory(httpDataSourceFactory)
+            .setAllowChunklessPreparation(true)
+            .setLoadErrorHandlingPolicy(loadErrorPolicy)
+
+    private val compatHlsMediaSourceFactory: HlsMediaSource.Factory =
+        HlsMediaSource.Factory(compatHttpDataSourceFactory)
+            .setAllowChunklessPreparation(true)
+            .setLoadErrorHandlingPolicy(loadErrorPolicy)
 
     private val rtmpMediaSourceFactory: ProgressiveMediaSource.Factory =
         ProgressiveMediaSource.Factory(RtmpDataSource.Factory())
@@ -138,6 +160,7 @@ class PlaybackEngine(
     private var vodIoRetries: Int = 0
     private var forcedHlsAttempted: Boolean = false
     private var forcedRtspTcpAttempted: Boolean = false
+    private var forcedCompatHttpAttempted: Boolean = false
     private var lastPersistedAt: Long = 0L
     private var tickerJob: Job? = null
     private var reconnectJob: Job? = null
@@ -193,16 +216,47 @@ class PlaybackEngine(
             reconnectJob?.cancel()
             Log.w(TAG, "Playback error [${error.errorCodeName}] url=$activeUrl cause=${error.cause}", error)
 
+            // 0. 直播窗口滞后（BehindLiveWindow）：静默跳到最新直播位置无缝恢复
+            if (activeIsLive && error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                Log.i(TAG, "Behind live window, seeking to default live position for $activeUrl")
+                _state.update { it.copy(isBuffering = true, errorMessage = null) }
+                exoPlayer.seekToDefaultPosition()
+                exoPlayer.prepare()
+                exoPlayer.playWhenReady = true
+                startStallWatchdog()
+                return
+            }
+
             // 0a. RTSP 遇 NAT/防火墙丢包：自动从 UDP 切换为 RTP over TCP 重试
             if (activeUrl.startsWith("rtsp://", ignoreCase = true) && !forcedRtspTcpAttempted) {
                 forcedRtspTcpAttempted = true
                 Log.i(TAG, "Retrying RTSP over TCP for $activeUrl")
                 _state.update { it.copy(isBuffering = true, errorMessage = null) }
-                prepareCurrentSource(startPositionMs = 0L, forceHls = false, forceRtspTcp = true)
+                prepareCurrentSource(startPositionMs = 0L, forceHls = false, forceRtspTcp = true, useCompatHttp = false)
                 return
             }
 
-            // 0b. 无 .m3u8 后缀的 HTTP(S) 动态流报格式解析错时，自动强制以 HlsMediaSource 重试
+            // 0b. HTTP(S) 直播/点播遇 OkHttp 严格校验抛 java.io.IOException / ProtocolException（常见于 udpxy / HTTP-TS / 非标响应头）：
+            //     自动切换宽容度更高的 DefaultHttpDataSource 重试
+            if (
+                !forcedCompatHttpAttempted &&
+                (activeUrl.startsWith("http://", true) || activeUrl.startsWith("https://", true)) &&
+                isHttpIoOrProtocolError(error)
+            ) {
+                forcedCompatHttpAttempted = true
+                val resumePos = if (activeIsLive) 0L else exoPlayer.currentPosition.coerceAtLeast(0L)
+                Log.i(TAG, "Retrying with compat DefaultHttpDataSource for $activeUrl")
+                _state.update { it.copy(isBuffering = true, errorMessage = null) }
+                prepareCurrentSource(
+                    startPositionMs = resumePos,
+                    forceHls = forcedHlsAttempted,
+                    forceRtspTcp = false,
+                    useCompatHttp = true,
+                )
+                return
+            }
+
+            // 0c. 无 .m3u8 后缀的 HTTP(S) 动态流报格式解析错时，自动强制以 HlsMediaSource 重试
             if (
                 !forcedHlsAttempted &&
                 (activeUrl.startsWith("http://", true) || activeUrl.startsWith("https://", true)) &&
@@ -212,11 +266,22 @@ class PlaybackEngine(
                 val resumePos = if (activeIsLive) 0L else exoPlayer.currentPosition.coerceAtLeast(0L)
                 Log.i(TAG, "Retrying extensionless stream as HLS for $activeUrl")
                 _state.update { it.copy(isBuffering = true, errorMessage = null) }
-                prepareCurrentSource(startPositionMs = resumePos, forceHls = true, forceRtspTcp = false)
+                prepareCurrentSource(
+                    startPositionMs = resumePos,
+                    forceHls = true,
+                    forceRtspTcp = false,
+                    useCompatHttp = forcedCompatHttpAttempted,
+                )
                 return
             }
 
-            // 1. 点播瞬时网络抖动/连接关闭：先无缝从当前进度自动重试一次
+            // 1a. 直播已起播后的瞬时网络抖动 / 流断开：自动退避重连，避免直接弹出 IO 报错
+            if (activeIsLive && hasRenderedReady && isTransientIoError(error)) {
+                scheduleLiveReconnect("直播流连接波动")
+                return
+            }
+
+            // 1b. 点播瞬时网络抖动/连接关闭：先无缝从当前进度自动重试一次
             if (!activeIsLive && isTransientIoError(error) && vodIoRetries < MAX_VOD_IO_RETRIES) {
                 vodIoRetries++
                 val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
@@ -283,6 +348,7 @@ class PlaybackEngine(
         val alreadyM3u8 = looksLikeHlsUrl(playableUrl)
         forcedHlsAttempted = alreadyM3u8
         forcedRtspTcpAttempted = false
+        forcedCompatHttpAttempted = false
         val safeStart = if (isLive) 0L else startPositionMs.coerceAtLeast(0L)
         _state.update {
             it.copy(
@@ -304,6 +370,7 @@ class PlaybackEngine(
             startPositionMs = safeStart,
             forceHls = alreadyM3u8,
             forceRtspTcp = false,
+            useCompatHttp = false,
         )
     }
 
@@ -311,8 +378,14 @@ class PlaybackEngine(
         startPositionMs: Long,
         forceHls: Boolean,
         forceRtspTcp: Boolean,
+        useCompatHttp: Boolean,
     ) {
-        val source = buildMediaSource(activeUrl, forceHls = forceHls, forceRtspTcp = forceRtspTcp)
+        val source = buildMediaSource(
+            url = activeUrl,
+            forceHls = forceHls,
+            forceRtspTcp = forceRtspTcp,
+            useCompatHttp = useCompatHttp,
+        )
         if (startPositionMs > 0L) {
             exoPlayer.setMediaSource(source, startPositionMs)
         } else {
@@ -327,6 +400,7 @@ class PlaybackEngine(
         url: String,
         forceHls: Boolean,
         forceRtspTcp: Boolean,
+        useCompatHttp: Boolean,
     ): MediaSource {
         val mediaItem = MediaItem.fromUri(url)
         val lower = url.lowercase()
@@ -336,9 +410,9 @@ class PlaybackEngine(
             lower.startsWith("rtsp://") ->
                 (if (forceRtspTcp) rtspTcpMediaSourceFactory else rtspUdpMediaSourceFactory).createMediaSource(mediaItem)
             forceHls ->
-                hlsMediaSourceFactory.createMediaSource(mediaItem)
+                (if (useCompatHttp) compatHlsMediaSourceFactory else hlsMediaSourceFactory).createMediaSource(mediaItem)
             else ->
-                defaultMediaSourceFactory.createMediaSource(mediaItem)
+                (if (useCompatHttp) compatMediaSourceFactory else defaultMediaSourceFactory).createMediaSource(mediaItem)
         }
     }
 
@@ -416,6 +490,7 @@ class PlaybackEngine(
         vodIoRetries = 0
         forcedHlsAttempted = false
         forcedRtspTcpAttempted = false
+        forcedCompatHttpAttempted = false
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
         _state.update {
@@ -451,27 +526,50 @@ class PlaybackEngine(
         else -> false
     }
 
+    private fun isHttpIoOrProtocolError(error: PlaybackException): Boolean = when (error.errorCode) {
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+        PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE -> true
+        else -> {
+            val causeName = error.cause?.javaClass?.simpleName.orEmpty()
+            causeName.contains("Protocol", true) || causeName.contains("EOF", true) || causeName.contains("IOException", true)
+        }
+    }
+
     private fun isTransientIoError(error: PlaybackException): Boolean = when (error.errorCode) {
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-        PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> true
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE -> true
         else -> false
     }
 
     private fun humanizePlaybackError(error: PlaybackException): String {
-        val causeMsg = error.cause?.localizedMessage?.takeIf { it.isNotBlank() }
-        val base = when (error.errorCode) {
-            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> "源站拒绝连接或已关闭"
-            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "连接源站超时"
-            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "源站返回异常状态码（可能已失效或防盗链）"
-            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
-            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> "视频流格式不受支持或源站返回非视频页"
-            else -> "播放出错（${error.errorCodeName}）"
-        }
-        return if (causeMsg != null && !causeMsg.equals("Source error", true)) {
-            "$base：${causeMsg.take(80)}"
-        } else {
-            "$base，可尝试切换其他片源或代理线路"
+        val rootCause = generateSequence(error.cause) { it.cause }.lastOrNull() ?: error.cause
+        val causeClass = rootCause?.javaClass?.simpleName.orEmpty()
+        val rawMsg = rootCause?.localizedMessage?.trim().orEmpty()
+        return when {
+            causeClass.contains("UnknownHost", true) -> "域名解析失败，请检查网络或切换线路"
+            causeClass.contains("SocketTimeout", true) || error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                "连接源站超时，可尝试切换其他线路或换台"
+            causeClass.contains("SSL", true) || causeClass.contains("Cert", true) ->
+                "源站 HTTPS 证书异常，可尝试切换代理线路"
+            causeClass.contains("Protocol", true) ->
+                "直播流协议头不兼容，请切换线路或换台"
+            causeClass.contains("EOF", true) || rawMsg.contains("unexpected end of stream", true) ->
+                "源站提前中断了数据流，请重试或换台"
+            causeClass.contains("Connect", true) || causeClass.contains("Socket", true) ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
+                "源站拒绝连接或已失效，请切换线路或换台"
+            error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+                "源站拒绝访问（可能已失效或存在防盗链），可切换线路"
+            error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ->
+                "视频流格式不受支持或源站返回非视频页"
+            error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED || causeClass.contains("IOException", true) ->
+                "网络流读取中断，请重试或切换其他线路"
+            else -> "播放出错（${error.errorCodeName}），可尝试切换线路或换台"
         }
     }
 

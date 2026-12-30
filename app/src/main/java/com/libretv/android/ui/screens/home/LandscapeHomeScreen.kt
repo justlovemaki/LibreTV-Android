@@ -2,7 +2,7 @@ package com.libretv.android.ui.screens.home
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,8 +41,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -174,13 +176,14 @@ internal fun LandscapeHomeScreen(
                     }
                 }
 
-                // 2. 热榜/豆瓣/新番 + 子分类双行筛选栏（滚动超过后由顶部磨砂层悬浮置顶）
+                // 2. 热榜/豆瓣/新番 + 子分类双行筛选栏（滚动超过后由顶部磨砂层悬浮置顶，避免遥控器焦点竞争）
                 item(key = "lg_filters", span = { GridItemSpan(maxLineSpan) }) {
                     RecommendFilterBar(
                         vm = vm,
                         state = state,
                         showSearchButton = true,
                         compact = metrics.isCompactHeight,
+                        modifier = Modifier.focusProperties { canFocus = !showStickyFilters },
                     )
                 }
 
@@ -294,16 +297,22 @@ private fun LandscapeHeroCarouselPane(
                     }
                 }
 
+                // 仅承载视觉海报与触控滑动，内部完全不放可聚焦控件，彻底杜绝 TV 遥控器方向键被 Pager 5 页吞焦点！
                 HorizontalPager(
                     state = pagerState,
-                    modifier = Modifier.fillMaxSize(),
+                    beyondViewportPageCount = 0,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .focusProperties { canFocus = false },
                 ) { page ->
                     val active = heroItems[page]
                     val coverUrl = vm.resolveImageUrl(active.cover)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clickable { vm.searchFromRecommendation(active.title) },
+                            .pointerInput(active.title) {
+                                detectTapGestures { vm.searchFromRecommendation(active.title) }
+                            },
                     ) {
                         // 满幅高清海报直接铺满整个舞台（Alignment.TopCenter 防裁头），封面巨大清晰
                         if (coverUrl.isNotBlank()) {
@@ -362,49 +371,50 @@ private fun LandscapeHeroCarouselPane(
                                 }
                             }
                         }
+                    }
+                }
 
-                        // 底部直接覆盖在封面上的大标题 + 严格等高（36.dp）的操作按钮
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .padding(
-                                    start = if (isCompactHeight) 13.dp else 16.dp,
-                                    end = if (isCompactHeight) 13.dp else 16.dp,
-                                    bottom = if (heroItems.size > 1) 24.dp else 14.dp,
-                                ),
-                            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 7.dp else 10.dp),
+                // 静态悬浮在 Pager 之上的标题与操作按钮：遥控器左右键 1 步直达，绝不卡死在多页轮播里！
+                val currentActive = heroItems.getOrNull(pagerState.currentPage) ?: heroItems.first()
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(
+                            start = if (isCompactHeight) 13.dp else 16.dp,
+                            end = if (isCompactHeight) 13.dp else 16.dp,
+                            bottom = if (heroItems.size > 1) 24.dp else 14.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 7.dp else 10.dp),
+                ) {
+                    Text(
+                        text = currentActive.title,
+                        color = Color.White,
+                        fontSize = if (isCompactHeight) 18.sp else 22.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        lineHeight = if (isCompactHeight) 22.sp else 26.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LiquidButton(
+                            primary = true,
+                            compact = true,
+                            onClick = { vm.searchFromRecommendation(currentActive.title) },
+                            modifier = Modifier.weight(1f),
                         ) {
-                            Text(
-                                text = active.title,
-                                color = Color.White,
-                                fontSize = if (isCompactHeight) 18.sp else 22.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                lineHeight = if (isCompactHeight) 22.sp else 26.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                LiquidButton(
-                                    primary = true,
-                                    compact = true,
-                                    onClick = { vm.searchFromRecommendation(active.title) },
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
-                                    Text("立即播放", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                                }
-                                GlassIconButton(
-                                    size = 36.dp,
-                                    strong = true,
-                                    onClick = { vm.selectTab(MainDestination.IPTV) },
-                                ) {
-                                    Icon(Icons.Rounded.LiveTv, contentDescription = "电视直播", tint = Color.White, modifier = Modifier.size(17.dp))
-                                }
-                            }
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Text("立即播放", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        GlassIconButton(
+                            size = 36.dp,
+                            strong = true,
+                            onClick = { vm.selectTab(MainDestination.IPTV) },
+                        ) {
+                            Icon(Icons.Rounded.LiveTv, contentDescription = "电视直播", tint = Color.White, modifier = Modifier.size(17.dp))
                         }
                     }
                 }
