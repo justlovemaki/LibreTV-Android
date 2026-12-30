@@ -3,6 +3,7 @@ package com.libretv.android.ui.screens.home
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -265,9 +266,10 @@ private fun LandscapeHeroCarouselPane(
                     }
                 }
 
-                // 自动循环轮播（每 4 秒切换一帧，手动滑动期间自动暂停）
-                LaunchedEffect(heroItems.size, pagerState.isScrollInProgress) {
-                    if (heroItems.size > 1 && !pagerState.isScrollInProgress) {
+                // 自动循环轮播（仅在手指拖拽时暂停；用 isDragged 避免 animateScrollToPage 改变 isScrollInProgress 导致自取消）
+                val isDragged by pagerState.interactionSource.collectIsDraggedAsState()
+                LaunchedEffect(heroItems.size, isDragged) {
+                    if (heroItems.size > 1 && !isDragged) {
                         while (isActive) {
                             delay(4_000)
                             val next = (pagerState.currentPage + 1) % heroItems.size
