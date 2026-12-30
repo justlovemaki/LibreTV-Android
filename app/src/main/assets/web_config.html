@@ -202,69 +202,20 @@
     </header>
 
     <nav class="tabs" id="tabBar">
-      <button class="tab-btn active" data-tab="prefs">外观与偏好</button>
-      <button class="tab-btn" data-tab="server">LibreTV 服务端</button>
+      <button class="tab-btn active" data-tab="server">服务端</button>
+      <button class="tab-btn" data-tab="import">订阅与同步</button>
+      <button class="tab-btn" data-tab="live">直播源 (<span id="liveCount">0</span>)</button>
       <button class="tab-btn" data-tab="vod">点播源 (<span id="vodCount">0</span>)</button>
-      <button class="tab-btn" data-tab="live">IPTV 直播源 (<span id="liveCount">0</span>)</button>
-      <button class="tab-btn" data-tab="import">订阅与文件推送</button>
+      <button class="tab-btn" data-tab="prefs">外观与偏好</button>
       <button class="tab-btn" data-tab="push">快捷推送与记录</button>
     </nav>
 
-    <!-- 1. 外观与偏好 -->
-    <section class="panel active" id="panel-prefs">
+    <!-- 1. 服务端 -->
+    <section class="panel active" id="panel-server">
       <div class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">外观与播放偏好</h2>
-            <p class="card-desc">修改后点击「推送并生效」，App 界面与播放策略将即时更新。</p>
-          </div>
-          <button class="btn btn-primary" onclick="savePrefs()">推送并生效</button>
-        </div>
-
-        <div class="switch-row">
-          <div>
-            <div class="s-title">深色影院玻璃主题</div>
-            <div class="s-sub">切换 App 深色 / 浅色液态玻璃主题</div>
-          </div>
-          <label class="toggle"><input type="checkbox" id="prefDarkTheme" /><span></span></label>
-        </div>
-
-        <div class="switch-row">
-          <div>
-            <div class="s-title">过滤成人分类</div>
-            <div class="s-sub">点播搜索时自动跳过标记为 18+ 的源与成人分类</div>
-          </div>
-          <label class="toggle"><input type="checkbox" id="prefFilterAdult" /><span></span></label>
-        </div>
-
-        <div class="grid-2" style="margin-top:14px;">
-          <div class="field">
-            <label for="prefRecommendSource">首页默认推荐源</label>
-            <select id="prefRecommendSource">
-              <option value="hot-list">影视热榜（豆瓣周榜 + 百度热播）</option>
-              <option value="douban">豆瓣精选（电影 / 剧集分类）</option>
-              <option value="bangumi">每日新番（Bangumi 放送表）</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="prefCustomEpgUrl">默认 XMLTV EPG 节目单地址</label>
-            <input class="input" id="prefCustomEpgUrl" placeholder="https://epg.example.com/e.xml.gz" />
-          </div>
-        </div>
-
-        <div class="field">
-          <label for="prefFallbackProxyUrl">自定义回退代理前缀（可选）</label>
-          <input class="input" id="prefFallbackProxyUrl" placeholder="如 https://your-proxy.example.com/?url= （支持 {url} 占位符）" />
-        </div>
-      </div>
-    </section>
-
-    <!-- 2. LibreTV 服务端 -->
-    <section class="panel" id="panel-server">
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">LibreTV 云端服务端连接</h2>
+            <h2 class="card-title">LibreTV 服务端</h2>
             <p class="card-desc" id="serverDiagText">可 100% 脱离服务端独立运行；连接后支持同步云端源与代理回退。</p>
           </div>
           <span class="badge" id="serverStatusBadge">未连接</span>
@@ -308,7 +259,91 @@
       </div>
     </section>
 
-    <!-- 3. 点播源管理 -->
+    <!-- 2. 订阅与同步 -->
+    <section class="panel" id="panel-import">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">上传本地文件到 App</h2>
+            <p class="card-desc">直接选择电脑上的 .json（LibreTV 导出 / TVBOX）或 .m3u / .m3u8 直播列表文件推送持久化。</p>
+          </div>
+          <button class="btn btn-sm" onclick="downloadExport()">下载 App 当前配置 JSON</button>
+        </div>
+        <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
+          <strong>点击选择文件，或将 .json / .m3u / .m3u8 拖放到此处</strong>
+          <span>支持最大 10 MB · 本地 M3U 会持久化到 App 私有目录，重启不丢失</span>
+          <input type="file" id="fileInput" accept=".json,.txt,.m3u,.m3u8,*/*" style="display:none;" onchange="handleFileSelect(this.files)" />
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">远程订阅链接导入</h2>
+            <p class="card-desc">支持 LibreTV-SourceList JSON 与 TVBOX 订阅 URL，自动去重合并到 App。</p>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <input class="input" id="subUrlInput" style="flex:1 1 260px;" placeholder="https://example.com/sources.json" />
+          <button class="btn btn-primary" onclick="importSubscription()">一键推送导入</button>
+        </div>
+        <div id="serverSubsWrap" style="margin-top:12px;display:none;">
+          <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">服务端预置订阅（点击一键导入）：</div>
+          <div class="btn-row" id="serverSubsList"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">直接粘贴 JSON / M3U 文本推送</h2>
+            <p class="card-desc">兼容 LibreTV-Settings v2.0.0 完整配置、SourceList、TVBOX JSON 以及 #EXTM3U 文本。</p>
+          </div>
+          <button class="btn btn-primary" onclick="importRawText()">推送解析导入</button>
+        </div>
+        <textarea id="rawImportText" placeholder="在此粘贴完整 JSON 配置或 #EXTM3U 内容..."></textarea>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">默认 XMLTV EPG 地址</h2>
+            <p class="card-desc">支持 .xml / .xml.gz 格式，本地解析并自动按频道名模糊匹配节目单。</p>
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="savePrefs()">保存 EPG</button>
+        </div>
+        <input class="input" id="prefCustomEpgUrl" placeholder="https://epg.example.com/e.xml.gz" />
+      </div>
+    </section>
+
+    <!-- 3. 直播源 -->
+    <section class="panel" id="panel-live">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">IPTV 直播源管理 (M3U / M3U8)</h2>
+            <p class="card-desc">管理远程 M3U 订阅与本地推送的 M3U 列表；支持自定义每个源的专属 EPG 地址。</p>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-sm" onclick="toggleBox('liveAddBox')">+ 新增直播源</button>
+            <button class="btn btn-primary" onclick="saveLiveSources()">推送保存直播源</button>
+          </div>
+        </div>
+
+        <div id="liveAddBox" style="display:none;padding:14px;border-radius:14px;background:rgba(56,189,248,.08);margin-bottom:12px;">
+          <div class="item-inputs-3" style="margin-bottom:10px;">
+            <input class="input" id="newLiveName" placeholder="直播源名称" />
+            <input class="input" id="newLiveUrl" placeholder="M3U 地址 (http/https)" />
+            <input class="input" id="newLiveEpg" placeholder="EPG 地址（可选）" />
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="addSingleLive()">加入列表</button>
+        </div>
+
+        <div id="liveListContainer"></div>
+      </div>
+    </section>
+
+    <!-- 4. 点播源 -->
     <section class="panel" id="panel-vod">
       <div class="card">
         <div class="card-header">
@@ -357,76 +392,46 @@
       </div>
     </section>
 
-    <!-- 4. IPTV 直播源管理 -->
-    <section class="panel" id="panel-live">
+    <!-- 5. 外观与偏好 -->
+    <section class="panel" id="panel-prefs">
       <div class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">IPTV 直播源管理 (M3U / M3U8)</h2>
-            <p class="card-desc">管理远程 M3U 订阅与本地推送的 M3U 列表；支持自定义每个源的专属 EPG 地址。</p>
+            <h2 class="card-title">外观与播放偏好</h2>
+            <p class="card-desc">修改后点击「推送并生效」，App 界面与播放策略将即时更新。</p>
           </div>
-          <div class="btn-row">
-            <button class="btn btn-sm" onclick="toggleBox('liveAddBox')">+ 新增直播源</button>
-            <button class="btn btn-primary" onclick="saveLiveSources()">推送保存直播源</button>
-          </div>
+          <button class="btn btn-primary" onclick="savePrefs()">推送并生效</button>
         </div>
 
-        <div id="liveAddBox" style="display:none;padding:14px;border-radius:14px;background:rgba(56,189,248,.08);margin-bottom:12px;">
-          <div class="item-inputs-3" style="margin-bottom:10px;">
-            <input class="input" id="newLiveName" placeholder="直播源名称" />
-            <input class="input" id="newLiveUrl" placeholder="M3U 地址 (http/https)" />
-            <input class="input" id="newLiveEpg" placeholder="EPG 地址（可选）" />
-          </div>
-          <button class="btn btn-primary btn-sm" onclick="addSingleLive()">加入列表</button>
-        </div>
-
-        <div id="liveListContainer"></div>
-      </div>
-    </section>
-
-    <!-- 5. 订阅与文件推送 -->
-    <section class="panel" id="panel-import">
-      <div class="card">
-        <div class="card-header">
+        <div class="switch-row">
           <div>
-            <h2 class="card-title">远程订阅链接推送</h2>
-            <p class="card-desc">支持 LibreTV-SourceList JSON 与 TVBOX 订阅 URL，自动去重合并到 App。</p>
+            <div class="s-title">深色影院玻璃主题</div>
+            <div class="s-sub">切换 App 深色 / 浅色液态玻璃主题</div>
           </div>
+          <label class="toggle"><input type="checkbox" id="prefDarkTheme" /><span></span></label>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <input class="input" id="subUrlInput" style="flex:1 1 260px;" placeholder="https://example.com/sources.json" />
-          <button class="btn btn-primary" onclick="importSubscription()">一键推送导入</button>
-        </div>
-        <div id="serverSubsWrap" style="margin-top:12px;display:none;">
-          <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">服务端预置订阅（点击一键导入）：</div>
-          <div class="btn-row" id="serverSubsList"></div>
-        </div>
-      </div>
 
-      <div class="card">
-        <div class="card-header">
+        <div class="switch-row">
           <div>
-            <h2 class="card-title">直接上传本地文件到 App</h2>
-            <p class="card-desc">无需拷贝到手机/TV！直接选择电脑上的 .json（LibreTV 导出 / TVBOX）或 .m3u / .m3u8 直播列表文件推送持久化。</p>
+            <div class="s-title">过滤成人分类</div>
+            <div class="s-sub">点播搜索时自动跳过标记为 18+ 的源与成人分类</div>
           </div>
-          <button class="btn btn-sm" onclick="downloadExport()">下载 App 当前配置 JSON</button>
+          <label class="toggle"><input type="checkbox" id="prefFilterAdult" /><span></span></label>
         </div>
-        <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
-          <strong>点击选择文件，或将 .json / .m3u / .m3u8 拖放到此处</strong>
-          <span>支持最大 10 MB · 本地 M3U 会持久化到 App 私有目录，重启不丢失</span>
-          <input type="file" id="fileInput" accept=".json,.txt,.m3u,.m3u8,*/*" style="display:none;" onchange="handleFileSelect(this.files)" />
-        </div>
-      </div>
 
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">直接粘贴 JSON / M3U 文本推送</h2>
-            <p class="card-desc">兼容 LibreTV-Settings v2.0.0 完整配置、SourceList、TVBOX JSON 以及 #EXTM3U 文本。</p>
-          </div>
-          <button class="btn btn-primary" onclick="importRawText()">推送解析导入</button>
+        <div class="field" style="margin-top:14px;">
+          <label for="prefRecommendSource">首页默认推荐源</label>
+          <select id="prefRecommendSource">
+            <option value="hot-list">影视热榜（豆瓣周榜 + 百度热播）</option>
+            <option value="douban">豆瓣精选（电影 / 剧集分类）</option>
+            <option value="bangumi">每日新番（Bangumi 放送表）</option>
+          </select>
         </div>
-        <textarea id="rawImportText" placeholder="在此粘贴完整 JSON 配置或 #EXTM3U 内容..."></textarea>
+
+        <div class="field">
+          <label for="prefFallbackProxyUrl">自定义回退代理前缀（可选）</label>
+          <input class="input" id="prefFallbackProxyUrl" placeholder="如 https://your-proxy.example.com/?url= （支持 {url} 占位符）" />
+        </div>
       </div>
     </section>
 
