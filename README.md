@@ -4,6 +4,8 @@
 [![Latest Release](https://img.shields.io/github/v/release/justlovemaki/LibreTV-Android?label=Release)](https://github.com/justlovemaki/LibreTV-Android/releases/latest)
 [![Android Min SDK](https://img.shields.io/badge/Android-5.0%2B%20(API%2021)-34D399)](https://github.com/justlovemaki/LibreTV-Android/releases)
 
+> 本项目是开源网页影视聚合项目 [**LibreSpark/LibreTV**](https://github.com/LibreSpark/LibreTV) 的全端原生 Android / Android TV 客户端，配置格式（`LibreTV-Settings v2.0.0` JSON）与点播源生态完全互通。
+
 液态玻璃拟态（Liquid Glassmorphism）全端安卓客户端，**单一 APK 原生适配手机竖屏、平板横屏与 Android TV（Leanback + 遥控器 D-Pad 导航）**，零服务端依赖，安装即用。
 
 ---
@@ -42,6 +44,15 @@
 ### 5. 配置管理与同步
 - **点播源管理**：虚拟化长列表百源流畅滚动、搜索与 `全部 / 内置 / 已启用 / 已停用 / 失效` 筛选、**与 LibreTV Web 一致的单源/批量测活**（校验 `ac=videolist&wd=test` 搜索可用性）、一键清理失效源。
 - **对称导入导出 & 局域网网页推送**：完整兼容 LibreTV Web `LibreTV-Settings v2.0.0` JSON 与 TVBox 订阅；手机/电脑扫码即可向电视推送配置、直链或片名搜索。
+
+---
+
+## TODO
+
+- [ ] **接入网盘搜索与播放支持**
+  - [ ] 原生支持 OpenList / AList 与 WebDAV 挂载（目录浏览、关键词搜索、自定义 Header 与外挂字幕直连播放）
+  - [ ] 支持主流网盘（阿里云盘、夸克、UC、115、百度等）资源搜索、分享链接目录展开与账号扫码 / Token 授权
+  - [ ] 探索本地 HTTP 代理与多线程 Range 分片加速播放，缓解高码率原画单线程限速问题
 
 ---
 
