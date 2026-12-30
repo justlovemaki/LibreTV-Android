@@ -25,7 +25,6 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CastConnected
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -53,7 +52,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.libretv.android.cast.CastDevice
 import com.libretv.android.cast.CastProtocol
-import com.libretv.android.ui.screens.settings.ClipboardHelper
 import com.libretv.android.ui.theme.GlassIconButton
 import com.libretv.android.ui.theme.GlassModalDialog
 import com.libretv.android.ui.theme.GlassPillTab
@@ -89,24 +87,26 @@ fun CastDialog(
     var manualName by remember { mutableStateOf("") }
     var manualPin by remember { mutableStateOf("") }
 
-    // 按同一局域网设备 IP 合并多种协议，单台设备一张卡片，直接点击想投的协议胶囊即可投屏
+    // 仅合并「同一 IP 且同一设备名」的多协议端点；同 IP 但不同名称的服务各自独立展示，避免误合并
     val mergedDevices = remember(cast.devices) {
-        val byHost = LinkedHashMap<String, MutableList<CastDevice>>()
+        val grouped = LinkedHashMap<String, MutableList<CastDevice>>()
         cast.devices.forEach { dev ->
-            val key = dev.host.trim().ifBlank { dev.id }
-            byHost.getOrPut(key) { mutableListOf() }.add(dev)
+            val normalizedHost = dev.host.trim().lowercase()
+            val normalizedName = dev.friendlyName.trim().lowercase()
+            val key = if (normalizedHost.isNotBlank() && normalizedName.isNotBlank()) {
+                "$normalizedHost|$normalizedName"
+            } else {
+                dev.id
+            }
+            grouped.getOrPut(key) { mutableListOf() }.add(dev)
         }
-        byHost.map { (hostKey, list) ->
+        grouped.map { (groupKey, list) ->
             val deduped = list
                 .sortedBy { it.protocol.ordinal }
                 .distinctBy { it.protocol }
-            val bestName = deduped
-                .firstOrNull { it.protocol == CastProtocol.DLNA || it.protocol == CastProtocol.AIRPLAY }
-                ?.friendlyName
-                ?: deduped.first().friendlyName
             MergedCastGroup(
-                groupKey = hostKey,
-                displayName = bestName,
+                groupKey = groupKey,
+                displayName = deduped.first().friendlyName,
                 host = deduped.first().host,
                 endpoints = deduped,
             )
@@ -227,11 +227,12 @@ fun CastDialog(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GlassIconButton(size = 34.dp, selected = showManualAdd, subtle = !showManualAdd, onClick = { showManualAdd = !showManualAdd }) {
+                GlassIconButton(size = 36.dp, selected = showManualAdd, subtle = !showManualAdd, onClick = { showManualAdd = !showManualAdd }) {
                     Icon(Icons.Rounded.Add, contentDescription = "手动添加设备", tint = p.textPrimary, modifier = Modifier.size(17.dp))
                 }
                 LiquidButton(
                     compact = true,
+                    height = 36.dp,
                     enabled = !cast.scanning,
                     onClick = { vm.refreshCastDevices() },
                 ) {
@@ -381,13 +382,15 @@ fun CastDialog(
 
         HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
 
-        // 4. 系统无线投屏 (Miracast / Cast) + 外部投屏/播放器转发 + 复制流地址
+        // 4. 系统无线投屏 (Miracast / Cast) + 外部投屏/播放器转发
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             LiquidButton(
                 compact = true,
+                height = 38.dp,
+                horizontalPadding = 10.dp,
                 onClick = {
                     runCatching {
                         context.startActivity(Intent(Settings.ACTION_CAST_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -397,13 +400,15 @@ fun CastDialog(
                 },
                 modifier = Modifier.weight(1f),
             ) {
-                Icon(Icons.AutoMirrored.Rounded.ScreenShare, contentDescription = null, modifier = Modifier.size(14.dp))
-                Text("系统投屏", fontSize = 11.5.sp)
+                Icon(Icons.AutoMirrored.Rounded.ScreenShare, contentDescription = null, modifier = Modifier.size(15.dp))
+                Text("系统投屏", fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
             }
             if (playback != null) {
                 val shareUrl = playback.rawUrl.takeIf { it.startsWith("http", true) } ?: playback.playableUrl
                 LiquidButton(
                     compact = true,
+                    height = 38.dp,
+                    horizontalPadding = 10.dp,
                     onClick = {
                         runCatching {
                             val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -418,18 +423,8 @@ fun CastDialog(
                     },
                     modifier = Modifier.weight(1f),
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Text("外部投屏", fontSize = 11.5.sp)
-                }
-                GlassIconButton(
-                    size = 36.dp,
-                    subtle = true,
-                    onClick = {
-                        ClipboardHelper.writeText(context, "LibreTV Stream URL", shareUrl)
-                        vm.showToast("已复制流地址")
-                    },
-                ) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = "复制链接", tint = p.textPrimary, modifier = Modifier.size(15.dp))
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Text("外部投屏", fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                 }
             }
         }

@@ -167,7 +167,7 @@ class VideoDownloadManager(
     }
 
     fun pauseAll() {
-        activeJobs.keys.toList().forEach { id -> activeJobs.remove(id)?.cancel() }
+        java.util.Collections.list(activeJobs.keys()).forEach { id -> activeJobs.remove(id)?.cancel() }
         _tasks.update { list ->
             list.map {
                 if (it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED) {

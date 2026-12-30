@@ -463,6 +463,8 @@ fun GlassPillTab(
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -537,6 +539,8 @@ fun GlassSegmentedControl(
                         fontSize = 12.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -553,6 +557,8 @@ fun LiquidButton(
     danger: Boolean = false,
     enabled: Boolean = true,
     compact: Boolean = false,
+    height: Dp = if (compact) 36.dp else 44.dp,
+    horizontalPadding: Dp = if (compact) 14.dp else 18.dp,
     content: @Composable RowScope.() -> Unit,
 ) {
     val p = LocalGlassPalette.current
@@ -592,7 +598,7 @@ fun LiquidButton(
     Row(
         modifier = modifier
             .scale(scale)
-            .height(if (compact) 36.dp else 44.dp)
+            .height(height)
             .glassOuterShadow(
                 shape = shape,
                 blurRadius = blurRadius,
@@ -611,7 +617,7 @@ fun LiquidButton(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = if (compact) 14.dp else 18.dp),
+            .padding(horizontal = horizontalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {

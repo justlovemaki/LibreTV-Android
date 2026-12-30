@@ -403,16 +403,20 @@ fun BatchDownloadDialog(
         ) {
             LiquidButton(
                 compact = true,
+                height = 38.dp,
+                horizontalPadding = 12.dp,
                 onClick = {
                     onDismiss()
                     onOpenDownloads()
                 },
             ) {
-                Text("下载管理", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                Text("下载管理", fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
             }
             LiquidButton(
                 primary = true,
                 compact = true,
+                height = 38.dp,
+                horizontalPadding = 12.dp,
                 enabled = selectedIndices.isNotEmpty(),
                 onClick = {
                     onConfirm(selectedIndices.sorted())

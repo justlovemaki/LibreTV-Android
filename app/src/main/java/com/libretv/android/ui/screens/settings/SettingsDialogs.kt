@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -81,6 +82,7 @@ internal fun ServerLoginDialog(
             LiquidButton(
                 primary = true,
                 enabled = !serverBusy,
+                height = 40.dp,
                 onClick = {
                     onLogin(urlInput, pwdInput)
                     pwdInput = ""
@@ -88,13 +90,15 @@ internal fun ServerLoginDialog(
                 modifier = Modifier.weight(1f),
             ) {
                 Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(16.dp))
-                Text(if (serverBusy) "连接中..." else "登录并同步", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(if (serverBusy) "连接中..." else "登录并同步", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
             LiquidButton(
                 enabled = !serverBusy,
+                height = 40.dp,
+                modifier = Modifier.widthIn(min = 80.dp),
                 onClick = { onCheckStatus(urlInput) },
             ) {
-                Text("检测", fontSize = 13.sp)
+                Text("检测", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -221,23 +225,31 @@ internal fun JsonImportDialog(
             modifier = Modifier.fillMaxWidth(),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            LiquidButton(compact = true, onClick = {
-                val clip = ClipboardHelper.readText(context)
-                if (clip.isBlank()) onToast("剪贴板为空") else jsonText = clip
-            }) {
+            LiquidButton(
+                compact = true,
+                height = 40.dp,
+                horizontalPadding = 10.dp,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    val clip = ClipboardHelper.readText(context)
+                    if (clip.isBlank()) onToast("剪贴板为空") else jsonText = clip
+                },
+            ) {
                 Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp))
-                Text("从剪贴板粘贴", fontSize = 12.sp)
+                Text("剪贴板粘贴", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
             }
             LiquidButton(
                 primary = true,
                 compact = true,
+                height = 40.dp,
+                horizontalPadding = 10.dp,
+                modifier = Modifier.weight(1f),
                 onClick = {
                     onImport(jsonText)
                     onDismiss()
                 },
-                modifier = Modifier.weight(1f),
             ) {
-                Text("立即导入", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                Text("立即导入", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
         }
     }

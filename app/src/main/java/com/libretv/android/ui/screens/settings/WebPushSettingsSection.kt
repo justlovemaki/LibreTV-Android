@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,6 +36,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.zxing.BarcodeFormat
@@ -133,6 +135,8 @@ internal fun WebPushSettingsSection(vm: MainViewModel) {
                                 fontSize = 15.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
 
                             if (webState.requirePin) {
@@ -153,24 +157,33 @@ internal fun WebPushSettingsSection(vm: MainViewModel) {
                                 }
                             }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = if (isWide) Modifier else Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 LiquidButton(
                                     primary = true,
                                     compact = true,
+                                    height = 38.dp,
+                                    horizontalPadding = 12.dp,
+                                    modifier = if (isWide) Modifier.widthIn(min = 112.dp) else Modifier.weight(1f),
                                     onClick = {
                                         ClipboardHelper.writeText(context, "LibreTV Web Config URL", webState.primaryUrl)
                                         vm.showToast("已复制网页配置地址")
                                     },
                                 ) {
                                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Text("复制地址", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text("复制地址", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
                                 LiquidButton(
                                     compact = true,
+                                    height = 38.dp,
+                                    horizontalPadding = 12.dp,
+                                    modifier = if (isWide) Modifier.widthIn(min = 112.dp) else Modifier.weight(1f),
                                     onClick = { vm.refreshWebPushNetwork(regeneratePin = true) },
                                 ) {
                                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Text(if (webState.requirePin) "换访问码" else "刷新 IP", fontSize = 12.sp)
+                                    Text(if (webState.requirePin) "换访问码" else "刷新 IP", fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                                 }
                             }
                         }
