@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -67,6 +68,8 @@ import com.libretv.android.data.model.SearchResultItem
 import com.libretv.android.data.model.VodSourceSpeedOutcome
 import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.player.GlassVideoPlayer
+import com.libretv.android.ui.screens.vod.SearchResultSuggestionStrip
+import com.libretv.android.ui.screens.vod.TvBoxSearchHub
 import com.libretv.android.ui.theme.CinemaPosterCard
 import com.libretv.android.ui.theme.GlassIconButton
 import com.libretv.android.ui.theme.GlassSegmentedControl
@@ -86,6 +89,7 @@ fun VodScreen(
     val allVodSources by vm.allVodSources.collectAsState()
     val disabledKeys by vm.disabledVodKeys.collectAsState()
     val vodGroups by vm.vodGroups.collectAsState()
+    val searchHistory by vm.searchHistory.collectAsState()
     val p = LocalGlassPalette.current
 
     if (state.selectedVodItem != null) {
@@ -116,7 +120,7 @@ fun VodScreen(
             GlassTextField(
                 value = state.vodSearchQuery,
                 onValueChange = vm::setVodSearchQuery,
-                placeholder = "搜索电影、剧集、动漫...",
+                placeholder = "搜片名或拼音缩写（如 qyn → 庆余年）...",
                 height = 42.dp,
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = p.accent, modifier = Modifier.size(18.dp)) },
                 trailingIcon = if (state.vodSearchQuery.isNotEmpty()) {
@@ -125,7 +129,7 @@ fun VodScreen(
                             modifier = Modifier
                                 .size(30.dp)
                                 .clip(CircleShape)
-                                .clickable { vm.setVodSearchQuery("") },
+                                .clickable { vm.clearVodSearchQuery() },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -141,6 +145,15 @@ fun VodScreen(
                 keyboardActions = KeyboardActions(onSearch = { vm.searchVod() }),
                 modifier = Modifier.weight(1f),
             )
+            if (vodGroups.isNotEmpty() || state.vodSearching) {
+                GlassIconButton(
+                    size = 42.dp,
+                    subtle = true,
+                    onClick = { vm.returnToVodSearchHub() },
+                ) {
+                    Icon(Icons.Rounded.Keyboard, contentDescription = "返回键盘与记录", tint = p.textPrimary, modifier = Modifier.size(19.dp))
+                }
+            }
             LiquidButton(primary = true, compact = true, onClick = { vm.searchVod() }, modifier = Modifier.height(42.dp)) {
                 Text(if (state.vodSearching) "搜索中" else "搜索", fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
@@ -174,38 +187,38 @@ fun VodScreen(
         }
 
         if (vodGroups.isEmpty() && !state.vodSearching) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState()),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(if (metrics.isCompactHeight) 7.dp else 10.dp),
-                    modifier = Modifier.padding(
-                        horizontal = 20.dp,
-                        vertical = if (metrics.isCompactHeight) 10.dp else 24.dp,
-                    ),
+            if (enabledCount == 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        Icons.Rounded.Movie,
-                        contentDescription = null,
-                        tint = p.textMuted.copy(alpha = 0.5f),
-                        modifier = Modifier.size(if (metrics.isCompactHeight) 34.dp else 44.dp),
-                    )
-                    Text(
-                        text = if (enabledCount == 0) "尚未配置点播源" else "输入关键词跨源聚合搜索",
-                        color = p.textPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = if (enabledCount == 0) "前往设置连接 LibreTV、网页推送、导入订阅或手动添加点播源" else "支持 LibreTV 服务端流式聚合与本地直连",
-                        color = p.textMuted,
-                        fontSize = 12.sp,
-                    )
-                    if (enabledCount == 0) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(if (metrics.isCompactHeight) 7.dp else 10.dp),
+                        modifier = Modifier.padding(
+                            horizontal = 20.dp,
+                            vertical = if (metrics.isCompactHeight) 10.dp else 24.dp,
+                        ),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Movie,
+                            contentDescription = null,
+                            tint = p.textMuted.copy(alpha = 0.5f),
+                            modifier = Modifier.size(if (metrics.isCompactHeight) 34.dp else 44.dp),
+                        )
+                        Text(
+                            text = "尚未配置点播源",
+                            color = p.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "前往设置连接 LibreTV、网页推送、导入订阅或手动添加点播源",
+                            color = p.textMuted,
+                            fontSize = 12.sp,
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             LiquidButton(
                                 primary = true,
@@ -223,8 +236,34 @@ fun VodScreen(
                         }
                     }
                 }
+            } else {
+                val hotTitles = remember(state.recommendItems) {
+                    state.recommendItems.map { it.title }.distinct().take(12)
+                }
+                TvBoxSearchHub(
+                    query = state.vodSearchQuery,
+                    suggestions = state.vodSuggestions,
+                    suggestLoading = state.vodSuggestLoading,
+                    searchHistory = searchHistory,
+                    hotTitles = hotTitles,
+                    metrics = metrics,
+                    bottomPadding = bottomPadding.calculateBottomPadding() + 18.dp,
+                    onAppendChar = vm::appendVodSearchChar,
+                    onBackspace = vm::backspaceVodSearchQuery,
+                    onClearQuery = vm::clearVodSearchQuery,
+                    onExecuteSearch = { kw, forceRaw -> vm.searchVod(keywordOverride = kw, forceRaw = forceRaw) },
+                    onRemoveHistory = vm::removeSearchHistoryItem,
+                    onClearHistory = vm::clearSearchHistory,
+                    modifier = Modifier.weight(1f),
+                )
             }
         } else {
+            SearchResultSuggestionStrip(
+                currentQuery = state.vodSearchQuery,
+                resolvedFromPinyin = state.vodResolvedFromPinyin,
+                suggestions = state.vodSuggestions,
+                onSelect = { kw, forceRaw -> vm.searchVod(keywordOverride = kw, forceRaw = forceRaw) },
+            )
             LazyVerticalGrid(
                 columns = gridColumns,
                 modifier = Modifier.fillMaxSize(),

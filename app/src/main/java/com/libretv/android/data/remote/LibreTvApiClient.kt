@@ -639,6 +639,66 @@ class LibreTvApiClient {
         }
     }
 
+    // ==================== Search Suggestions (TVBox-style Pinyin Initials) ====================
+
+    private val suggestHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /**
+     * TVBox 风格影视拼音缩写/关键词联想：
+     * 主源：爱奇艺影视联想接口（原生极速支持 `qyn -> 庆余年`、`lldq -> 流浪地球` 等拼音首字母缩写）；
+     * 回退：Bilibili 联想接口。
+     */
+    suspend fun getSearchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.isEmpty()) return@withContext emptyList()
+
+        // 1. 爱奇艺影视联想（主力，影视剧精准度最高，支持拼音首字母）
+        val iqiyi = runCatching {
+            val req = Request.Builder()
+                .url("https://suggest.video.iqiyi.com/?if=mobile&key=${enc(q)}")
+                .header("User-Agent", defaultUa)
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            suggestHttpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching emptyList()
+                val root = json.parseToJsonElement(res.body?.string().orEmpty()).jsonObject
+                val arr = root["data"] as? JsonArray ?: return@runCatching emptyList()
+                arr.mapNotNull { el ->
+                    val o = el as? JsonObject ?: return@mapNotNull null
+                    (o["name"] ?: o["normalize_query"])?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                }.distinct().take(10)
+            }
+        }.getOrDefault(emptyList())
+
+        if (iqiyi.isNotEmpty()) return@withContext iqiyi
+
+        // 2. Bilibili 搜索联想（备用回退，同样支持拼音首字母缩写）
+        runCatching {
+            val req = Request.Builder()
+                .url("https://s.search.bilibili.com/main/suggest?term=${enc(q)}")
+                .header("User-Agent", defaultUa)
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            suggestHttpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching emptyList()
+                val root = json.parseToJsonElement(res.body?.string().orEmpty()).jsonObject
+                val resultObj = root["result"] as? JsonObject ?: return@runCatching emptyList()
+                val arr = resultObj["tag"] as? JsonArray ?: return@runCatching emptyList()
+                arr.mapNotNull { el ->
+                    val o = el as? JsonObject ?: return@mapNotNull null
+                    (o["value"] ?: o["term"] ?: o["name"])?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                }.distinct().take(10)
+            }
+        }.getOrDefault(emptyList())
+    }
+
     // ==================== VOD Search, Detail, Subscriptions ====================
 
     fun searchVodStream(

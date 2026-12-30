@@ -33,6 +33,9 @@ class SettingsStore(private val context: Context) {
         private val KEY_CUSTOM_LIVE_SOURCES = stringPreferencesKey("custom_live_sources")
         private val KEY_FAVORITE_CHANNELS = stringPreferencesKey("favorite_channels")
         private val KEY_WATCH_HISTORY = stringPreferencesKey("watch_history")
+        private val KEY_SEARCH_HISTORY = stringPreferencesKey("search_history")
+
+        const val MAX_SEARCH_HISTORY = 10
 
         const val LOCAL_M3U_SCHEME = "localfile://"
         private const val LOCAL_M3U_DIR = "local_m3u"
@@ -89,6 +92,12 @@ class SettingsStore(private val context: Context) {
         } ?: emptyList()
     }
 
+    val searchHistoryFlow: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        prefs[KEY_SEARCH_HISTORY]?.let { raw ->
+            runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
+        } ?: emptyList()
+    }
+
     suspend fun saveServerConfig(config: ServerConnectionConfig) {
         context.dataStore.edit { it[KEY_SERVER_CONFIG] = json.encodeToString(config) }
     }
@@ -111,6 +120,11 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveWatchHistory(items: List<WatchHistoryItem>) {
         context.dataStore.edit { it[KEY_WATCH_HISTORY] = json.encodeToString(items.take(40)) }
+    }
+
+    suspend fun saveSearchHistory(items: List<String>) {
+        val cleaned = items.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(MAX_SEARCH_HISTORY)
+        context.dataStore.edit { it[KEY_SEARCH_HISTORY] = json.encodeToString(cleaned) }
     }
 
     // ==================== Local M3U File Persistence ====================

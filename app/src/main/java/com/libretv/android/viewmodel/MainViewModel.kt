@@ -19,6 +19,7 @@ import com.libretv.android.data.model.VideoDetail
 import com.libretv.android.data.model.VodGroup
 import com.libretv.android.data.model.VodSourceSpeedOutcome
 import com.libretv.android.data.model.WatchHistoryItem
+import com.libretv.android.domain.PinyinMatcher
 import com.libretv.android.domain.VodAggregator
 import com.libretv.android.player.PlaybackEngine
 import com.libretv.android.server.LanConfigController
@@ -97,8 +98,11 @@ data class MainUiState(
     // VOD
     val vodSearchQuery: String = "",
     val vodSearching: Boolean = false,
-    val vodSearchStatus: String = "输入片名跨源聚合搜索，或在「推荐」点击海报直达",
+    val vodSearchStatus: String = "支持中文或拼音首字母缩写搜索（如 qyn → 庆余年）",
     val vodResults: List<SearchResultItem> = emptyList(),
+    val vodSuggestions: List<String> = emptyList(),
+    val vodSuggestLoading: Boolean = false,
+    val vodResolvedFromPinyin: String? = null,
     val selectedVodItem: SearchResultItem? = null,
     val vodSourceVariants: List<SearchResultItem> = emptyList(),
     val vodSpeedOutcomes: Map<String, VodSourceSpeedOutcome> = emptyMap(),
@@ -208,6 +212,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** 最近 10 条点播搜索记录（持久化保存，按最新搜索置顶去重） */
+    val searchHistory: StateFlow<List<String>> = store.searchHistoryFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     val allVodSources: StateFlow<List<SourceConfig>> = combine(
         _uiState.map { it.serverDefaultVodSources }.distinctUntilChanged(),
         customVodSources,
@@ -284,6 +292,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var probeJob: Job? = null
     private var vodSearchJob: Job? = null
+    private var vodSuggestJob: Job? = null
     private var vodSpeedJob: Job? = null
     private var vodAltDiscoveryJob: Job? = null
     private var initialLoaded = false
@@ -937,16 +946,124 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ==================== VOD Search, Aggregation & Play ====================
+    // ==================== VOD Search, Pinyin Suggest, History & Aggregation ====================
 
     fun setVodSearchQuery(q: String) {
-        _uiState.update { it.copy(vodSearchQuery = q) }
+        _uiState.update {
+            it.copy(
+                vodSearchQuery = q,
+                vodResolvedFromPinyin = null,
+            )
+        }
+        triggerVodSuggestions(q)
     }
 
-    fun searchVod(keywordOverride: String? = null) {
-        val kw = (keywordOverride ?: _uiState.value.vodSearchQuery).trim()
-        if (kw.isBlank()) {
-            showToast("请输入影片关键词")
+    fun appendVodSearchChar(ch: String) {
+        setVodSearchQuery(_uiState.value.vodSearchQuery + ch)
+    }
+
+    fun backspaceVodSearchQuery() {
+        val cur = _uiState.value.vodSearchQuery
+        if (cur.isNotEmpty()) {
+            val next = cur.dropLast(1)
+            setVodSearchQuery(next)
+            if (next.isEmpty()) {
+                _uiState.update { it.copy(vodResults = emptyList(), vodSearchStatus = "支持中文或拼音首字母缩写搜索（如 qyn → 庆余年）") }
+            }
+        }
+    }
+
+    fun clearVodSearchQuery() {
+        vodSuggestJob?.cancel()
+        vodSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                vodSearchQuery = "",
+                vodSearching = false,
+                vodResults = emptyList(),
+                vodSuggestions = emptyList(),
+                vodSuggestLoading = false,
+                vodResolvedFromPinyin = null,
+                vodSearchStatus = "支持中文或拼音首字母缩写搜索（如 qyn → 庆余年）",
+            )
+        }
+    }
+
+    fun returnToVodSearchHub() {
+        vodSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                vodSearching = false,
+                vodResults = emptyList(),
+                vodSearchStatus = "支持中文或拼音首字母缩写搜索（如 qyn → 庆余年）",
+            )
+        }
+        val curQ = _uiState.value.vodSearchQuery
+        if (curQ.isNotBlank()) triggerVodSuggestions(curQ)
+    }
+
+    private fun localPinyinMatches(query: String): List<String> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val pool = LinkedHashSet<String>()
+        searchHistory.value.forEach { pool.add(it) }
+        watchHistory.value.forEach { pool.add(it.title) }
+        _uiState.value.recommendItems.forEach { pool.add(it.title) }
+        return pool.filter { PinyinMatcher.matches(it, q) }.take(6)
+    }
+
+    private fun triggerVodSuggestions(rawQuery: String) {
+        vodSuggestJob?.cancel()
+        val q = rawQuery.trim()
+        if (q.isEmpty()) {
+            _uiState.update { it.copy(vodSuggestions = emptyList(), vodSuggestLoading = false) }
+            return
+        }
+        val localHits = localPinyinMatches(q)
+        _uiState.update { it.copy(vodSuggestions = localHits, vodSuggestLoading = true) }
+
+        vodSuggestJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(180)
+            val remoteHits = apiClient.getSearchSuggestions(q)
+            val merged = LinkedHashSet<String>().apply {
+                addAll(remoteHits)
+                addAll(localHits)
+            }.take(12)
+            if (_uiState.value.vodSearchQuery.trim() == q) {
+                _uiState.update { it.copy(vodSuggestions = merged, vodSuggestLoading = false) }
+            }
+        }
+    }
+
+    private fun recordSearchHistory(keyword: String) {
+        val kw = keyword.trim()
+        if (kw.isEmpty()) return
+        viewModelScope.launch {
+            val cur = searchHistory.value.filterNot { it.equals(kw, ignoreCase = true) }
+            store.saveSearchHistory(listOf(kw) + cur)
+        }
+    }
+
+    fun removeSearchHistoryItem(keyword: String) {
+        viewModelScope.launch {
+            store.saveSearchHistory(searchHistory.value.filterNot { it == keyword })
+        }
+    }
+
+    fun clearSearchHistory() {
+        viewModelScope.launch {
+            store.saveSearchHistory(emptyList())
+            showToast("已清空搜索记录")
+        }
+    }
+
+    private fun isLikelyPinyinAbbreviation(text: String): Boolean =
+        text.length in 2..12 && text.all { it in 'a'..'z' || it in 'A'..'Z' }
+
+    fun searchVod(keywordOverride: String? = null, forceRaw: Boolean = false) {
+        val rawKw = (keywordOverride ?: _uiState.value.vodSearchQuery).trim()
+        if (rawKw.isBlank()) {
+            showToast("请输入片名或拼音首字母（如 qyn）")
             return
         }
         val disabled = disabledVodKeys.value
@@ -962,25 +1079,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         vodSearchJob?.cancel()
+        vodSuggestJob?.cancel()
         vodSpeedJob?.cancel()
         vodAltDiscoveryJob?.cancel()
-        val st = _uiState.value
-        _uiState.update {
-            it.copy(
-                vodSearchQuery = kw,
-                vodSearching = true,
-                vodResults = emptyList(),
-                selectedVodItem = null,
-                vodSourceVariants = emptyList(),
-                vodSpeedOutcomes = emptyMap(),
-                vodSpeedTesting = false,
-                vodSpeedProgress = "",
-                currentVodDetail = null,
-                vodSearchStatus = "正在并行搜索 ${enabledSources.size} 个点播源...",
-            )
-        }
 
         vodSearchJob = viewModelScope.launch {
+            var kw = rawKw
+            var resolvedFrom: String? = null
+            var keptSuggestions = _uiState.value.vodSuggestions
+
+            // TVBox 风格拼音缩写智能解析：直接搜纯字母缩写（如 qyn / lldq）时自动联想为中文影视名
+            if (!forceRaw && isLikelyPinyinAbbreviation(rawKw)) {
+                _uiState.update {
+                    it.copy(
+                        vodSearchQuery = rawKw,
+                        vodSearching = true,
+                        vodResults = emptyList(),
+                        vodSearchStatus = "正在按拼音缩写「$rawKw」联想影片...",
+                    )
+                }
+                val remote = apiClient.getSearchSuggestions(rawKw)
+                val local = localPinyinMatches(rawKw)
+                val merged = LinkedHashSet<String>().apply {
+                    addAll(remote)
+                    addAll(local)
+                }.take(12)
+                keptSuggestions = merged
+                val cjkMatch = merged.firstOrNull { cand ->
+                    cand.any { it.code in 0x4E00..0x9FA5 } && !cand.contains(rawKw, ignoreCase = true)
+                }
+                if (cjkMatch != null) {
+                    kw = cjkMatch
+                    resolvedFrom = rawKw
+                }
+            }
+
+            recordSearchHistory(kw)
+            val st = _uiState.value
+            _uiState.update {
+                it.copy(
+                    vodSearchQuery = kw,
+                    vodResolvedFromPinyin = resolvedFrom,
+                    vodSuggestions = keptSuggestions,
+                    vodSuggestLoading = false,
+                    vodSearching = true,
+                    vodResults = emptyList(),
+                    selectedVodItem = null,
+                    vodSourceVariants = emptyList(),
+                    vodSpeedOutcomes = emptyMap(),
+                    vodSpeedTesting = false,
+                    vodSpeedProgress = "",
+                    currentVodDetail = null,
+                    vodSearchStatus = if (resolvedFrom != null) {
+                        "已按拼音「$resolvedFrom」联想搜索「$kw」(${enabledSources.size} 源)..."
+                    } else {
+                        "正在并行搜索 ${enabledSources.size} 个点播源..."
+                    },
+                )
+            }
+
             val seen = LinkedHashSet<String>()
             val acc = mutableListOf<SearchResultItem>()
             var responded = 0
