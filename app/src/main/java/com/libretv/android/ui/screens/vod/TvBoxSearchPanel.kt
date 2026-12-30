@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,6 +41,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -173,11 +175,11 @@ private fun TvBoxAlphaKeypad(
                     GlassIconButton(size = 32.dp, subtle = true, onClick = onBackspace) {
                         Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "退格", tint = p.textPrimary, modifier = Modifier.size(15.dp))
                     }
-                    LiquidButton(compact = true, onClick = onClear, modifier = Modifier.height(32.dp)) {
-                        Text("清空", fontSize = 11.5.sp)
+                    LiquidButton(compact = true, height = 32.dp, horizontalPadding = 10.dp, onClick = onClear) {
+                        Text("清空", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
                     }
-                    LiquidButton(primary = true, compact = true, onClick = onSearch, modifier = Modifier.height(32.dp)) {
-                        Text("搜", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    LiquidButton(primary = true, compact = true, height = 32.dp, horizontalPadding = 12.dp, onClick = onSearch) {
+                        Text("搜", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -227,63 +229,72 @@ private fun SearchDiscoveryColumn(
 ) {
     val p = LocalGlassPalette.current
     val trimmed = query.trim()
+    val listState = rememberLazyListState()
+
+    // 只要输入了关键词或联想结果刷新，立即滚动到顶部，避免被历史/热搜顶出可视区
+    LaunchedEffect(trimmed, suggestions.firstOrNull()) {
+        if (trimmed.isNotEmpty()) {
+            listState.scrollToItem(0)
+        }
+    }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 2.dp, bottom = bottomPadding + 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // 1. 实时拼音缩写 / 关键词联想
-        if (trimmed.isNotEmpty()) {
-            item(key = "sec_suggest_header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+        // 1. 始终锚定在 index 0 的实时拼音缩写 / 关键词联想槽位（防止 LazyColumn 按旧 item key 保持锚点而把新联想挤到视口上方）
+        item(key = "sec_suggest_slot") {
+            if (trimmed.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = p.accent, modifier = Modifier.size(16.dp))
-                        Text("拼音联想推荐", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    }
-                    if (suggestLoading) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), color = p.accent, strokeWidth = 2.dp)
-                    }
-                }
-            }
-
-            if (suggestions.isNotEmpty()) {
-                item(key = "sec_suggest_list") {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        suggestions.forEach { cand ->
-                            GlassPillTab(
-                                label = cand,
-                                selected = false,
-                                onClick = { onExecuteSearch(cand, true) },
-                                leading = {
-                                    Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(13.dp))
-                                },
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = p.accent, modifier = Modifier.size(16.dp))
+                            Text("拼音联想推荐", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
-                        if (suggestions.none { it.equals(trimmed, ignoreCase = true) }) {
-                            GlassPillTab(
-                                label = "原词「$trimmed」",
-                                selected = false,
-                                onClick = { onExecuteSearch(trimmed, true) },
-                            )
+                        if (suggestLoading) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), color = p.accent, strokeWidth = 2.dp)
                         }
                     }
-                }
-            } else if (!suggestLoading) {
-                item(key = "sec_suggest_empty") {
-                    GlassPillTab(
-                        label = "直接搜索「$trimmed」",
-                        selected = true,
-                        onClick = { onExecuteSearch(trimmed, true) },
-                    )
+
+                    if (suggestions.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            suggestions.forEach { cand ->
+                                GlassPillTab(
+                                    label = cand,
+                                    selected = false,
+                                    onClick = { onExecuteSearch(cand, true) },
+                                    leading = {
+                                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(13.dp))
+                                    },
+                                )
+                            }
+                            if (suggestions.none { it.equals(trimmed, ignoreCase = true) }) {
+                                GlassPillTab(
+                                    label = "原词「$trimmed」",
+                                    selected = false,
+                                    onClick = { onExecuteSearch(trimmed, true) },
+                                )
+                            }
+                        }
+                    } else if (!suggestLoading) {
+                        GlassPillTab(
+                            label = "直接搜索「$trimmed」",
+                            selected = true,
+                            onClick = { onExecuteSearch(trimmed, true) },
+                        )
+                    }
                 }
             }
         }
@@ -291,7 +302,10 @@ private fun SearchDiscoveryColumn(
         // 2. 最近搜索（最多保留 10 条，带平级独立删除按钮与一键清空）
         if (searchHistory.isNotEmpty()) {
             item(key = "sec_history") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
