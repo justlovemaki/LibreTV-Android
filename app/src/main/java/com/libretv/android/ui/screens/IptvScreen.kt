@@ -352,11 +352,6 @@ private fun LivePlayerStage(
                 ) {
                     Icon(Icons.Rounded.LiveTv, contentDescription = null, tint = p.accent, modifier = Modifier.size(38.dp))
                     Text("选择频道即刻播放", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "默认直连 · 报错自动回退代理 · 支持一键切换",
-                        color = p.textMuted,
-                        fontSize = 11.5.sp,
-                    )
                 }
             }
         }

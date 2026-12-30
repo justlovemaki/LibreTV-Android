@@ -144,7 +144,7 @@ class LibreTvApiClient {
         if (!rawUrl.startsWith("http", true)) return listOf(rawUrl to "直连")
         val list = mutableListOf(rawUrl to "直连")
         if (config.fallbackProxyUrl.isNotBlank()) {
-            list.add(applyProxyTemplate(config.fallbackProxyUrl, rawUrl) to "内置代理")
+            list.add(applyProxyTemplate(config.fallbackProxyUrl, rawUrl) to "自定义代理")
         }
         if (serverVerified && config.baseUrl.isNotBlank() && config.token.isNotBlank()) {
             val serverLiveProxy = "${cleanBase(config.baseUrl)}/api/live/stream?url=${enc(rawUrl)}&token=${enc(config.token)}"
@@ -169,10 +169,10 @@ class LibreTvApiClient {
         if (config.useServerVodProxy && serverProxy != null) {
             list.add(serverProxy to "服务端代理")
             list.add(rawUrl to "直连")
-            if (customProxy != null) list.add(customProxy to "内置代理")
+            if (customProxy != null) list.add(customProxy to "自定义代理")
         } else {
             list.add(rawUrl to "直连")
-            if (customProxy != null) list.add(customProxy to "内置代理")
+            if (customProxy != null) list.add(customProxy to "自定义代理")
             if (serverProxy != null) list.add(serverProxy to "服务端代理")
         }
         return list.distinctBy { it.first }

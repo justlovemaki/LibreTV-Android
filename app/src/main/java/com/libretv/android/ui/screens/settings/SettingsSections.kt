@@ -499,7 +499,7 @@ internal fun SettingsSectionContent(
                     }
                     HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
                     Text("自定义回退代理前缀（可选）", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("直连与内置镜像均报错时自动回退（支持 {url} 占位符或直接拼接）", color = p.textMuted, fontSize = 11.5.sp)
+                    Text("仅在直连失败时兜底，作用于封面图、豆瓣推荐、远程订阅/M3U、直播与点播流（支持 {url} 占位符或直接拼接）", color = p.textMuted, fontSize = 11.5.sp)
                     SettingInputActionRow(
                         value = fallbackProxyInput,
                         onValueChange = { fallbackProxyInput = it },

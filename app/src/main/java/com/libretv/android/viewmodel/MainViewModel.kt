@@ -1566,7 +1566,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     routeBadge = nextBadge,
                     candidateIndex = nextIdx,
                 ),
-                toastMessage = "当前线路异常，已自动回退：$nextBadge",
             )
         }
         playbackEngine.load(playableUrl = nextUrl, isLive = pb.isLive, startPositionMs = keepPos, forceReload = true)
@@ -1577,7 +1576,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun cyclePlaybackRoute() {
         val pb = _uiState.value.playback ?: return
         if (pb.candidates.size <= 1) {
-            showToast("暂无其他可用代理线路（可在设置中连接服务端或配置回退代理）")
+            showToast("未配置自定义代理线路")
             return
         }
         val nextIdx = (pb.candidateIndex + 1) % pb.candidates.size
