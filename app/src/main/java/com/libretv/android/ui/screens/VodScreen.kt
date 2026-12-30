@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +44,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -635,7 +637,11 @@ private fun SourceVariantSection(
         }
 
         val cardWidth = if (compact) 118.dp else 132.dp
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val rowState = rememberLazyListState()
+        LaunchedEffect(selected.sourceKey, selected.vodId) {
+            rowState.animateScrollToItem(0)
+        }
+        LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(sortedVariants, key = { _, v -> "sv_${v.sourceKey}_${v.vodId}" }) { _, variant ->
                 val vKey = "${variant.sourceKey}_${variant.vodId}"
                 val isCurrent = variant.sourceKey == selected.sourceKey && variant.vodId == selected.vodId
@@ -766,7 +772,12 @@ private fun LandscapeSourceListPanel(
             Text(progressText, color = p.textMuted, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
 
+        val colState = rememberLazyListState()
+        LaunchedEffect(selected.sourceKey, selected.vodId) {
+            colState.animateScrollToItem(0)
+        }
         LazyColumn(
+            state = colState,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
