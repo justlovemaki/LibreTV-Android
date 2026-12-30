@@ -247,7 +247,7 @@ fun VodScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "前往设置连接 LibreTV、网页推送、导入订阅或手动添加点播源",
+                            text = "前往设置通过网页推送、导入订阅/文件或手动添加点播源",
                             color = p.textMuted,
                             fontSize = 12.sp,
                         )

@@ -7,9 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -21,7 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.libretv.android.data.local.SettingsStore
@@ -43,64 +40,6 @@ internal object ClipboardHelper {
     fun writeText(context: Context, label: String, text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
-    }
-}
-
-@Composable
-internal fun ServerLoginDialog(
-    initialBaseUrl: String,
-    diagMessage: String,
-    serverVerified: Boolean,
-    serverBusy: Boolean,
-    onLogin: (baseUrl: String, password: String) -> Unit,
-    onCheckStatus: (baseUrl: String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val p = LocalGlassPalette.current
-    var urlInput by remember(initialBaseUrl) { mutableStateOf(initialBaseUrl) }
-    var pwdInput by remember { mutableStateOf("") }
-
-    GlassModalDialog(title = "连接 LibreTV 服务端", onDismiss = onDismiss) {
-        GlassTextField(
-            value = urlInput,
-            onValueChange = { urlInput = it },
-            placeholder = "服务端地址，如 https://xxx.vercel.app",
-            modifier = Modifier.fillMaxWidth(),
-        )
-        GlassTextField(
-            value = pwdInput,
-            onValueChange = { pwdInput = it },
-            placeholder = "访问密码（仅用于换取会话 Token）",
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Text(diagMessage, color = if (serverVerified) p.success else p.textMuted, fontSize = 12.sp)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            LiquidButton(
-                primary = true,
-                enabled = !serverBusy,
-                height = 40.dp,
-                onClick = {
-                    onLogin(urlInput, pwdInput)
-                    pwdInput = ""
-                },
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(16.dp))
-                Text(if (serverBusy) "连接中..." else "登录并同步", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-            }
-            LiquidButton(
-                enabled = !serverBusy,
-                height = 40.dp,
-                modifier = Modifier.widthIn(min = 80.dp),
-                onClick = { onCheckStatus(urlInput) },
-            ) {
-                Text("检测", fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
-            }
-        }
     }
 }
 

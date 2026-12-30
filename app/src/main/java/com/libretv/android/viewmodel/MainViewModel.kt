@@ -19,7 +19,6 @@ import com.libretv.android.data.model.RecommendItem
 import com.libretv.android.data.model.SearchResultItem
 import com.libretv.android.data.model.ServerConnectionConfig
 import com.libretv.android.data.model.SourceConfig
-import com.libretv.android.data.model.SubscriptionRef
 import com.libretv.android.data.model.VideoDetail
 import com.libretv.android.data.model.VodGroup
 import com.libretv.android.data.model.VodSourceHealthOutcome
@@ -61,16 +60,8 @@ data class ActivePlayback(
 
 data class MainUiState(
     val currentTab: MainDestination = MainDestination.HOME,
-    // Server status
+    // App preferences
     val serverConfig: ServerConnectionConfig = ServerConnectionConfig(),
-    val serverVerified: Boolean = false,
-    val serverTokenAuthEnabled: Boolean = false,
-    val serverVersion: String = "",
-    val serverDiagMessage: String = "未连接 LibreTV 服务端（可直接本地添加 IPTV / 点播源独立使用）",
-    val serverBusy: Boolean = false,
-    val serverDefaultVodSources: List<SourceConfig> = emptyList(),
-    val serverDefaultLiveSources: List<LiveSourceConfig> = emptyList(),
-    val serverDefaultSubscriptions: List<SubscriptionRef> = emptyList(),
 
     // Home Recommendations
     val recommendSource: String = "hot-list", // "hot-list" | "douban" | "bangumi"
@@ -128,7 +119,7 @@ data class MainUiState(
     val playback: ActivePlayback? = null,
     val showCastDialog: Boolean = false,
     val hasTabBackStack: Boolean = false,
-    val settingsSectionKey: String = "SERVER",
+    val settingsSectionKey: String = "VOD",
     val toastMessage: String? = null,
 )
 
@@ -164,18 +155,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         configSync = configSync,
         apiClient = apiClient,
         hooks = object : LanConfigController.Hooks {
-            override fun getServerVerified(): Boolean = _uiState.value.serverVerified
-            override fun getServerVersion(): String = _uiState.value.serverVersion
-            override fun getServerDiagMessage(): String = _uiState.value.serverDiagMessage
             override fun getRecommendSource(): String = _uiState.value.recommendSource
             override fun getAllVodSources(): List<SourceConfig> = allVodSources.value
             override fun getAllLiveSources(): List<LiveSourceConfig> = allLiveSources.value
-            override fun getServerDefaultSubscriptions(): List<SubscriptionRef> = _uiState.value.serverDefaultSubscriptions
-            override suspend fun loginServerBlocking(baseUrl: String, password: String): Result<String> =
-                this@MainViewModel.loginServerBlocking(baseUrl, password)
-            override fun disconnectServer() {
-                viewModelScope.launch { logoutServer() }
-            }
             override fun onRecommendSourceUpdated(newSource: String) {
                 viewModelScope.launch {
                     _uiState.update { it.copy(recommendSource = newSource) }
@@ -231,43 +213,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val searchHistory: StateFlow<List<String>> = store.searchHistoryFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val allVodSources: StateFlow<List<SourceConfig>> = combine(
-        _uiState.map { it.serverDefaultVodSources }.distinctUntilChanged(),
-        customVodSources,
-    ) { serverList, custom ->
-        val seen = LinkedHashSet<String>()
-        buildList {
-            serverList.forEach { s ->
-                val norm = s.url.trimEnd('/')
-                if (norm.isNotEmpty() && seen.add(norm)) add(s.copy(origin = "server"))
-            }
-            custom.forEach { s ->
-                val norm = s.url.trimEnd('/')
-                if (norm.isNotEmpty() && seen.add(norm)) add(s)
+    val allVodSources: StateFlow<List<SourceConfig>> = customVodSources
+        .map { custom ->
+            val seen = LinkedHashSet<String>()
+            buildList {
+                custom.forEach { s ->
+                    val norm = s.url.trimEnd('/')
+                    if (norm.isNotEmpty() && seen.add(norm)) add(s)
+                }
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val allLiveSources: StateFlow<List<LiveSourceConfig>> = combine(
-        _uiState.map { it.serverDefaultLiveSources }.distinctUntilChanged(),
-        customLiveSources,
-    ) { serverList, custom ->
-        val seen = LinkedHashSet<String>()
-        buildList {
-            serverList.forEach { s ->
-                val norm = s.url.trim()
-                if (norm.isNotEmpty() && seen.add(norm)) add(s.copy(origin = "server"))
-            }
-            custom.forEach { s ->
-                val norm = s.url.trim()
-                if (norm.isNotEmpty() && seen.add(norm)) add(s)
-            }
-            SettingsStore.BUILTIN_DEFAULT_LIVE_SOURCES.forEach { s ->
-                val norm = s.url.trim()
-                if (norm.isNotEmpty() && seen.add(norm)) add(s)
+    val allLiveSources: StateFlow<List<LiveSourceConfig>> = customLiveSources
+        .map { custom ->
+            val seen = LinkedHashSet<String>()
+            buildList {
+                custom.forEach { s ->
+                    val norm = s.url.trim()
+                    if (norm.isNotEmpty() && seen.add(norm)) add(s)
+                }
+                SettingsStore.BUILTIN_DEFAULT_LIVE_SOURCES.forEach { s ->
+                    val norm = s.url.trim()
+                    if (norm.isNotEmpty() && seen.add(norm)) add(s)
+                }
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, SettingsStore.BUILTIN_DEFAULT_LIVE_SOURCES)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsStore.BUILTIN_DEFAULT_LIVE_SOURCES)
 
     /** 后台线程过滤 IPTV 频道，避免万级频道列表在按键搜索时阻塞主线程 */
     val filteredChannels: StateFlow<List<LiveChannel>> = combine(
@@ -329,9 +301,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (!initialLoaded) {
                     initialLoaded = true
-                    if (cfg.baseUrl.isNotBlank()) {
-                        checkServerStatus(silent = true)
-                    }
                     loadRecommendations()
                 }
             }
@@ -452,14 +421,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resolveImageCandidates(pic: String?): List<String> {
         val st = _uiState.value
-        return apiClient.buildImageCandidates(pic, st.serverConfig, st.serverVerified)
+        return apiClient.buildImageCandidates(pic, st.serverConfig, false)
     }
 
     fun resolveImageUrl(pic: String?): String {
         return resolveImageCandidates(pic).firstOrNull().orEmpty()
     }
 
-    // ==================== Server Connection ====================
+    // ==================== App Preferences & Direct Push ====================
 
     fun updateServerPreferences(transform: (ServerConnectionConfig) -> ServerConnectionConfig) {
         val next = transform(_uiState.value.serverConfig)
@@ -467,162 +436,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { store.saveServerConfig(next) }
     }
 
-    fun checkServerStatus(baseUrlOverride: String? = null, silent: Boolean = false) {
-        val base = (baseUrlOverride ?: _uiState.value.serverConfig.baseUrl).trim().trimEnd('/')
-        if (base.isBlank()) {
-            _uiState.update {
-                it.copy(
-                    serverVerified = false,
-                    serverDiagMessage = "请先填写 LibreTV 服务端地址",
-                )
-            }
-            return
-        }
-        val nextCfg = _uiState.value.serverConfig.copy(baseUrl = base)
-        viewModelScope.launch {
-            store.saveServerConfig(nextCfg)
-            _uiState.update { it.copy(serverConfig = nextCfg, serverBusy = !silent) }
-            apiClient.getStatus(nextCfg).onSuccess { status ->
-                val diag = when {
-                    !status.passwordRequired -> "服务端已连通，但未设置 PASSWORD 环境变量"
-                    !status.tokenAuthEnabled -> "已连通 LibreTV v${status.version}，但未开启跨端 Token 鉴权（请检查服务端 ALLOW_TOKEN_AUTH 环境变量）"
-                    status.verified -> "已连接 LibreTV v${status.version}（同步 ${status.defaultLiveSources.size} 个直播源，${status.defaultSources.size} 个点播源）"
-                    else -> "已连通 LibreTV v${status.version}，请输入密码点击登录"
-                }
-                _uiState.update {
-                    it.copy(
-                        serverBusy = false,
-                        serverVerified = status.verified,
-                        serverTokenAuthEnabled = status.tokenAuthEnabled,
-                        serverVersion = status.version,
-                        serverDefaultVodSources = status.defaultSources.mapIndexed { idx, s ->
-                            s.copy(key = s.key.ifBlank { "srv_vod_$idx" }, origin = "server")
-                        },
-                        serverDefaultLiveSources = status.defaultLiveSources.mapIndexed { idx, s ->
-                            s.copy(key = s.key.ifBlank { "srv_live_$idx" }, origin = "server")
-                        },
-                        serverDefaultSubscriptions = status.defaultSubscriptions,
-                        serverDiagMessage = diag,
-                    )
-                }
-                if (status.verified && !silent) {
-                    loadRecommendations()
-                }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        serverBusy = false,
-                        serverVerified = false,
-                        serverDiagMessage = "连接失败：${err.message ?: "请检查地址与网络"}",
-                    )
-                }
-            }
-        }
-    }
-
-    fun loginServer(baseUrl: String, password: String) {
-        val cleanBase = baseUrl.trim().trimEnd('/')
-        if (cleanBase.isBlank() || password.isBlank()) {
-            _uiState.update { it.copy(serverDiagMessage = "请填写服务端地址和访问密码") }
-            return
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(serverBusy = true, serverDiagMessage = "正在登录 LibreTV...") }
-            apiClient.login(cleanBase, password).onSuccess { resp ->
-                if (!resp.success || resp.token.isNullOrBlank()) {
-                    _uiState.update {
-                        it.copy(
-                            serverBusy = false,
-                            serverDiagMessage = resp.error ?: "服务端未返回 Token，请确认服务端允许跨端鉴权",
-                        )
-                    }
-                    return@onSuccess
-                }
-                val updated = _uiState.value.serverConfig.copy(
-                    baseUrl = cleanBase,
-                    token = resp.token,
-                    expiresAt = resp.expiresAt ?: 0L,
-                )
-                store.saveServerConfig(updated)
-                _uiState.update { it.copy(serverConfig = updated) }
-                checkServerStatus(baseUrlOverride = cleanBase, silent = false)
-                showToast("LibreTV 登录并同步成功")
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(serverBusy = false, serverDiagMessage = "登录失败：${err.message}")
-                }
-            }
-        }
-    }
-
-    suspend fun loginServerBlocking(baseUrl: String, password: String): Result<String> {
-        val cleanBase = baseUrl.trim().trimEnd('/')
-        if (cleanBase.isBlank()) return Result.failure(IllegalArgumentException("请填写 LibreTV 服务端地址"))
-        _uiState.update { it.copy(serverBusy = true, serverDiagMessage = "正在连接 LibreTV...") }
-
-        if (password.isNotBlank()) {
-            val loginRes = apiClient.login(cleanBase, password)
-            if (loginRes.isFailure) {
-                val msg = "登录失败：${loginRes.exceptionOrNull()?.message}"
-                _uiState.update { it.copy(serverBusy = false, serverDiagMessage = msg) }
-                return Result.failure(IllegalStateException(msg))
-            }
-            val resp = loginRes.getOrThrow()
-            if (!resp.success || resp.token.isNullOrBlank()) {
-                val msg = resp.error ?: "服务端未返回 Token，请确认服务端已开启 ALLOW_TOKEN_AUTH"
-                _uiState.update { it.copy(serverBusy = false, serverDiagMessage = msg) }
-                return Result.failure(IllegalStateException(msg))
-            }
-            val updated = _uiState.value.serverConfig.copy(
-                baseUrl = cleanBase,
-                token = resp.token,
-                expiresAt = resp.expiresAt ?: 0L,
-            )
-            store.saveServerConfig(updated)
-            _uiState.update { it.copy(serverConfig = updated) }
-        } else {
-            val updated = _uiState.value.serverConfig.copy(baseUrl = cleanBase)
-            store.saveServerConfig(updated)
-            _uiState.update { it.copy(serverConfig = updated) }
-        }
-
-        val stCfg = _uiState.value.serverConfig
-        return apiClient.getStatus(stCfg).mapCatching { status ->
-            val diag = when {
-                !status.passwordRequired -> "服务端已连通，但未设置 PASSWORD 环境变量"
-                !status.tokenAuthEnabled -> "已连通 LibreTV v${status.version}，但未开启跨端 Token 鉴权"
-                status.verified -> "已连接 LibreTV v${status.version}（同步 ${status.defaultLiveSources.size} 个直播源，${status.defaultSources.size} 个点播源）"
-                else -> "已连通 LibreTV v${status.version}，请输入密码登录"
-            }
-            _uiState.update {
-                it.copy(
-                    serverBusy = false,
-                    serverVerified = status.verified,
-                    serverTokenAuthEnabled = status.tokenAuthEnabled,
-                    serverVersion = status.version,
-                    serverDefaultVodSources = status.defaultSources.mapIndexed { idx, s ->
-                        s.copy(key = s.key.ifBlank { "srv_vod_$idx" }, origin = "server")
-                    },
-                    serverDefaultLiveSources = status.defaultLiveSources.mapIndexed { idx, s ->
-                        s.copy(key = s.key.ifBlank { "srv_live_$idx" }, origin = "server")
-                    },
-                    serverDefaultSubscriptions = status.defaultSubscriptions,
-                    serverDiagMessage = diag,
-                )
-            }
-            if (status.verified) loadRecommendations()
-            diag
-        }.onFailure { err ->
-            _uiState.update {
-                it.copy(serverBusy = false, serverVerified = false, serverDiagMessage = "连接失败：${err.message}")
-            }
-        }
-    }
-
     /** 网页端推送直链到设备立即播放（支持 HLS / MP4 / RTSP / RTMP） */
     fun playPushedDirectUrl(rawUrl: String, title: String) {
         val st = _uiState.value
-        val candidates = apiClient.buildLivePlayCandidates(rawUrl, st.serverConfig, st.serverVerified)
+        val candidates = apiClient.buildLivePlayCandidates(rawUrl, st.serverConfig, false)
         val first = candidates.firstOrNull() ?: (rawUrl to "直连")
         val pushedChannel = LiveChannel(
             id = "web_push_${System.currentTimeMillis()}",
@@ -649,25 +466,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         playbackEngine.load(playableUrl = first.first, isLive = true, startPositionMs = 0L, forceReload = true)
-    }
-
-    fun logoutServer() {
-        viewModelScope.launch {
-            val cleared = _uiState.value.serverConfig.copy(token = "", expiresAt = 0L)
-            store.saveServerConfig(cleared)
-            _uiState.update {
-                it.copy(
-                    serverConfig = cleared,
-                    serverVerified = false,
-                    serverVersion = "",
-                    serverDefaultVodSources = emptyList(),
-                    serverDefaultLiveSources = emptyList(),
-                    serverDefaultSubscriptions = emptyList(),
-                    serverDiagMessage = "已断开服务端登录，当前为客户端独立模式",
-                )
-            }
-            showToast("已断开服务端连接")
-        }
     }
 
     // ==================== Home Recommendations ====================
@@ -708,7 +506,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 "douban" -> {
                     apiClient.getDoubanRecommend(
                         config = st.serverConfig,
-                        serverVerified = st.serverVerified,
+                        serverVerified = false,
                         type = st.doubanType,
                         tag = st.doubanTag,
                         pageStart = 0,
@@ -726,7 +524,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 "bangumi" -> {
-                    apiClient.getBangumiCalendar(st.serverConfig, st.serverVerified)
+                    apiClient.getBangumiCalendar(st.serverConfig, false)
                         .onSuccess { days ->
                             val items = days.find { it.weekday == st.bangumiWeekday }?.items
                                 ?: days.firstOrNull()?.items.orEmpty()
@@ -739,7 +537,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                 }
                 else -> {
-                    apiClient.getHotList(st.serverConfig, st.serverVerified, st.hotListId)
+                    apiClient.getHotList(st.serverConfig, false, st.hotListId)
                         .onSuccess { items ->
                             _uiState.update { it.copy(recommendLoading = false, recommendItems = items) }
                         }
@@ -760,7 +558,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(recommendLoadingMore = true) }
             apiClient.getDoubanRecommend(
                 config = st.serverConfig,
-                serverVerified = st.serverVerified,
+                serverVerified = false,
                 type = st.doubanType,
                 tag = st.doubanTag,
                 pageStart = nextStart,
@@ -824,7 +622,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             apiClient.loadLivePlaylist(
                 url = source.url,
                 config = st.serverConfig,
-                serverVerified = st.serverVerified,
+                serverVerified = false,
                 force = force,
                 localFileReader = { store.readLocalM3uFile(it) },
             ).onSuccess { playlist ->
@@ -874,7 +672,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             setPlayerFullscreen(true)
             return
         }
-        val candidates = apiClient.buildLivePlayCandidates(channel.url, st.serverConfig, st.serverVerified)
+        val candidates = apiClient.buildLivePlayCandidates(channel.url, st.serverConfig, false)
         val first = candidates.firstOrNull() ?: (channel.url to "直连")
         _uiState.update {
             it.copy(
@@ -918,7 +716,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .filter { it.isNotEmpty() && it != primaryKey }
             .distinct()
         viewModelScope.launch {
-            apiClient.getLiveEpg(epgUrl, primaryKey, aliases, st.serverConfig, st.serverVerified)
+            apiClient.getLiveEpg(epgUrl, primaryKey, aliases, st.serverConfig, false)
                 .onSuccess { epg ->
                     if (_uiState.value.currentChannel?.url == channel.url) {
                         _uiState.update { it.copy(currentEpg = epg) }
@@ -944,7 +742,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         probeJob = viewModelScope.launch {
             var count = 0
-            apiClient.probeLiveUrls(urls, st.serverConfig, st.serverVerified)
+            apiClient.probeLiveUrls(urls, st.serverConfig, false)
                 .catch { err ->
                     _uiState.update { it.copy(isProbing = false, probeProgressText = "测活失败：${err.message}") }
                 }
@@ -1160,7 +958,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val acc = mutableListOf<SearchResultItem>()
             var responded = 0
 
-            apiClient.searchVodStream(kw, enabledSources, st.serverConfig, st.serverVerified)
+            apiClient.searchVodStream(kw, enabledSources, st.serverConfig, false)
                 .catch { err ->
                     _uiState.update {
                         it.copy(vodSearching = false, vodSearchStatus = "搜索失败：${err.message}")
@@ -1301,7 +1099,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
-            apiClient.getVodDetail(item.vodId, source, st.serverConfig, st.serverVerified)
+            apiClient.getVodDetail(item.vodId, source, st.serverConfig, false)
                 .onSuccess { detail ->
                     onDetailReady(detail)
                 }
@@ -1331,7 +1129,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val found = LinkedHashMap<String, SearchResultItem>()
             found["${anchor.sourceKey}_${anchor.vodId}"] = anchor
 
-            apiClient.searchVodStream(anchor.name, enabledSources, st.serverConfig, st.serverVerified)
+            apiClient.searchVodStream(anchor.name, enabledSources, st.serverConfig, false)
                 .catch { /* 后台补源静默忽略错误 */ }
                 .collect { chunk ->
                     var addedNew = false
@@ -1424,7 +1222,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 allVodSources = allVodSources.value,
                 episodeIndex = targetEpisode,
                 config = st.serverConfig,
-                serverVerified = st.serverVerified,
+                serverVerified = false,
                 preloadedDetails = preloaded,
                 forceRefresh = forceRefresh,
             ).catch { err ->
@@ -1608,7 +1406,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (index !in eps.indices) return
         val ep = eps[index]
         val title = detail.videoInfo.title ?: st.selectedVodItem?.name ?: "影视点播"
-        val candidates = apiClient.buildVodPlayCandidates(ep.url, st.serverConfig, st.serverVerified)
+        val candidates = apiClient.buildVodPlayCandidates(ep.url, st.serverConfig, false)
         val first = candidates.firstOrNull() ?: (ep.url to "直连")
 
         val item = st.selectedVodItem
@@ -2036,7 +1834,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val st = _uiState.value
         viewModelScope.launch {
             showToast("正在导入订阅...")
-            apiClient.importSubscription(u, st.serverConfig, st.serverVerified)
+            apiClient.importSubscription(u, st.serverConfig, false)
                 .onSuccess { bundle ->
                     val summary = configSync.mergeBundle(bundle, st.serverConfig, defaultOrigin = "subscription")
                     showToast(summary.toUserMessage())

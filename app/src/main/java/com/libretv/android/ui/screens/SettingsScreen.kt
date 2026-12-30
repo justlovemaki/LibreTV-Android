@@ -33,8 +33,6 @@ import com.libretv.android.data.model.LiveSourceConfig
 import com.libretv.android.data.model.SourceConfig
 import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.screens.settings.LiveSourceEditorDialog
-import com.libretv.android.ui.screens.settings.ServerLoginDialog
-import com.libretv.android.ui.screens.settings.ServerStatusHeroCard
 import com.libretv.android.ui.screens.settings.SettingsSection
 import com.libretv.android.ui.screens.settings.SettingsSectionContent
 import com.libretv.android.ui.screens.settings.VodSourceEditorDialog
@@ -53,9 +51,8 @@ fun SettingsScreen(
     val p = LocalGlassPalette.current
 
     val activeSection = remember(state.settingsSectionKey) {
-        SettingsSection.entries.find { it.name == state.settingsSectionKey } ?: SettingsSection.SERVER
+        SettingsSection.entries.find { it.name == state.settingsSectionKey } ?: SettingsSection.VOD
     }
-    var showServerDialog by remember { mutableStateOf(false) }
     var showAddLiveDialog by remember { mutableStateOf(false) }
     var editingLiveSource by remember { mutableStateOf<LiveSourceConfig?>(null) }
     var showAddVodDialog by remember { mutableStateOf(false) }
@@ -134,17 +131,15 @@ fun SettingsScreen(
                 SettingsSectionContent(
                     section = activeSection,
                     vm = vm,
-                    onOpenServerDialog = { showServerDialog = true },
                     onOpenAddLive = { showAddLiveDialog = true },
                     onOpenEditLive = { editingLiveSource = it },
                     onOpenAddVod = { showAddVodDialog = true },
                     onOpenEditVod = { editingVodSource = it },
-                    showServerHeroInside = true,
                 )
             }
         }
     } else {
-        // 手机竖屏专属：顶部服务端状态卡片 + 完整 5 分组横滑标签（含服务端策略开关，竖屏不再遗漏！）
+        // 手机竖屏专属：极简标题 + 高频优先 6 分组横滑标签 + 液态玻璃内容卡
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -153,13 +148,10 @@ fun SettingsScreen(
                 top = 10.dp,
                 bottom = bottomPadding.calculateBottomPadding() + 26.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
                 Text("设置", color = p.textPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-            }
-            item {
-                ServerStatusHeroCard(vm = vm, onOpenDialog = { showServerDialog = true })
             }
             item {
                 LazyRow(
@@ -185,29 +177,15 @@ fun SettingsScreen(
                     SettingsSectionContent(
                         section = activeSection,
                         vm = vm,
-                        onOpenServerDialog = { showServerDialog = true },
                         onOpenAddLive = { showAddLiveDialog = true },
                         onOpenEditLive = { editingLiveSource = it },
                         onOpenAddVod = { showAddVodDialog = true },
                         onOpenEditVod = { editingVodSource = it },
-                        showServerHeroInside = false,
                         embedScroll = false,
                     )
                 }
             }
         }
-    }
-
-    if (showServerDialog) {
-        ServerLoginDialog(
-            initialBaseUrl = state.serverConfig.baseUrl,
-            diagMessage = state.serverDiagMessage,
-            serverVerified = state.serverVerified,
-            serverBusy = state.serverBusy,
-            onLogin = { url, pwd -> vm.loginServer(url, pwd) },
-            onCheckStatus = { url -> vm.checkServerStatus(url) },
-            onDismiss = { showServerDialog = false },
-        )
     }
 
     if (showAddLiveDialog || editingLiveSource != null) {

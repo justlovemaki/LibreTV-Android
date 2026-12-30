@@ -493,15 +493,8 @@ internal fun RecommendErrorCard(vm: MainViewModel, state: MainUiState) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(state.recommendError ?: "加载失败", color = p.textSecondary, fontSize = 13.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                LiquidButton(primary = true, compact = true, onClick = { vm.loadRecommendations() }) {
-                    Text("重试", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                }
-                if (!state.serverVerified) {
-                    LiquidButton(compact = true, onClick = { vm.openSettingsSection("SERVER") }) {
-                        Text("连接服务端", fontSize = 12.5.sp)
-                    }
-                }
+            LiquidButton(primary = true, compact = true, onClick = { vm.loadRecommendations() }) {
+                Text("重试", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }

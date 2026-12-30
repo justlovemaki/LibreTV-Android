@@ -202,64 +202,14 @@
     </header>
 
     <nav class="tabs" id="tabBar">
-      <button class="tab-btn active" data-tab="server">服务端</button>
-      <button class="tab-btn" data-tab="import">订阅与同步</button>
+      <button class="tab-btn active" data-tab="vod">点播源 (<span id="vodCount">0</span>)</button>
       <button class="tab-btn" data-tab="live">直播源 (<span id="liveCount">0</span>)</button>
-      <button class="tab-btn" data-tab="vod">点播源 (<span id="vodCount">0</span>)</button>
+      <button class="tab-btn" data-tab="import">导入与备份</button>
       <button class="tab-btn" data-tab="prefs">外观与偏好</button>
       <button class="tab-btn" data-tab="push">快捷推送与记录</button>
     </nav>
 
-    <!-- 1. 服务端 -->
-    <section class="panel active" id="panel-server">
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">LibreTV 服务端</h2>
-            <p class="card-desc" id="serverDiagText">可 100% 脱离服务端独立运行；连接后支持同步云端源与代理回退。</p>
-          </div>
-          <span class="badge" id="serverStatusBadge">未连接</span>
-        </div>
-
-        <div class="grid-2">
-          <div class="field">
-            <label for="srvBaseUrl">服务端地址（URL）</label>
-            <input class="input" id="srvBaseUrl" placeholder="https://your-libretv.vercel.app" />
-          </div>
-          <div class="field">
-            <label for="srvPassword">访问密码（如需鉴权）</label>
-            <input class="input" id="srvPassword" type="password" placeholder="输入服务端 PASSWORD（无密码可留空）" />
-          </div>
-        </div>
-
-        <div class="btn-row" style="margin-bottom:16px;">
-          <button class="btn btn-primary" onclick="loginServer()">连接并登录验证</button>
-          <button class="btn btn-danger" onclick="disconnectServer()">断开服务端连接</button>
-        </div>
-
-        <div class="switch-row">
-          <div>
-            <div class="s-title">优先服务端分片级测活</div>
-            <div class="s-sub">开启后 IPTV 测活走服务端 /api/live/probe，关闭则本机并发直测</div>
-          </div>
-          <label class="toggle"><input type="checkbox" id="prefUseServerProbe" /><span></span></label>
-        </div>
-
-        <div class="switch-row">
-          <div>
-            <div class="s-title">点播优先走服务端代理</div>
-            <div class="s-sub">关闭时默认本机直连播放，直连报错再自动回退代理</div>
-          </div>
-          <label class="toggle"><input type="checkbox" id="prefUseServerVodProxy" /><span></span></label>
-        </div>
-
-        <div class="btn-row" style="margin-top:12px;">
-          <button class="btn btn-primary" onclick="savePrefs()">保存服务端策略开关</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- 2. 订阅与同步 -->
+    <!-- 1. 导入与备份 -->
     <section class="panel" id="panel-import">
       <div class="card">
         <div class="card-header">
@@ -286,10 +236,6 @@
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <input class="input" id="subUrlInput" style="flex:1 1 260px;" placeholder="https://example.com/sources.json" />
           <button class="btn btn-primary" onclick="importSubscription()">一键推送导入</button>
-        </div>
-        <div id="serverSubsWrap" style="margin-top:12px;display:none;">
-          <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">服务端预置订阅（点击一键导入）：</div>
-          <div class="btn-row" id="serverSubsList"></div>
         </div>
       </div>
 
@@ -344,7 +290,7 @@
     </section>
 
     <!-- 4. 点播源 -->
-    <section class="panel" id="panel-vod">
+    <section class="panel active" id="panel-vod">
       <div class="card">
         <div class="card-header">
           <div>
@@ -579,36 +525,11 @@
         document.getElementById('prefRecommendSource').value = sc.recommendSource || 'hot-list';
         document.getElementById('prefCustomEpgUrl').value = sc.customEpgUrl || '';
         document.getElementById('prefFallbackProxyUrl').value = sc.fallbackProxyUrl || '';
-        document.getElementById('prefUseServerProbe').checked = !!sc.useServerProbe;
-        document.getElementById('prefUseServerVodProxy').checked = !!sc.useServerVodProxy;
-        document.getElementById('srvBaseUrl').value = sc.baseUrl || '';
-
-        document.getElementById('serverDiagText').textContent = dev.serverDiagMessage || '';
-        const srvBadge = document.getElementById('serverStatusBadge');
-        if (dev.serverVerified) {
-          srvBadge.className = 'badge ok';
-          srvBadge.innerHTML = `<span class="dot"></span>已连接 ${esc(dev.serverVersion || '')}`;
-        } else {
-          srvBadge.className = 'badge warn';
-          srvBadge.innerHTML = '<span class="dot"></span>独立模式';
-        }
 
         state.vodSources = (data.vodSources || []).map(s => Object.assign({}, s));
         state.liveSources = (data.liveSources || []).map(s => Object.assign({}, s));
         state.watchHistory = data.watchHistory || [];
         state.favoriteChannels = data.favoriteChannels || [];
-
-        // 服务端预置订阅
-        const subs = data.serverDefaultSubscriptions || [];
-        const subsWrap = document.getElementById('serverSubsWrap');
-        if (subs.length > 0) {
-          subsWrap.style.display = 'block';
-          document.getElementById('serverSubsList').innerHTML = subs.map(s =>
-            `<button class="btn btn-sm" onclick="importSubscription('${esc(s.url)}')">${esc(s.name || s.url)}</button>`
-          ).join('');
-        } else {
-          subsWrap.style.display = 'none';
-        }
 
         renderVodList();
         renderLiveList();
@@ -631,32 +552,9 @@
           recommendSource: document.getElementById('prefRecommendSource').value,
           customEpgUrl: document.getElementById('prefCustomEpgUrl').value.trim(),
           fallbackProxyUrl: document.getElementById('prefFallbackProxyUrl').value.trim(),
-          useServerProbe: document.getElementById('prefUseServerProbe').checked,
-          useServerVodProxy: document.getElementById('prefUseServerVodProxy').checked,
         };
         const res = await api('/api/prefs', { method: 'POST', body: JSON.stringify(payload) });
         showToast(res.message || '已保存并实时生效');
-      } catch (err) { showToast(err.message, true); }
-    }
-
-    async function loginServer() {
-      try {
-        const baseUrl = document.getElementById('srvBaseUrl').value.trim();
-        const password = document.getElementById('srvPassword').value;
-        if (!baseUrl) return showToast('请先填写服务端地址', true);
-        showToast('正在连接验证...');
-        const res = await api('/api/server/login', { method: 'POST', body: JSON.stringify({ baseUrl, password }) });
-        document.getElementById('srvPassword').value = '';
-        showToast(res.message || '连接成功');
-        await loadConfig(false);
-      } catch (err) { showToast(err.message, true); }
-    }
-
-    async function disconnectServer() {
-      try {
-        const res = await api('/api/server/disconnect', { method: 'POST', body: '{}' });
-        showToast(res.message || '已断开连接');
-        await loadConfig(false);
       } catch (err) { showToast(err.message, true); }
     }
 

@@ -21,16 +21,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
@@ -72,101 +65,28 @@ import com.libretv.android.data.local.SettingsStore
 import com.libretv.android.data.model.LiveSourceConfig
 import com.libretv.android.data.model.SourceConfig
 import com.libretv.android.ui.theme.GlassIconButton
-import com.libretv.android.ui.theme.GlassPillTab
 import com.libretv.android.ui.theme.GlassTextField
 import com.libretv.android.ui.theme.LiquidButton
-import com.libretv.android.ui.theme.LiquidGlassBox
 import com.libretv.android.ui.theme.LocalGlassPalette
 import com.libretv.android.viewmodel.MainViewModel
 
 enum class SettingsSection(val title: String, val icon: ImageVector) {
-    SERVER("服务端", Icons.Rounded.CloudDone),
-    WEB_PUSH("网页推送", Icons.Rounded.QrCode2),
-    DOWNLOADS("下载管理", Icons.Rounded.DownloadForOffline),
-    SUBS("订阅与同步", Icons.Rounded.Download),
-    LIVE("直播源", Icons.Rounded.LiveTv),
     VOD("点播源", Icons.Rounded.Movie),
+    LIVE("直播源", Icons.Rounded.LiveTv),
+    DOWNLOADS("下载管理", Icons.Rounded.DownloadForOffline),
+    WEB_PUSH("网页推送", Icons.Rounded.QrCode2),
+    SUBS("导入与备份", Icons.Rounded.Download),
     PREFS("外观与偏好", Icons.Rounded.Tune),
-}
-
-@Composable
-internal fun ServerStatusHeroCard(
-    vm: MainViewModel,
-    onOpenDialog: () -> Unit,
-) {
-    val state by vm.uiState.collectAsState()
-    val p = LocalGlassPalette.current
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        LiquidGlassBox(
-            modifier = Modifier.weight(1f),
-            shape = RoundedCornerShape(22.dp),
-            onClick = onOpenDialog,
-            contentPadding = PaddingValues(16.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(if (state.serverVerified) p.success.copy(alpha = 0.18f) else p.glassSurface),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        if (state.serverVerified) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
-                        contentDescription = null,
-                        tint = if (state.serverVerified) p.success else p.textMuted,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = if (state.serverVerified) "LibreTV ${state.serverVersion.ifBlank { "已连接" }}" else "连接 LibreTV 服务端",
-                        color = p.textPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = state.serverConfig.baseUrl.ifBlank { "未配置 · 点击登录同步云端源与可选代理回退" },
-                        color = p.textMuted,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = p.textMuted)
-            }
-        }
-        if (state.serverVerified) {
-            GlassIconButton(
-                size = 44.dp,
-                subtle = true,
-                onClick = { vm.logoutServer() },
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "断开", tint = p.danger, modifier = Modifier.size(19.dp))
-            }
-        }
-    }
 }
 
 @Composable
 internal fun SettingsSectionContent(
     section: SettingsSection,
     vm: MainViewModel,
-    onOpenServerDialog: () -> Unit,
     onOpenAddLive: () -> Unit,
     onOpenEditLive: (LiveSourceConfig) -> Unit,
     onOpenAddVod: () -> Unit,
     onOpenEditVod: (SourceConfig) -> Unit,
-    showServerHeroInside: Boolean = true,
     embedScroll: Boolean = true,
 ) {
     val state by vm.uiState.collectAsState()
@@ -224,33 +144,6 @@ internal fun SettingsSectionContent(
     val contentBlock: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (section) {
-                SettingsSection.SERVER -> {
-                    if (showServerHeroInside) {
-                        ServerStatusHeroCard(vm = vm, onOpenDialog = onOpenServerDialog)
-                    }
-                    Text(
-                        "安卓端可 100% 脱离服务端独立运行；连接服务端后，直播与点播均默认直连，报错时自动回退代理并支持在播放器顶栏手动切换。",
-                        color = p.textMuted,
-                        fontSize = 12.sp,
-                    )
-                    Text(state.serverDiagMessage, color = if (state.serverVerified) p.success else p.textSecondary, fontSize = 12.sp)
-                    HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
-                    CleanSwitchRow(
-                        title = "优先服务端分片级测活",
-                        subtitle = "开启后测活走 /api/live/probe，默认走本机直测",
-                        checked = state.serverConfig.useServerProbe,
-                    ) { v ->
-                        vm.updateServerPreferences { it.copy(useServerProbe = v) }
-                    }
-                    CleanSwitchRow(
-                        title = "点播优先走服务端代理",
-                        subtitle = "关闭时默认直连播放，直连报错会自动回退代理",
-                        checked = state.serverConfig.useServerVodProxy,
-                    ) { v ->
-                        vm.updateServerPreferences { it.copy(useServerVodProxy = v) }
-                    }
-                }
-
                 SettingsSection.WEB_PUSH -> {
                     WebPushSettingsSection(vm = vm)
                 }
@@ -260,8 +153,8 @@ internal fun SettingsSectionContent(
                 }
 
                 SettingsSection.SUBS -> {
-                    Text("配置导入 / 导出（与 LibreTV 网页版完全互通）", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text("支持文件导入（LibreTV 导出 .json / TVBOX 配置 / 本地持久化 .m3u 列表），导入与导出对称保留源、收藏、历史与偏好。", color = p.textMuted, fontSize = 12.sp)
+                    Text("配置导入 / 备份（兼容 LibreTV / TVBOX）", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("支持导入导出 .json 配置与本地 .m3u 直播列表，完整保留片源、收藏、历史与偏好。", color = p.textMuted, fontSize = 12.sp)
                     // 对称 2×2 等宽玻璃操作网格，任意屏宽下左右边缘严丝合缝对齐
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
@@ -344,21 +237,6 @@ internal fun SettingsSectionContent(
                         primary = true,
                         onAction = { vm.importSubscription(subInput) },
                     )
-                    if (state.serverDefaultSubscriptions.isNotEmpty()) {
-                        Text("服务端预置订阅（点击一键导入）", color = p.textSecondary, fontSize = 12.sp)
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 7.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(state.serverDefaultSubscriptions) { sub ->
-                                GlassPillTab(
-                                    label = sub.name?.takeIf { it.isNotBlank() } ?: sub.url,
-                                    selected = false,
-                                    onClick = { vm.importSubscription(sub.url) },
-                                )
-                            }
-                        }
-                    }
                     HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
                     Text("默认 XMLTV EPG 地址（支持 .xml / .xml.gz 与频道名模糊匹配）", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     SettingInputActionRow(
@@ -509,7 +387,7 @@ internal fun SettingsSectionContent(
                     }
 
                     if (allVodSources.isEmpty()) {
-                        Text("暂无点播源，点击右上角「添加」或去「订阅与同步」批量导入。", color = p.textMuted, fontSize = 12.sp)
+                        Text("暂无点播源，点击右上角「添加」、去「网页推送」或「导入与备份」批量导入。", color = p.textMuted, fontSize = 12.sp)
                     } else {
                         allVodSources.forEach { src ->
                             val enabled = !disabledVodKeys.contains(src.key)
@@ -762,7 +640,6 @@ private fun CompactTagToggle(
 }
 
 private fun originLabel(origin: String): String = when (origin) {
-    "server" -> "服务端同步"
     "subscription" -> "订阅"
     "default" -> "内置默认"
     else -> "本地自定义"

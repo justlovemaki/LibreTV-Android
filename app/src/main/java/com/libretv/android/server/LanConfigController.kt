@@ -7,10 +7,7 @@ import android.os.Build
 import com.libretv.android.BuildConfig
 import com.libretv.android.data.local.SettingsStore
 import com.libretv.android.data.model.LiveSourceConfig
-import com.libretv.android.data.model.ServerConnectionConfig
 import com.libretv.android.data.model.SourceConfig
-import com.libretv.android.data.model.SubscriptionRef
-import com.libretv.android.data.model.WatchHistoryItem
 import com.libretv.android.data.remote.LibreTvApiClient
 import com.libretv.android.domain.ConfigSyncManager
 import com.libretv.android.domain.VodAggregator
@@ -66,15 +63,9 @@ class LanConfigController(
     private val hooks: Hooks,
 ) {
     interface Hooks {
-        fun getServerVerified(): Boolean
-        fun getServerVersion(): String
-        fun getServerDiagMessage(): String
         fun getRecommendSource(): String
         fun getAllVodSources(): List<SourceConfig>
         fun getAllLiveSources(): List<LiveSourceConfig>
-        fun getServerDefaultSubscriptions(): List<SubscriptionRef>
-        suspend fun loginServerBlocking(baseUrl: String, password: String): Result<String>
-        fun disconnectServer()
         fun onRecommendSourceUpdated(newSource: String)
         fun onLocalM3uImported(source: LiveSourceConfig, rawContent: String)
         fun onPushDirectPlay(url: String, title: String)
@@ -255,8 +246,6 @@ class LanConfigController(
             req.method == "GET" && req.path == "/api/config" -> handleGetConfig()
             req.method == "GET" && req.path == "/api/export" -> handleExportConfig()
             req.method == "POST" && req.path == "/api/prefs" -> handleUpdatePrefs(req.body)
-            req.method == "POST" && req.path == "/api/server/login" -> handleServerLogin(req.body)
-            req.method == "POST" && req.path == "/api/server/disconnect" -> handleServerDisconnect()
             req.method == "POST" && req.path == "/api/vod/save" -> handleSaveVodSources(req.body)
             req.method == "POST" && req.path == "/api/live/save" -> handleSaveLiveSources(req.body)
             req.method == "POST" && req.path == "/api/import/subscription" -> handleImportSubscription(req.body)
@@ -279,7 +268,6 @@ class LanConfigController(
         val history = store.watchHistoryFlow.first()
             .sortedByDescending { it.updatedAt }
             .distinctBy { VodAggregator.normalizeTitle(it.title) }
-        val defaultSubs = hooks.getServerDefaultSubscriptions()
 
         val root = buildJsonObject {
             put("ok", true)
@@ -287,15 +275,8 @@ class LanConfigController(
                 put("model", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
                 put("androidVersion", "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
                 put("appVersion", BuildConfig.VERSION_NAME)
-                put("serverVerified", hooks.getServerVerified())
-                put("serverVersion", hooks.getServerVersion())
-                put("serverDiagMessage", hooks.getServerDiagMessage())
             })
             put("serverConfig", buildJsonObject {
-                put("baseUrl", cfg.baseUrl)
-                put("hasToken", cfg.token.isNotBlank())
-                put("useServerProbe", cfg.useServerProbe)
-                put("useServerVodProxy", cfg.useServerVodProxy)
                 put("fallbackProxyUrl", cfg.fallbackProxyUrl)
                 put("filterAdult", cfg.filterAdult)
                 put("customEpgUrl", cfg.customEpgUrl)
@@ -343,14 +324,6 @@ class LanConfigController(
                     })
                 }
             })
-            put("serverDefaultSubscriptions", buildJsonArray {
-                defaultSubs.forEach { sub ->
-                    add(buildJsonObject {
-                        put("name", sub.name.orEmpty())
-                        put("url", sub.url)
-                    })
-                }
-            })
         }
         return LanHttpResponse.json(root.toString())
     }
@@ -378,8 +351,6 @@ class LanConfigController(
         val updated = cur.copy(
             darkTheme = obj.bool("darkTheme") ?: cur.darkTheme,
             filterAdult = obj.bool("filterAdult") ?: cur.filterAdult,
-            useServerProbe = obj.bool("useServerProbe") ?: cur.useServerProbe,
-            useServerVodProxy = obj.bool("useServerVodProxy") ?: cur.useServerVodProxy,
             fallbackProxyUrl = obj.str("fallbackProxyUrl")?.trim() ?: cur.fallbackProxyUrl,
             customEpgUrl = obj.str("customEpgUrl")?.trim() ?: cur.customEpgUrl,
             recommendSource = nextRec,
@@ -390,36 +361,6 @@ class LanConfigController(
         }
         recordActivity("已更新外观与播放偏好")
         return okJson("偏好设置已推送并实时生效")
-    }
-
-    private suspend fun handleServerLogin(body: String): LanHttpResponse {
-        val obj = parseObject(body) ?: return badRequest("无效 JSON 请求")
-        val baseUrl = obj.str("baseUrl")?.trim().orEmpty()
-        val password = obj.str("password").orEmpty()
-        if (baseUrl.isBlank()) return badRequest("请填写 LibreTV 服务端地址")
-        val res = hooks.loginServerBlocking(baseUrl, password)
-        return res.fold(
-            onSuccess = { msg ->
-                recordActivity("已连接服务端：$baseUrl")
-                okJson(msg)
-            },
-            onFailure = { err ->
-                LanHttpResponse.json(
-                    buildJsonObject {
-                        put("ok", false)
-                        put("error", err.message ?: "连接失败")
-                    }.toString(),
-                    400,
-                    "Bad Request",
-                )
-            },
-        )
-    }
-
-    private fun handleServerDisconnect(): LanHttpResponse {
-        hooks.disconnectServer()
-        recordActivity("已断开 LibreTV 服务端连接")
-        return okJson("已断开服务端连接")
     }
 
     private suspend fun handleSaveVodSources(body: String): LanHttpResponse {
@@ -502,7 +443,7 @@ class LanConfigController(
         val url = obj.str("url")?.trim().orEmpty()
         if (!url.startsWith("http", ignoreCase = true)) return badRequest("请输入有效的 http(s) 订阅链接")
         val cfg = store.serverConfigFlow.first()
-        val res = apiClient.importSubscription(url, cfg, hooks.getServerVerified())
+        val res = apiClient.importSubscription(url, cfg, false)
         return res.fold(
             onSuccess = { bundle ->
                 val summary = configSync.mergeBundle(bundle, cfg, defaultOrigin = "subscription")

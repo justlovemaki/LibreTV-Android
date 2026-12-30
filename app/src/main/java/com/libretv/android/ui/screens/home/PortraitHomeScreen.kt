@@ -25,7 +25,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
@@ -318,35 +317,12 @@ private fun PortraitHeroCarouselStage(
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = (-0.5).sp,
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            GlassIconButton(
+                size = 36.dp,
+                strong = true,
+                onClick = { vm.openVodSearch() },
             ) {
-                if (state.serverVerified) {
-                    LiquidGlassBox(
-                        modifier = Modifier.height(36.dp),
-                        shape = RoundedCornerShape(999.dp),
-                        strong = true,
-                        onClick = { vm.selectTab(MainDestination.SETTINGS) },
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.align(Alignment.Center),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(Icons.Rounded.CloudDone, contentDescription = null, tint = p.success, modifier = Modifier.size(14.dp))
-                            Text("云端已连", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-                        }
-                    }
-                }
-                GlassIconButton(
-                    size = 36.dp,
-                    strong = true,
-                    onClick = { vm.openVodSearch() },
-                ) {
-                    Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = Color.White, modifier = Modifier.size(18.dp))
-                }
+                Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = Color.White, modifier = Modifier.size(18.dp))
             }
         }
     }
