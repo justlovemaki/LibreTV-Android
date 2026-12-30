@@ -47,7 +47,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -339,9 +338,7 @@ private fun FloatingLiquidDock(
     val p = LocalGlassPalette.current
     val shape = RoundedCornerShape(999.dp)
     LiquidGlassBox(
-        modifier = modifier
-            .shadow(elevation = 16.dp, shape = shape, ambientColor = Color.Black, spotColor = Color.Black)
-            .fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = shape,
         strong = true,
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp),

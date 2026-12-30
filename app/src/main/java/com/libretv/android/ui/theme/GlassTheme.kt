@@ -1,5 +1,6 @@
 package com.libretv.android.ui.theme
 
+import android.graphics.BlurMaskFilter
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -54,13 +55,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -257,7 +267,39 @@ fun CinematicGlassCanvas(
 }
 
 /**
- * 液态磨砂玻璃容器：通透半透明表面 + 柔和悬浮投影（无硬边框），D-Pad 聚焦柔和抬升
+ * 半透明玻璃专用外投影修饰符：
+ * Android 原生 `Modifier.shadow()` 会在整个组件底层铺一整块阴影轮廓，透过半透明玻璃会产生内部脏色块；
+ * 本修饰符通过 `ClipOp.Difference` 严格裁除组件内部区域，只在形状外缘绘制柔和外阴影/微光。
+ */
+fun Modifier.glassOuterShadow(
+    shape: Shape,
+    blurRadius: Dp = 10.dp,
+    offsetY: Dp = 2.dp,
+    color: Color = Color(0x66000000),
+): Modifier = this.drawBehind {
+    if (blurRadius <= 0.dp || color.alpha <= 0.001f) return@drawBehind
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val path = Path().apply { addOutline(outline) }
+    val androidPath = path.asAndroidPath()
+    val blurPx = blurRadius.toPx().coerceAtLeast(1f)
+    val dyPx = offsetY.toPx()
+
+    clipPath(path, clipOp = ClipOp.Difference) {
+        drawIntoCanvas { canvas ->
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = color.toArgb()
+                maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+            }
+            canvas.nativeCanvas.save()
+            canvas.nativeCanvas.translate(0f, dyPx)
+            canvas.nativeCanvas.drawPath(androidPath, paint)
+            canvas.nativeCanvas.restore()
+        }
+    }
+}
+
+/**
+ * 液态磨砂玻璃容器：通透半透明表面 + 纯外缘悬浮投影（无硬边框、无内部阴影脏色块）
  */
 @Composable
 fun LiquidGlassBox(
@@ -282,32 +324,32 @@ fun LiquidGlassBox(
     )
 
     val fillColor = when {
-        selected -> if (p.isDark) Color(0x36FFFFFF) else p.accentSoft
+        selected -> if (p.isDark) Color(0x30FFFFFF) else p.accentSoft
         strong -> p.glassSurfaceStrong
         subtle -> p.glassSurfaceSubtle
         else -> p.glassSurface
     }
 
-    val shadowElevation = when {
+    val blurRadius = when {
         isFocused && onClick != null -> 14.dp
-        selected -> 10.dp
-        strong -> 10.dp
-        subtle -> 4.dp
-        else -> 7.dp
+        selected -> 11.dp
+        strong -> 12.dp
+        subtle -> 6.dp
+        else -> 9.dp
     }
     val shadowColor = when {
-        isFocused && onClick != null -> p.focusRing
-        selected -> p.accent
-        else -> if (p.isDark) Color(0xCC000000) else Color(0x400F172A)
+        isFocused && onClick != null -> p.focusRing.copy(alpha = 0.65f)
+        selected -> p.accent.copy(alpha = 0.48f)
+        else -> if (p.isDark) Color(0x88000000) else Color(0x280F172A)
     }
 
     val baseMod = modifier
         .scale(scale)
-        .shadow(
-            elevation = shadowElevation,
+        .glassOuterShadow(
             shape = shape,
-            ambientColor = shadowColor,
-            spotColor = shadowColor,
+            blurRadius = blurRadius,
+            offsetY = if (isFocused || selected) 0.dp else 3.dp,
+            color = shadowColor,
         )
         .clip(shape)
         .background(fillColor)
@@ -323,7 +365,7 @@ fun LiquidGlassBox(
     Box(modifier = finalMod.padding(contentPadding), content = content)
 }
 
-/** 轻量胶囊筛选标签（无边框，采用柔和悬浮阴影区分层级） */
+/** 轻量胶囊筛选标签（无边框，纯外缘柔和阴影） */
 @Composable
 fun GlassPillTab(
     label: String,
@@ -342,7 +384,7 @@ fun GlassPillTab(
     val bg by animateColorAsState(
         targetValue = when {
             selected -> if (p.isDark) Color(0xFFF8FAFC) else p.accent
-            else -> if (p.isDark) Color(0x1EFFFFFF) else Color(0xCCFFFFFF)
+            else -> if (p.isDark) Color(0x1CFFFFFF) else Color(0xCCFFFFFF)
         },
         label = "pillBg",
     )
@@ -354,25 +396,25 @@ fun GlassPillTab(
         label = "pillFg",
     )
     val shape = RoundedCornerShape(999.dp)
-    val shadowElevation = when {
+    val blurRadius = when {
         isFocused -> 12.dp
-        selected -> 9.dp
-        else -> 4.dp
+        selected -> 10.dp
+        else -> 6.dp
     }
     val shadowColor = when {
-        isFocused -> p.focusRing
-        selected -> if (p.isDark) Color(0x88FFFFFF) else p.accent
-        else -> if (p.isDark) Color(0xBB000000) else Color(0x380F172A)
+        isFocused -> p.focusRing.copy(alpha = 0.65f)
+        selected -> if (p.isDark) Color(0x55FFFFFF) else p.accent.copy(alpha = 0.45f)
+        else -> if (p.isDark) Color(0x77000000) else Color(0x240F172A)
     }
 
     Row(
         modifier = modifier
             .scale(scale)
-            .shadow(
-                elevation = shadowElevation,
+            .glassOuterShadow(
                 shape = shape,
-                ambientColor = shadowColor,
-                spotColor = shadowColor,
+                blurRadius = blurRadius,
+                offsetY = if (isFocused || selected) 1.dp else 2.dp,
+                color = shadowColor,
             )
             .clip(shape)
             .background(bg)
@@ -395,7 +437,7 @@ fun GlassPillTab(
     }
 }
 
-/** 分段式玻璃选择器（iOS Segmented Control 风格，以阴影取代边框） */
+/** 分段式玻璃选择器（iOS Segmented Control 风格，纯外缘阴影无边框） */
 @Composable
 fun GlassSegmentedControl(
     options: List<Pair<String, String>>,
@@ -427,27 +469,23 @@ fun GlassSegmentedControl(
                     else -> p.textSecondary
                 }
                 val shape = RoundedCornerShape(999.dp)
-                val pillShadow = when {
+                val pillBlur = when {
                     isFocused -> 10.dp
-                    active -> 6.dp
+                    active -> 7.dp
                     else -> 0.dp
                 }
                 val pillShadowColor = when {
-                    isFocused -> p.focusRing
-                    active -> if (p.isDark) Color(0x77FFFFFF) else p.accent
+                    isFocused -> p.focusRing.copy(alpha = 0.65f)
+                    active -> if (p.isDark) Color(0x50FFFFFF) else p.accent.copy(alpha = 0.42f)
                     else -> Color.Transparent
                 }
                 Box(
                     modifier = Modifier
-                        .then(
-                            if (pillShadow > 0.dp) {
-                                Modifier.shadow(
-                                    elevation = pillShadow,
-                                    shape = shape,
-                                    ambientColor = pillShadowColor,
-                                    spotColor = pillShadowColor,
-                                )
-                            } else Modifier
+                        .glassOuterShadow(
+                            shape = shape,
+                            blurRadius = pillBlur,
+                            offsetY = 1.dp,
+                            color = pillShadowColor,
                         )
                         .clip(shape)
                         .background(bg)
@@ -469,7 +507,7 @@ fun GlassSegmentedControl(
     }
 }
 
-/** 精致玻璃动作按钮（无外框，以多层柔光投影营造悬浮立体感） */
+/** 精致玻璃动作按钮（无外框，纯外缘柔光投影，半透明内部干净通透） */
 @Composable
 fun LiquidButton(
     onClick: () -> Unit,
@@ -490,7 +528,7 @@ fun LiquidButton(
     val shape = RoundedCornerShape(999.dp)
     val bg = when {
         !enabled -> p.glassSurfaceSubtle
-        danger -> Color(0x38EF4444)
+        danger -> Color(0x36EF4444)
         primary -> if (p.isDark) Color(0xFFF8FAFC) else p.accent
         else -> p.glassSurface
     }
@@ -500,28 +538,28 @@ fun LiquidButton(
         primary -> if (p.isDark) Color(0xFF07090F) else Color.White
         else -> p.textPrimary
     }
-    val shadowElevation = when {
+    val blurRadius = when {
         !enabled -> 0.dp
         isFocused -> 14.dp
-        primary -> 10.dp
-        danger -> 7.dp
-        else -> 6.dp
+        primary -> 11.dp
+        danger -> 9.dp
+        else -> 8.dp
     }
     val shadowColor = when {
-        isFocused -> p.focusRing
-        danger -> p.danger
-        primary -> if (p.isDark) Color(0x88FFFFFF) else p.accent
-        else -> if (p.isDark) Color(0xCC000000) else Color(0x400F172A)
+        isFocused -> p.focusRing.copy(alpha = 0.70f)
+        danger -> p.danger.copy(alpha = 0.45f)
+        primary -> if (p.isDark) Color(0x55FFFFFF) else p.accent.copy(alpha = 0.45f)
+        else -> if (p.isDark) Color(0x80000000) else Color(0x280F172A)
     }
 
     Row(
         modifier = modifier
             .scale(scale)
-            .shadow(
-                elevation = shadowElevation,
+            .glassOuterShadow(
                 shape = shape,
-                ambientColor = shadowColor,
-                spotColor = shadowColor,
+                blurRadius = blurRadius,
+                offsetY = if (isFocused) 0.dp else 2.dp,
+                color = shadowColor,
             )
             .clip(shape)
             .background(bg)
@@ -545,7 +583,7 @@ fun LiquidButton(
     }
 }
 
-/** 自定义纤细液态玻璃输入框（无硬边框，柔和投影 + 聚焦微光） */
+/** 自定义纤细液态玻璃输入框（无硬边框、纯外缘投影 + 聚焦微光） */
 @Composable
 fun GlassTextField(
     value: String,
@@ -564,16 +602,16 @@ fun GlassTextField(
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val shape = RoundedCornerShape(14.dp)
-    val shadowColor = if (isFocused) p.accent else if (p.isDark) Color(0xBB000000) else Color(0x330F172A)
+    val shadowColor = if (isFocused) p.accent.copy(alpha = 0.48f) else if (p.isDark) Color(0x77000000) else Color(0x240F172A)
 
     Row(
         modifier = modifier
             .height(height)
-            .shadow(
-                elevation = if (isFocused) 9.dp else 4.dp,
+            .glassOuterShadow(
                 shape = shape,
-                ambientColor = shadowColor,
-                spotColor = shadowColor,
+                blurRadius = if (isFocused) 10.dp else 6.dp,
+                offsetY = if (isFocused) 0.dp else 2.dp,
+                color = shadowColor,
             )
             .clip(shape)
             .background(if (p.isDark) Color(0x1CFFFFFF) else Color(0xDDFFFFFF))
