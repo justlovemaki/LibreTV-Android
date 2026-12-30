@@ -1,11 +1,14 @@
 package com.libretv.android.ui.screens.home
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +35,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,7 +54,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.libretv.android.data.model.WatchHistoryItem
+import com.libretv.android.ui.theme.GlassIconButton
 import com.libretv.android.ui.theme.GlassPillTab
+import com.libretv.android.ui.theme.GlassSegmentedControl
 import com.libretv.android.ui.theme.LiquidButton
 import com.libretv.android.ui.theme.LiquidGlassBox
 import com.libretv.android.ui.theme.LocalGlassPalette
@@ -108,6 +115,90 @@ internal fun SubCategoryStrip(vm: MainViewModel, state: MainUiState) {
             items(WEEKDAYS) { (day, label) ->
                 GlassPillTab(label = label, selected = state.bangumiWeekday == day, onClick = { vm.setBangumiWeekday(day) })
             }
+        }
+    }
+}
+
+/** 推荐首页双行筛选栏（热榜/豆瓣/新番分段器 + 刷新/搜索 + 子分类胶囊） */
+@Composable
+internal fun RecommendFilterBar(
+    vm: MainViewModel,
+    state: MainUiState,
+    showSearchButton: Boolean,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalGlassPalette.current
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 9.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            GlassSegmentedControl(
+                options = SOURCE_SEGMENTS,
+                selectedKey = state.recommendSource,
+                onSelect = vm::setRecommendSource,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                GlassIconButton(
+                    size = 36.dp,
+                    subtle = true,
+                    onClick = { vm.loadRecommendations() },
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = p.textSecondary, modifier = Modifier.size(17.dp))
+                }
+                if (showSearchButton) {
+                    GlassIconButton(
+                        size = 36.dp,
+                        onClick = { vm.openVodSearch() },
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = p.textPrimary, modifier = Modifier.size(17.dp))
+                    }
+                }
+            }
+        }
+        SubCategoryStrip(vm = vm, state = state)
+    }
+}
+
+/** 滚动超过双行筛选栏后自动悬浮置顶的磨砂玻璃吸顶层 */
+@Composable
+internal fun FloatingStickyFilterOverlay(
+    visible: Boolean,
+    vm: MainViewModel,
+    state: MainUiState,
+    showSearchButton: Boolean,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(animationSpec = tween(durationMillis = 120)),
+        exit = fadeOut(animationSpec = tween(durationMillis = 100)),
+        modifier = modifier,
+    ) {
+        LiquidGlassBox(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            strong = true,
+            contentPadding = PaddingValues(
+                horizontal = if (compact) 8.dp else 10.dp,
+                vertical = if (compact) 6.dp else 8.dp,
+            ),
+        ) {
+            RecommendFilterBar(
+                vm = vm,
+                state = state,
+                showSearchButton = showSearchButton,
+                compact = compact,
+            )
         }
     }
 }

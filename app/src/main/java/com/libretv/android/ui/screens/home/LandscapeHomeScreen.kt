@@ -27,8 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -57,7 +55,6 @@ import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.MainDestination
 import com.libretv.android.ui.theme.CinemaPosterCard
 import com.libretv.android.ui.theme.GlassIconButton
-import com.libretv.android.ui.theme.GlassSegmentedControl
 import com.libretv.android.ui.theme.LiquidButton
 import com.libretv.android.ui.theme.LocalGlassPalette
 import com.libretv.android.ui.theme.glassOuterShadow
@@ -80,10 +77,25 @@ internal fun LandscapeHomeScreen(
     history: List<WatchHistoryItem>,
     metrics: AdaptiveMetrics,
 ) {
-    val p = LocalGlassPalette.current
     val gridState = rememberLazyGridState()
     val shimmer = rememberGlassShimmerBrush()
     val isHotList = state.recommendSource == "hot-list"
+    val filterItemIndex = if (history.isNotEmpty()) 1 else 0
+
+    // 滚动超过热榜/子分类两栏时自动悬浮置顶
+    val showStickyFilters by remember(filterItemIndex) {
+        derivedStateOf {
+            gridState.firstVisibleItemIndex > filterItemIndex ||
+                (gridState.firstVisibleItemIndex == filterItemIndex && gridState.firstVisibleItemScrollOffset > 0)
+        }
+    }
+
+    // 在吸顶状态下切换分类时，平滑回到新分类列表首行
+    LaunchedEffect(state.recommendSource, state.hotListId, state.doubanType, state.doubanTag, state.bangumiWeekday) {
+        if (gridState.firstVisibleItemIndex > filterItemIndex) {
+            gridState.scrollToItem(filterItemIndex)
+        }
+    }
 
     // 左侧轮播前 5 部大片；若用户在右侧聚焦了第 6 部之后的影片，则平滑并入预览
     val baseHeroItems = remember(state.recommendItems) { state.recommendItems.take(5) }
@@ -137,111 +149,101 @@ internal fun LandscapeHomeScreen(
                 .fillMaxHeight(),
         )
 
-        // ==================== 右侧 60%：继续观看置顶 + 宽屏多列海报画廊 ====================
-        LazyVerticalGrid(
-            state = gridState,
-            columns = gridColumns,
+        // ==================== 右侧 60%：继续观看置顶 + 滚动后热榜两栏悬浮吸顶 + 海报画廊 ====================
+        Box(
             modifier = Modifier
                 .weight(0.60f)
                 .fillMaxHeight(),
-            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(if (metrics.isCompactHeight) 10.dp else 12.dp),
         ) {
-            // 1. 最顶部：横向可滑动「继续观看」剧场条（不折叠、直接左右滑动选择）
-            if (history.isNotEmpty()) {
-                item(key = "lg_history_top", span = { GridItemSpan(maxLineSpan) }) {
-                    ContinueWatchingTheaterRow(
+            LazyVerticalGrid(
+                state = gridState,
+                columns = gridColumns,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(if (metrics.isCompactHeight) 10.dp else 12.dp),
+            ) {
+                // 1. 最顶部：横向可滑动「继续观看」剧场条（不折叠、直接左右滑动选择）
+                if (history.isNotEmpty()) {
+                    item(key = "lg_history_top", span = { GridItemSpan(maxLineSpan) }) {
+                        ContinueWatchingTheaterRow(
+                            vm = vm,
+                            history = history,
+                            compact = metrics.isCompactHeight,
+                        )
+                    }
+                }
+
+                // 2. 热榜/豆瓣/新番 + 子分类双行筛选栏（滚动超过后由顶部磨砂层悬浮置顶）
+                item(key = "lg_filters", span = { GridItemSpan(maxLineSpan) }) {
+                    RecommendFilterBar(
                         vm = vm,
-                        history = history,
+                        state = state,
+                        showSearchButton = true,
                         compact = metrics.isCompactHeight,
                     )
                 }
-            }
 
-            // 2. 分段器 + 刷新 + 搜索 + 子分类胶囊（全部统一 36.dp 高度，完全齐平）
-            item(key = "lg_filters", span = { GridItemSpan(maxLineSpan) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(if (metrics.isCompactHeight) 8.dp else 10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        GlassSegmentedControl(
-                            options = SOURCE_SEGMENTS,
-                            selectedKey = state.recommendSource,
-                            onSelect = vm::setRecommendSource,
+                // 3. 海报网格主体 / 骨架屏 / 错误提示
+                if (state.recommendLoading) {
+                    items(12) { PosterSkeletonCard(shimmer = shimmer) }
+                } else if (state.recommendError != null) {
+                    item(key = "lg_error", span = { GridItemSpan(maxLineSpan) }) {
+                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                            RecommendErrorCard(vm = vm, state = state)
+                        }
+                    }
+                } else {
+                    itemsIndexed(
+                        state.recommendItems,
+                        key = { idx, item -> "lg_${idx}_${item.id}_${item.title}" },
+                    ) { idx, item ->
+                        CinemaPosterCard(
+                            title = item.title,
+                            imageUrl = vm.resolveImageUrl(item.cover),
+                            imageCandidates = vm.resolveImageCandidates(item.cover),
+                            rating = item.rating,
+                            rankNumber = if (isHotList && idx < 10) idx + 1 else null,
+                            onFocused = { focusedOverride = item },
+                            onClick = {
+                                focusedOverride = item
+                                vm.searchFromRecommendation(item.title)
+                            },
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            GlassIconButton(
-                                size = 36.dp,
-                                subtle = true,
-                                onClick = { vm.loadRecommendations() },
+                    }
+                    if (state.recommendCanLoadMore) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = p.textSecondary, modifier = Modifier.size(17.dp))
-                            }
-                            GlassIconButton(
-                                size = 36.dp,
-                                onClick = { vm.openVodSearch() },
-                            ) {
-                                Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = p.textPrimary, modifier = Modifier.size(17.dp))
+                                LiquidButton(
+                                    compact = true,
+                                    enabled = !state.recommendLoadingMore,
+                                    onClick = { vm.loadMoreRecommendations() },
+                                ) {
+                                    Text(
+                                        text = if (state.recommendLoadingMore) "正在加载..." else "加载更多",
+                                        fontSize = 12.sp,
+                                    )
+                                }
                             }
                         }
                     }
-                    SubCategoryStrip(vm = vm, state = state)
                 }
             }
 
-            // 3. 海报网格主体 / 骨架屏 / 错误提示
-            if (state.recommendLoading) {
-                items(12) { PosterSkeletonCard(shimmer = shimmer) }
-            } else if (state.recommendError != null) {
-                item(key = "lg_error", span = { GridItemSpan(maxLineSpan) }) {
-                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-                        RecommendErrorCard(vm = vm, state = state)
-                    }
-                }
-            } else {
-                itemsIndexed(
-                    state.recommendItems,
-                    key = { idx, item -> "lg_${idx}_${item.id}_${item.title}" },
-                ) { idx, item ->
-                    CinemaPosterCard(
-                        title = item.title,
-                        imageUrl = vm.resolveImageUrl(item.cover),
-                        imageCandidates = vm.resolveImageCandidates(item.cover),
-                        rating = item.rating,
-                        rankNumber = if (isHotList && idx < 10) idx + 1 else null,
-                        onFocused = { focusedOverride = item },
-                        onClick = {
-                            focusedOverride = item
-                            vm.searchFromRecommendation(item.title)
-                        },
-                    )
-                }
-                if (state.recommendCanLoadMore) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            LiquidButton(
-                                compact = true,
-                                enabled = !state.recommendLoadingMore,
-                                onClick = { vm.loadMoreRecommendations() },
-                            ) {
-                                Text(
-                                    text = if (state.recommendLoadingMore) "正在加载..." else "加载更多",
-                                    fontSize = 12.sp,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            // 滚动后悬浮置顶的液态磨砂玻璃双行筛选栏
+            FloatingStickyFilterOverlay(
+                visible = showStickyFilters,
+                vm = vm,
+                state = state,
+                showSearchButton = true,
+                compact = metrics.isCompactHeight,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth(),
+            )
         }
     }
 }

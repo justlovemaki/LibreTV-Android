@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
@@ -54,7 +53,6 @@ import com.libretv.android.data.model.WatchHistoryItem
 import com.libretv.android.ui.MainDestination
 import com.libretv.android.ui.theme.CinemaPosterCard
 import com.libretv.android.ui.theme.GlassIconButton
-import com.libretv.android.ui.theme.GlassSegmentedControl
 import com.libretv.android.ui.theme.LiquidButton
 import com.libretv.android.ui.theme.LiquidGlassBox
 import com.libretv.android.ui.theme.LocalGlassPalette
@@ -90,12 +88,25 @@ internal fun PortraitHomeScreen(
     history: List<WatchHistoryItem>,
     bottomPadding: PaddingValues,
 ) {
-    val p = LocalGlassPalette.current
     val gridState = rememberLazyGridState()
     val heroItems = remember(state.recommendItems) { state.recommendItems.take(5) }
     val isHotList = state.recommendSource == "hot-list"
     val shimmer = rememberGlassShimmerBrush()
     val edgePad = 14.dp
+    val filterItemIndex = if (history.isNotEmpty()) 2 else 1
+
+    val showStickyFilters by remember(filterItemIndex) {
+        derivedStateOf {
+            gridState.firstVisibleItemIndex > filterItemIndex ||
+                (gridState.firstVisibleItemIndex == filterItemIndex && gridState.firstVisibleItemScrollOffset > 0)
+        }
+    }
+
+    LaunchedEffect(state.recommendSource, state.hotListId, state.doubanType, state.doubanTag, state.bangumiWeekday) {
+        if (gridState.firstVisibleItemIndex > filterItemIndex) {
+            gridState.scrollToItem(filterItemIndex)
+        }
+    }
 
     // 豆瓣分类滚动到接近底部时自动触发加载更多
     val shouldLoadMore by remember(state.recommendCanLoadMore, state.recommendLoadingMore, state.recommendItems.size) {
@@ -110,60 +121,46 @@ internal fun PortraitHomeScreen(
         if (shouldLoadMore) vm.loadMoreRecommendations()
     }
 
-    LazyVerticalGrid(
-        state = gridState,
-        columns = GridCells.Fixed(3),
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = edgePad,
-            end = edgePad,
-            bottom = bottomPadding.calculateBottomPadding() + 26.dp,
-        ),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        // 1. 顶部全出血自动轮播大幅封面 Hero（利用 fullBleedHorizontal 撑满全宽，不影响下方 3 列等宽）
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            PortraitHeroCarouselStage(
-                vm = vm,
-                state = state,
-                heroItems = heroItems,
-                shimmer = shimmer,
-                modifier = Modifier.fullBleedHorizontal(edgePad),
-            )
-        }
-
-        // 2. 精致 16:9 继续观看剧场条
-        if (history.isNotEmpty()) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Fixed(3),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = edgePad,
+                end = edgePad,
+                bottom = bottomPadding.calculateBottomPadding() + 26.dp,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // 1. 顶部全出血自动轮播大幅封面 Hero（利用 fullBleedHorizontal 撑满全宽，不影响下方 3 列等宽）
             item(span = { GridItemSpan(maxLineSpan) }) {
-                ContinueWatchingTheaterRow(vm = vm, history = history)
+                PortraitHeroCarouselStage(
+                    vm = vm,
+                    state = state,
+                    heroItems = heroItems,
+                    shimmer = shimmer,
+                    modifier = Modifier.fullBleedHorizontal(edgePad),
+                )
             }
-        }
 
-        // 3. 分类筛选区（同排分段器与刷新图标按钮均严格 36.dp 等高）
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    GlassSegmentedControl(
-                        options = SOURCE_SEGMENTS,
-                        selectedKey = state.recommendSource,
-                        onSelect = vm::setRecommendSource,
-                    )
-                    GlassIconButton(
-                        size = 36.dp,
-                        subtle = true,
-                        onClick = { vm.loadRecommendations() },
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = p.textSecondary, modifier = Modifier.size(17.dp))
-                    }
+            // 2. 精致 16:9 继续观看剧场条
+            if (history.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    ContinueWatchingTheaterRow(vm = vm, history = history)
                 }
-                SubCategoryStrip(vm = vm, state = state)
             }
-        }
+
+            // 3. 分类筛选区（滚动超过后自动由顶部玻璃层悬浮置顶）
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                RecommendFilterBar(
+                    vm = vm,
+                    state = state,
+                    showSearchButton = false,
+                    compact = false,
+                )
+            }
 
         // 4. 骨架屏 / 错误 / 严格等宽 3 列影院海报墙
         if (state.recommendLoading) {
@@ -209,6 +206,20 @@ internal fun PortraitHomeScreen(
                 }
             }
         }
+        }
+
+        // 滚动后悬浮置顶的液态磨砂玻璃双行筛选栏
+        FloatingStickyFilterOverlay(
+            visible = showStickyFilters,
+            vm = vm,
+            state = state,
+            showSearchButton = false,
+            compact = false,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+        )
     }
 }
 
