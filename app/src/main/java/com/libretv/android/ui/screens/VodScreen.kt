@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -60,6 +61,7 @@ import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.MainDestination
 import com.libretv.android.ui.player.GlassVideoPlayer
 import com.libretv.android.ui.theme.CinemaPosterCard
+import com.libretv.android.ui.theme.GlassIconButton
 import com.libretv.android.ui.theme.GlassSegmentedControl
 import com.libretv.android.ui.theme.GlassTextField
 import com.libretv.android.ui.theme.LiquidButton
@@ -266,16 +268,22 @@ private fun VodDetailScreen(
                 subtle = true,
                 contentPadding = PaddingValues(12.dp),
             ) {
+                val hasMultiSources = state.vodSourceVariants.size > 1
+                val sideOptions = remember(episodes.size, state.vodSourceVariants.size) {
+                    buildList {
+                        add("episodes" to "选集(${episodes.size})")
+                        if (hasMultiSources) add("sources" to "片源(${state.vodSourceVariants.size})")
+                        add("info" to "简介")
+                    }
+                }
+                if (sideTab == "sources" && !hasMultiSources) sideTab = "episodes"
+
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        LiquidGlassBox(
-                            shape = CircleShape,
-                            onClick = { vm.closeVodDetail() },
-                            contentPadding = PaddingValues(7.dp),
-                        ) {
+                        GlassIconButton(size = 34.dp, subtle = true, onClick = { vm.closeVodDetail() }) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = p.textPrimary, modifier = Modifier.size(16.dp))
                         }
                         Column(modifier = Modifier.weight(1f)) {
@@ -287,46 +295,32 @@ private fun VodDetailScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Text(item.sourceName, color = p.accent, fontSize = 11.sp, maxLines = 1)
+                            Text(item.sourceName, color = p.accent, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
 
-                    if (state.vodSourceVariants.size > 1) {
-                        SourceVariantSection(
+                    GlassSegmentedControl(
+                        options = sideOptions,
+                        selectedKey = sideTab,
+                        onSelect = { sideTab = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        fillWidth = true,
+                    )
+
+                    if (state.vodDetailError != null && sideTab == "episodes") {
+                        Text(state.vodDetailError ?: "加载失败", color = p.danger, fontSize = 12.sp)
+                    } else if (sideTab == "sources" && hasMultiSources) {
+                        LandscapeSourceListPanel(
                             variants = state.vodSourceVariants,
                             selected = item,
                             speedOutcomes = state.vodSpeedOutcomes,
                             isTesting = state.vodSpeedTesting,
                             progressText = state.vodSpeedProgress,
-                            compact = true,
                             onSelect = vm::switchVodSource,
                             onToggleProbe = { vm.probeVodSources() },
                             onSelectFastest = { vm.selectFastestVodSource() },
+                            modifier = Modifier.fillMaxSize(),
                         )
-                    }
-
-                    GlassSegmentedControl(
-                        options = listOf("episodes" to "选集 (${episodes.size})", "info" to "简介"),
-                        selectedKey = sideTab,
-                        onSelect = { sideTab = it },
-                    )
-
-                    if (state.vodSourceVariants.size > 1) {
-                    SourceVariantSection(
-                        variants = state.vodSourceVariants,
-                        selected = item,
-                        speedOutcomes = state.vodSpeedOutcomes,
-                        isTesting = state.vodSpeedTesting,
-                        progressText = state.vodSpeedProgress,
-                        compact = false,
-                        onSelect = vm::switchVodSource,
-                        onToggleProbe = { vm.probeVodSources() },
-                        onSelectFastest = { vm.selectFastestVodSource() },
-                    )
-                }
-
-                if (state.vodDetailError != null) {
-                        Text(state.vodDetailError ?: "加载失败", color = p.danger, fontSize = 12.sp)
                     } else if (sideTab == "episodes") {
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 72.dp),
@@ -679,6 +673,146 @@ private fun SourceVariantSection(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 横屏/平板/TV 详情页侧栏专属的竖向「片源」面板（充分利用侧栏高度，彻底避免横屏窄栏拥挤） */
+@Composable
+private fun LandscapeSourceListPanel(
+    variants: List<SearchResultItem>,
+    selected: SearchResultItem,
+    speedOutcomes: Map<String, VodSourceSpeedOutcome>,
+    isTesting: Boolean,
+    progressText: String,
+    onSelect: (SearchResultItem) -> Unit,
+    onToggleProbe: () -> Unit,
+    onSelectFastest: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalGlassPalette.current
+    val bestKey = remember(speedOutcomes) {
+        speedOutcomes.values.filter { it.ok }.minByOrNull { it.rankScore() }?.variantKey
+    }
+    val sortedVariants = remember(variants, speedOutcomes) {
+        if (speedOutcomes.isEmpty()) variants
+        else variants.sortedBy { v ->
+            val out = speedOutcomes["${v.sourceKey}_${v.vodId}"]
+            when {
+                out == null -> Long.MAX_VALUE - 2
+                out.ok -> out.rankScore()
+                else -> Long.MAX_VALUE
+            }
+        }
+    }
+
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LiquidGlassBox(
+                modifier = Modifier.weight(1f).height(32.dp),
+                shape = RoundedCornerShape(999.dp),
+                selected = isTesting,
+                subtle = !isTesting,
+                onClick = onToggleProbe,
+                contentPadding = PaddingValues(horizontal = 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (isTesting) {
+                        CircularProgressIndicator(modifier = Modifier.size(12.dp), color = p.accent, strokeWidth = 1.8.dp)
+                        Icon(Icons.Rounded.Stop, contentDescription = "停止测速", tint = p.warning, modifier = Modifier.size(13.dp))
+                    } else {
+                        Icon(Icons.Rounded.Speed, contentDescription = "片源测速", tint = p.textSecondary, modifier = Modifier.size(13.dp))
+                    }
+                    Text(if (isTesting) "停止" else "测速", color = p.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            LiquidGlassBox(
+                modifier = Modifier.weight(1f).height(32.dp),
+                shape = RoundedCornerShape(999.dp),
+                selected = bestKey != null,
+                onClick = onSelectFastest,
+                contentPadding = PaddingValues(horizontal = 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(Icons.Rounded.Bolt, contentDescription = "选最速", tint = if (bestKey != null) p.success else p.accent, modifier = Modifier.size(13.dp))
+                    Text("选最速", color = p.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (progressText.isNotBlank()) {
+            Text(progressText, color = p.textMuted, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            itemsIndexed(sortedVariants, key = { _, v -> "lsv_${v.sourceKey}_${v.vodId}" }) { _, variant ->
+                val vKey = "${variant.sourceKey}_${variant.vodId}"
+                val isCurrent = variant.sourceKey == selected.sourceKey && variant.vodId == selected.vodId
+                val outcome = speedOutcomes[vKey]
+                val isFastest = bestKey != null && bestKey == vKey
+                val speedColor = when {
+                    outcome == null -> p.textMuted
+                    !outcome.ok -> p.danger
+                    outcome.latencyMs <= 600 -> p.success
+                    outcome.latencyMs <= 1400 -> p.warning
+                    else -> p.textSecondary
+                }
+
+                LiquidGlassBox(
+                    modifier = Modifier.fillMaxWidth().animateItem(),
+                    shape = RoundedCornerShape(11.dp),
+                    selected = isCurrent,
+                    subtle = !isCurrent,
+                    onClick = { onSelect(variant) },
+                    focusScale = 1.02f,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (isFastest) {
+                                Icon(Icons.Rounded.Bolt, contentDescription = "最速", tint = p.success, modifier = Modifier.size(13.dp))
+                            }
+                            Text(
+                                text = variant.sourceName.ifBlank { variant.sourceKey },
+                                color = if (outcome?.ok == false) p.textMuted else p.textPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (isCurrent || isFastest) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        val badge = outcome?.formatBadge()
+                            ?: variant.remarks?.takeIf { it.isNotBlank() }?.take(8)
+                            ?: if (isTesting) "测速中..." else ""
+                        if (badge.isNotBlank()) {
+                            Text(badge, color = speedColor, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
                     }
                 }
             }

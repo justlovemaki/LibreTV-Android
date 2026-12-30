@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -466,6 +467,7 @@ fun GlassSegmentedControl(
     selectedKey: String,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    fillWidth: Boolean = false,
 ) {
     val p = LocalGlassPalette.current
     LiquidGlassBox(
@@ -475,7 +477,7 @@ fun GlassSegmentedControl(
         contentPadding = PaddingValues(3.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxHeight(),
+            modifier = if (fillWidth) Modifier.fillMaxSize() else Modifier.fillMaxHeight(),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -504,6 +506,7 @@ fun GlassSegmentedControl(
                 }
                 Box(
                     modifier = Modifier
+                        .then(if (fillWidth) Modifier.weight(1f) else Modifier)
                         .fillMaxHeight()
                         .glassOuterShadow(
                             shape = shape,
@@ -515,7 +518,7 @@ fun GlassSegmentedControl(
                         .background(bg)
                         .clickable(interactionSource = interactionSource, indication = null) { onSelect(key) }
                         .focusable(interactionSource = interactionSource)
-                        .padding(horizontal = 14.dp),
+                        .padding(horizontal = if (fillWidth) 6.dp else 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -791,30 +794,30 @@ fun CinemaPosterCard(
                 Text(
                     text = if (rankNumber <= 3) "TOP $rankNumber" else "#$rankNumber",
                     color = badgeFg,
-                    fontSize = 9.5.sp,
+                    fontSize = 9.sp,
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(7.dp))
+                        .padding(5.dp)
+                        .clip(RoundedCornerShape(6.dp))
                         .background(badgeBg)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
                 )
             } else if (!topLeftBadge.isNullOrBlank()) {
                 Text(
                     text = topLeftBadge,
                     color = Color.White,
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(7.dp))
+                        .padding(5.dp)
+                        .clip(RoundedCornerShape(6.dp))
                         .background(Color(0xB30F172A))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
                 )
             }
 
@@ -822,16 +825,15 @@ fun CinemaPosterCard(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(6.dp)
+                        .padding(5.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xB307090F))
-                        .border(0.5.dp, Color(0x33FFFFFF), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .background(Color(0xB807090F))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(11.dp))
-                    Text(rating, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(10.dp))
+                    Text(rating, color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -879,7 +881,7 @@ fun CinemaPosterCard(
     }
 }
 
-/** 优雅毛玻璃弹窗（替代表单堆砌） */
+/** 优雅毛玻璃弹窗（限制横屏最大宽度 + 高对比磨砂底色，防止底层内容透出干扰阅读） */
 @Composable
 fun GlassModalDialog(
     title: String,
@@ -887,17 +889,22 @@ fun GlassModalDialog(
     content: @Composable () -> Unit,
 ) {
     val p = LocalGlassPalette.current
+    val shape = RoundedCornerShape(24.dp)
+    val modalBg = if (p.isDark) Color(0xF00D1424) else Color(0xF7FFFFFF)
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        LiquidGlassBox(
+        Box(
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .padding(vertical = 16.dp),
-            shape = RoundedCornerShape(24.dp),
-            strong = true,
-            contentPadding = PaddingValues(18.dp),
+                .widthIn(max = 520.dp)
+                .fillMaxWidth(0.90f)
+                .padding(vertical = 16.dp)
+                .glassOuterShadow(shape = shape, blurRadius = 20.dp, offsetY = 6.dp, color = Color(0xAA000000))
+                .clip(shape)
+                .background(modalBg)
+                .padding(18.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(
@@ -906,11 +913,7 @@ fun GlassModalDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(title, color = p.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    LiquidGlassBox(
-                        shape = CircleShape,
-                        onClick = onDismiss,
-                        contentPadding = PaddingValues(6.dp),
-                    ) {
+                    GlassIconButton(size = 34.dp, subtle = true, onClick = onDismiss) {
                         Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = p.textSecondary, modifier = Modifier.size(16.dp))
                     }
                 }
