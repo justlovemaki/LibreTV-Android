@@ -790,9 +790,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         resumePositionMs: Long = -1L,
         variants: List<SearchResultItem>? = null,
         resetTriedVariants: Boolean = true,
+        preserveSpeedResults: Boolean = false,
     ) {
         if (resetTriedVariants) {
             triedVodVariantIds.clear()
+        }
+        if (!preserveSpeedResults) {
             vodSpeedJob?.cancel()
         }
         val variantKey = "${item.sourceKey}_${item.vodId}"
@@ -813,15 +816,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             stopPlayback()
         }
         val resolvedVariants = variants ?: VodAggregator.findAlternatives(item, st.vodResults)
-        val cachedDetail = if (!resetTriedVariants) st.vodSpeedOutcomes[variantKey]?.detail else null
+        val cachedDetail = if (preserveSpeedResults) st.vodSpeedOutcomes[variantKey]?.detail else null
 
         _uiState.update {
             it.copy(
                 selectedVodItem = item,
                 vodSourceVariants = resolvedVariants,
-                vodSpeedOutcomes = if (resetTriedVariants) emptyMap() else it.vodSpeedOutcomes,
-                vodSpeedTesting = if (resetTriedVariants) false else it.vodSpeedTesting,
-                vodSpeedProgress = if (resetTriedVariants) "" else it.vodSpeedProgress,
+                vodSpeedOutcomes = if (preserveSpeedResults) it.vodSpeedOutcomes else emptyMap(),
+                vodSpeedTesting = if (preserveSpeedResults) it.vodSpeedTesting else false,
+                vodSpeedProgress = if (preserveSpeedResults) it.vodSpeedProgress else "",
                 vodDetailLoading = cachedDetail == null,
                 vodDetailError = null,
                 currentVodDetail = cachedDetail,
@@ -850,8 +853,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 playVodEpisode(targetEp, startPositionMs = startPos)
             }
-            // 打开多源影片时自动在后台静默测速，2~3秒即可直接点「选最速」
-            if (resetTriedVariants && resolvedVariants.size > 1) {
+            // 仅在首次打开多源影片时自动静默测速；同一影片内切源/选最速绝不重复触发测速
+            if (!preserveSpeedResults && resolvedVariants.size > 1) {
                 probeVodSources(autoSelectFastest = false, silent = true)
             }
         }
@@ -871,7 +874,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(vodDetailLoading = false, vodDetailError = err.message ?: "加载详情失败")
                     }
                     // 详情本身就拉取失败时，若还有其他同名片源则自动切换或启动测速
-                    if (!tryAutoSwitchNextVodSource() && resetTriedVariants && resolvedVariants.size > 1) {
+                    if (!tryAutoSwitchNextVodSource() && !preserveSpeedResults && resolvedVariants.size > 1) {
                         probeVodSources(autoSelectFastest = false, silent = true)
                     }
                 }
@@ -1015,6 +1018,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             resumePositionMs = keepPos,
             variants = st.vodSourceVariants,
             resetTriedVariants = !isAutoSwitch,
+            preserveSpeedResults = true,
         )
     }
 

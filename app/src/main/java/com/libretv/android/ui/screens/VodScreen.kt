@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -608,8 +609,9 @@ private fun SourceVariantSection(
             }
         }
 
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            itemsIndexed(sortedVariants, key = { idx, v -> "sv_${idx}_${v.sourceKey}_${v.vodId}" }) { _, variant ->
+        val cardWidth = if (compact) 112.dp else 120.dp
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(sortedVariants, key = { _, v -> "sv_${v.sourceKey}_${v.vodId}" }) { _, variant ->
                 val vKey = "${variant.sourceKey}_${variant.vodId}"
                 val isCurrent = variant.sourceKey == selected.sourceKey && variant.vodId == selected.vodId
                 val outcome = speedOutcomes[vKey]
@@ -624,14 +626,18 @@ private fun SourceVariantSection(
                 }
 
                 LiquidGlassBox(
+                    modifier = Modifier.width(cardWidth).animateItem(),
                     shape = RoundedCornerShape(12.dp),
                     selected = isCurrent,
                     subtle = !isCurrent,
                     onClick = { onSelect(variant) },
                     focusScale = 1.03f,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -662,6 +668,7 @@ private fun SourceVariantSection(
                             fontSize = 10.sp,
                             fontWeight = if (outcome != null) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
