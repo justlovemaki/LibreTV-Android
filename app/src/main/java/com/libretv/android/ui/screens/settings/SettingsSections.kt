@@ -7,8 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -155,7 +153,6 @@ internal fun ServerStatusHeroCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsSectionContent(
     section: SettingsSection,
@@ -379,30 +376,22 @@ internal fun SettingsSectionContent(
 
                 SettingsSection.VOD -> {
                     val enabledCount = allVodSources.count { !disabledVodKeys.contains(it.key) }
-                    val failedCount = state.vodSourceHealth.values.count { !it.ok }
+                    // 第一行始终保持单行均衡对齐：标题 + 测活/暂停 + 添加，绝不折行跳动
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
                             text = "点播源 ($enabledCount/${allVodSources.size})",
                             color = p.textPrimary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
-                        LiquidButton(compact = true, onClick = onOpenAddVod) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Text("添加源", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        }
-                    }
-
-                    if (allVodSources.isNotEmpty()) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
+                        if (allVodSources.isNotEmpty()) {
                             LiquidButton(
                                 primary = !state.vodSourceProbing,
                                 danger = state.vodSourceProbing,
@@ -415,20 +404,35 @@ internal fun SettingsSectionContent(
                                     modifier = Modifier.size(15.dp),
                                 )
                                 Text(
-                                    text = if (state.vodSourceProbing) "暂停测试" else "一键测活并停用",
+                                    text = if (state.vodSourceProbing) "暂停" else "测活",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false,
                                 )
                             }
-                            if (failedCount > 0 && !state.vodSourceProbing) {
-                                GlassPillTab(
-                                    label = "停用失效($failedCount)",
-                                    selected = false,
-                                    onClick = { vm.disableFailedVodSources() },
-                                )
-                            }
+                        }
+                        LiquidButton(compact = true, onClick = onOpenAddVod) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Text("添加", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        }
+                    }
+
+                    // 第二行仅展示测活进度/停用汇总 + 单个「全部启用」按钮（测活本身已自动停用失效源，无需多出一排按钮）
+                    if (state.vodSourceProbeProgress.isNotBlank() || disabledVodKeys.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = state.vodSourceProbeProgress.ifBlank { "已停用 ${disabledVodKeys.size} 个失效/禁用源" },
+                                color = if (state.vodSourceProbing) p.accent else p.textMuted,
+                                fontSize = 11.5.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
                             if (disabledVodKeys.isNotEmpty() && !state.vodSourceProbing) {
                                 GlassPillTab(
                                     label = "全部启用",
@@ -437,14 +441,6 @@ internal fun SettingsSectionContent(
                                 )
                             }
                         }
-                    }
-
-                    if (state.vodSourceProbeProgress.isNotBlank() || disabledVodKeys.isNotEmpty()) {
-                        Text(
-                            text = state.vodSourceProbeProgress.ifBlank { "已停用 ${disabledVodKeys.size} 个点播源" },
-                            color = if (state.vodSourceProbing) p.accent else p.textMuted,
-                            fontSize = 11.5.sp,
-                        )
                     }
 
                     if (allVodSources.isEmpty()) {
