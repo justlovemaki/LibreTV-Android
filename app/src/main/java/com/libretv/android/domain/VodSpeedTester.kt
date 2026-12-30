@@ -35,6 +35,61 @@ class VodSpeedTester(
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
         private const val MAX_SAMPLE_BYTES = 64 * 1024 // 64KB 轻量采样，不抢占当前播放带宽
         private const val MAX_CONCURRENCY = 4
+        private const val CACHE_TTL_MS = 5 * 60 * 1000L // 测速结果内存缓存 5 分钟
+        private const val MAX_CACHE_ENTRIES = 160
+    }
+
+    private data class CachedSpeedEntry(
+        val savedAtMs: Long,
+        val outcome: VodSourceSpeedOutcome,
+    )
+
+    private val speedCache = LinkedHashMap<String, CachedSpeedEntry>()
+
+    private fun cacheKey(variantKey: String, episodeIndex: Int): String = "${variantKey}#ep$episodeIndex"
+
+    @Synchronized
+    fun getCachedOutcome(variantKey: String, episodeIndex: Int): VodSourceSpeedOutcome? {
+        val key = cacheKey(variantKey, episodeIndex)
+        val entry = speedCache[key] ?: return null
+        if (System.currentTimeMillis() - entry.savedAtMs > CACHE_TTL_MS) {
+            speedCache.remove(key)
+            return null
+        }
+        return entry.outcome
+    }
+
+    @Synchronized
+    fun getCachedOutcomes(
+        variants: List<SearchResultItem>,
+        episodeIndex: Int,
+    ): Map<String, VodSourceSpeedOutcome> {
+        val now = System.currentTimeMillis()
+        val result = LinkedHashMap<String, VodSourceSpeedOutcome>()
+        variants.forEach { v ->
+            val vKey = variantKey(v)
+            val cKey = cacheKey(vKey, episodeIndex)
+            val entry = speedCache[cKey]
+            if (entry != null) {
+                if (now - entry.savedAtMs <= CACHE_TTL_MS) {
+                    result[vKey] = entry.outcome
+                } else {
+                    speedCache.remove(cKey)
+                }
+            }
+        }
+        return result
+    }
+
+    @Synchronized
+    private fun putCachedOutcome(variantKey: String, episodeIndex: Int, outcome: VodSourceSpeedOutcome) {
+        val cKey = cacheKey(variantKey, episodeIndex)
+        speedCache.remove(cKey)
+        speedCache[cKey] = CachedSpeedEntry(System.currentTimeMillis(), outcome)
+        while (speedCache.size > MAX_CACHE_ENTRIES) {
+            val oldest = speedCache.keys.firstOrNull() ?: break
+            speedCache.remove(oldest)
+        }
     }
 
     private val probeClient: OkHttpClient = apiClient.okHttpClient.newBuilder()
@@ -49,7 +104,7 @@ class VodSpeedTester(
 
     fun variantKey(item: SearchResultItem): String = "${item.sourceKey}_${item.vodId}"
 
-    /** 流式并发测速：每完成一个片源立即发射结果，UI 实时刷新速度徽章与最速推荐 */
+    /** 流式并发测速：优先命中 5 分钟缓存，未命中或强制刷新时才并发探测真实流速率 */
     fun probeVariants(
         variants: List<SearchResultItem>,
         allVodSources: List<SourceConfig>,
@@ -57,13 +112,20 @@ class VodSpeedTester(
         config: ServerConnectionConfig,
         serverVerified: Boolean,
         preloadedDetails: Map<String, VideoDetail> = emptyMap(),
+        forceRefresh: Boolean = false,
     ): Flow<VodSourceSpeedOutcome> = channelFlow {
         val semaphore = Semaphore(MAX_CONCURRENCY)
         coroutineScope {
             variants.map { variant ->
                 async(Dispatchers.IO) {
+                    val key = variantKey(variant)
+                    if (!forceRefresh) {
+                        getCachedOutcome(key, episodeIndex)?.let { cached ->
+                            send(cached)
+                            return@async
+                        }
+                    }
                     semaphore.withPermit {
-                        val key = variantKey(variant)
                         val outcome = probeSingleVariant(
                             variant = variant,
                             allVodSources = allVodSources,
@@ -72,6 +134,7 @@ class VodSpeedTester(
                             serverVerified = serverVerified,
                             preloadedDetail = preloadedDetails[key],
                         )
+                        putCachedOutcome(key, episodeIndex, outcome)
                         send(outcome)
                     }
                 }

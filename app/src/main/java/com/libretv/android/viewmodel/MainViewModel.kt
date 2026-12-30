@@ -835,15 +835,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             stopPlayback()
         }
         val resolvedVariants = variants ?: VodAggregator.findAlternatives(item, st.vodResults)
-        val cachedDetail = if (preserveSpeedResults) st.vodSpeedOutcomes[variantKey]?.detail else null
+        val initialEpisode = resumeEpisode.coerceAtLeast(0)
+        val cachedSpeedMap = if (preserveSpeedResults) {
+            st.vodSpeedOutcomes
+        } else {
+            vodSpeedTester.getCachedOutcomes(resolvedVariants, initialEpisode)
+        }
+        val cachedDetail = cachedSpeedMap[variantKey]?.detail
+        val cachedSummary = if (!preserveSpeedResults && cachedSpeedMap.isNotEmpty()) {
+            formatSpeedSummary(cachedSpeedMap, resolvedVariants.size, fromCache = true)
+        } else if (preserveSpeedResults) {
+            st.vodSpeedProgress
+        } else ""
 
         _uiState.update {
             it.copy(
                 selectedVodItem = item,
                 vodSourceVariants = resolvedVariants,
-                vodSpeedOutcomes = if (preserveSpeedResults) it.vodSpeedOutcomes else emptyMap(),
+                vodSpeedOutcomes = cachedSpeedMap,
                 vodSpeedTesting = if (preserveSpeedResults) it.vodSpeedTesting else false,
-                vodSpeedProgress = if (preserveSpeedResults) it.vodSpeedProgress else "",
+                vodSpeedProgress = cachedSummary,
                 vodDetailLoading = cachedDetail == null,
                 vodDetailError = null,
                 currentVodDetail = cachedDetail,
@@ -872,13 +883,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 playVodEpisode(targetEp, startPositionMs = startPos)
             }
-            // 仅在首次打开影片时自动静默测速；若是从「继续观看」直达且尚无其他候选源，则后台补搜同名其他片源
-            if (!preserveSpeedResults) {
-                if (resolvedVariants.size > 1) {
-                    probeVodSources(autoSelectFastest = false, silent = true)
-                } else {
-                    discoverAlternateSourcesInBackground(item)
-                }
+            // 播放时默认关闭自动测速（需手动点「测速」或「选最速」）；仅在从「继续观看」直达且尚无其他源时后台补搜同名片源
+            if (!preserveSpeedResults && resolvedVariants.size <= 1) {
+                discoverAlternateSourcesInBackground(item)
             }
         }
 
@@ -897,12 +904,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(vodDetailLoading = false, vodDetailError = err.message ?: "加载详情失败")
                     }
                     // 详情本身就拉取失败时，若还有其他同名片源则自动切换；若暂无候选源则后台补搜其他源
-                    if (!tryAutoSwitchNextVodSource() && !preserveSpeedResults) {
-                        if (resolvedVariants.size > 1) {
-                            probeVodSources(autoSelectFastest = false, silent = true)
-                        } else {
-                            discoverAlternateSourcesInBackground(item)
-                        }
+                    if (!tryAutoSwitchNextVodSource() && !preserveSpeedResults && resolvedVariants.size <= 1) {
+                        discoverAlternateSourcesInBackground(item)
                     }
                 }
         }
@@ -945,15 +948,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val curItem = _uiState.value.selectedVodItem
             if (curItem?.sourceKey == anchor.sourceKey && curItem.vodId == anchor.vodId && found.size > 1) {
-                _uiState.update { it.copy(vodSourceVariants = found.values.toList()) }
-                if (!_uiState.value.vodSpeedTesting && _uiState.value.vodSpeedOutcomes.isEmpty()) {
-                    probeVodSources(autoSelectFastest = false, silent = true)
+                val allVariants = found.values.toList()
+                val epIdx = _uiState.value.currentEpisodeIndex.coerceAtLeast(0)
+                val cachedMap = vodSpeedTester.getCachedOutcomes(allVariants, epIdx)
+                _uiState.update {
+                    it.copy(
+                        vodSourceVariants = allVariants,
+                        vodSpeedOutcomes = cachedMap.ifEmpty { it.vodSpeedOutcomes },
+                        vodSpeedProgress = if (cachedMap.isNotEmpty()) formatSpeedSummary(cachedMap, allVariants.size, fromCache = true) else it.vodSpeedProgress,
+                    )
                 }
             }
         }
     }
 
-    /** 并发测速当前影片的全部聚合片源（可手动触发，也可点击「选最速」自动测完并切换） */
+    /** 手动并发测速当前影片的全部聚合片源（未命中 5 分钟缓存的自动实测；全部已缓存时再次点击则强制重测） */
     fun probeVodSources(autoSelectFastest: Boolean = false, silent: Boolean = false) {
         val st = _uiState.value
         val variants = st.vodSourceVariants
@@ -969,8 +978,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         vodSpeedJob?.cancel()
         val targetEpisode = st.currentEpisodeIndex.coerceAtLeast(0)
+        val cachedNow = vodSpeedTester.getCachedOutcomes(variants, targetEpisode)
+        val allCached = cachedNow.size == variants.size
+        // 手动点「测速」且全部结果仍在 5 分钟缓存期内 → 强制重新测速；点「选最速」则直接复用缓存
+        val forceRefresh = !autoSelectFastest && allCached
+
         val preloaded = buildMap<String, VideoDetail> {
             st.vodSpeedOutcomes.forEach { (k, v) -> v.detail?.let { put(k, it) } }
+            cachedNow.forEach { (k, v) -> v.detail?.let { put(k, it) } }
             val activeItem = st.selectedVodItem
             val activeDetail = st.currentVodDetail
             if (activeItem != null && activeDetail != null) {
@@ -981,12 +996,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 vodSpeedTesting = true,
-                vodSpeedOutcomes = emptyMap(),
-                vodSpeedProgress = "测速 0/${variants.size}",
+                vodSpeedOutcomes = if (forceRefresh) emptyMap() else cachedNow,
+                vodSpeedProgress = if (forceRefresh) "重新测速 0/${variants.size}" else "测速 ${cachedNow.size}/${variants.size}",
             )
         }
         if (!silent) {
-            showToast(if (autoSelectFastest) "正在测速并自动选择最速片源..." else "正在测速 ${variants.size} 个片源...")
+            showToast(
+                when {
+                    autoSelectFastest -> "正在测速并自动选择最速片源..."
+                    forceRefresh -> "正在重新测速 ${variants.size} 个片源..."
+                    cachedNow.isNotEmpty() -> "复用 ${cachedNow.size} 条缓存，测速其余 ${variants.size - cachedNow.size} 个片源..."
+                    else -> "正在测速 ${variants.size} 个片源..."
+                }
+            )
         }
 
         vodSpeedJob = viewModelScope.launch {
@@ -998,6 +1020,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 config = st.serverConfig,
                 serverVerified = st.serverVerified,
                 preloadedDetails = preloaded,
+                forceRefresh = forceRefresh,
             ).catch { err ->
                 _uiState.update {
                     it.copy(vodSpeedTesting = false, vodSpeedProgress = "测速异常：${err.message}")
@@ -1013,16 +1036,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val finalOutcomes = _uiState.value.vodSpeedOutcomes
-            val okCount = finalOutcomes.values.count { it.ok }
             val bestOutcome = finalOutcomes.values.filter { it.ok }.minByOrNull { it.rankScore() }
             _uiState.update {
                 it.copy(
                     vodSpeedTesting = false,
-                    vodSpeedProgress = if (bestOutcome != null) {
-                        "可用 $okCount/${variants.size} · 最速 ${bestOutcome.sourceName} (${bestOutcome.formatBadge()})"
-                    } else {
-                        "测速完成：暂无可用片源 ($okCount/${variants.size})"
-                    },
+                    vodSpeedProgress = formatSpeedSummary(finalOutcomes, variants.size, fromCache = false),
                 )
             }
 
@@ -1041,6 +1059,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     showToast("所有片源测速均不可用，建议检查网络或开启代理")
                 }
             }
+        }
+    }
+
+    private fun formatSpeedSummary(
+        outcomes: Map<String, VodSourceSpeedOutcome>,
+        total: Int,
+        fromCache: Boolean,
+    ): String {
+        val okCount = outcomes.values.count { it.ok }
+        val best = outcomes.values.filter { it.ok }.minByOrNull { it.rankScore() }
+        val prefix = if (fromCache) "缓存 " else ""
+        return if (best != null) {
+            "${prefix}可用 $okCount/$total · 最速 ${best.sourceName} (${best.formatBadge()})"
+        } else {
+            "${prefix}暂无可用片源 ($okCount/$total)"
         }
     }
 
