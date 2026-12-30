@@ -611,18 +611,26 @@ class LibreTvApiClient {
             }.flowOn(Dispatchers.IO)
         }
 
-        // 客户端并行直连 Apple CMS V10（单源失败自动回退自定义代理）
+        // 客户端并行直连 Apple CMS V10（单源失败自动回退自定义代理；开启过滤成人时跳过成人源与成人分类）
+        val adultCategoryRegex = Regex("伦理|情色|福利|成人|写真|三级|里番|无码|有码|美女视频|涩|AV", RegexOption.IGNORE_CASE)
+        val filteredSources = if (config.filterAdult) sources.filterNot { it.isAdult } else sources
+
         return channelFlow {
             val allResults = mutableListOf<SearchResultItem>()
             coroutineScope {
-                sources.take(25).map { src ->
+                filteredSources.take(25).map { src ->
                     async(Dispatchers.IO) {
                         val start = System.currentTimeMillis()
                         val items = runCatching {
                             val sep = if (src.url.contains('?')) '&' else '?'
                             val target = "${src.url.trimEnd('/')}${sep}ac=videolist&wd=${enc(keyword)}&pg=1"
                             val raw = fetchTextWithFallback(target, config, mapOf("Accept" to "application/json"))
-                            M3uAndCmsParser.parseCmsSearchList(raw, src)
+                            val parsed = M3uAndCmsParser.parseCmsSearchList(raw, src)
+                            if (config.filterAdult) {
+                                parsed.filterNot { item ->
+                                    item.isAdult == true || (!item.typeName.isNullOrBlank() && adultCategoryRegex.containsMatchIn(item.typeName))
+                                }
+                            } else parsed
                         }
                         val ms = (System.currentTimeMillis() - start).toInt()
                         if (items.isSuccess) {

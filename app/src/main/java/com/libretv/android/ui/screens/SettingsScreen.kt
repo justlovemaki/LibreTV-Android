@@ -274,13 +274,20 @@ fun SettingsScreen(
     if (showAddVodDialog) {
         var name by remember { mutableStateOf("") }
         var url by remember { mutableStateOf("") }
+        var isAdult by remember { mutableStateOf(false) }
         GlassModalDialog(title = "添加本地 Apple CMS 点播源", onDismiss = { showAddVodDialog = false }) {
             GlassTextField(value = name, onValueChange = { name = it }, placeholder = "名称（如 影视采集源 A）", modifier = Modifier.fillMaxWidth())
             GlassTextField(value = url, onValueChange = { url = it }, placeholder = "API 地址 (api.php/provide/vod)", modifier = Modifier.fillMaxWidth())
+            CleanSwitchRow(
+                title = "标记为成人内容源 (18+)",
+                subtitle = "在「外观与偏好」开启过滤成人内容时自动跳过此源",
+                checked = isAdult,
+                onCheckedChange = { isAdult = it },
+            )
             LiquidButton(
                 primary = true,
                 onClick = {
-                    vm.addLocalVodSource(name, url)
+                    vm.addLocalVodSource(name, url, isAdult)
                     showAddVodDialog = false
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -578,10 +585,29 @@ private fun SettingsSectionContent(
                                     colors = CheckboxDefaults.colors(checkedColor = p.accent),
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(src.name, color = p.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(src.name, color = p.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (src.isAdult) {
+                                            Text(
+                                                text = "18+",
+                                                color = p.danger,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(5.dp))
+                                                    .background(p.danger.copy(alpha = 0.16f))
+                                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
                                     Text("${originLabel(src.origin)} · ${src.url}", color = p.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 if (src.origin != "server") {
+                                    GlassPillTab(
+                                        label = if (src.isAdult) "18+" else "常规",
+                                        selected = src.isAdult,
+                                        onClick = { vm.toggleVodSourceAdult(src.url) },
+                                    )
                                     IconButton(onClick = { vm.removeLocalVodSource(src.url) }) {
                                         Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = p.danger, modifier = Modifier.size(17.dp))
                                     }

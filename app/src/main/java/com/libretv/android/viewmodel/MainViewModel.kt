@@ -842,7 +842,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addLocalVodSource(name: String, url: String) {
+    fun addLocalVodSource(name: String, url: String, isAdult: Boolean = false) {
         val u = url.trim()
         val n = name.trim().ifEmpty { u }
         if (!u.startsWith("http", true)) {
@@ -859,10 +859,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 key = "local_vod_${System.currentTimeMillis()}",
                 name = n,
                 url = u,
+                isAdult = isAdult,
                 origin = "custom",
             )
             store.saveCustomVodSources(listOf(added) + cur)
             showToast("已添加本地点播源：$n")
+        }
+    }
+
+    fun toggleVodSourceAdult(url: String) {
+        viewModelScope.launch {
+            val updated = customVodSources.value.map { src ->
+                if (src.url == url) src.copy(isAdult = !src.isAdult) else src
+            }
+            store.saveCustomVodSources(updated)
         }
     }
 
