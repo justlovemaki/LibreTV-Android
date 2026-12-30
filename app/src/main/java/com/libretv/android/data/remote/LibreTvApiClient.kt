@@ -555,15 +555,30 @@ class LibreTvApiClient {
                     async(Dispatchers.IO) {
                         val start = System.currentTimeMillis()
                         val outcome = runCatching {
-                            val req = Request.Builder()
-                                .url(u)
-                                .header("User-Agent", defaultUa)
-                                .header("Range", "bytes=0-1")
-                                .get()
-                                .build()
-                            probeClient.newCall(req).execute().use { res ->
+                            if (u.startsWith("rtsp://", true) || u.startsWith("rtmp://", true) || u.startsWith("rtmps://", true)) {
+                                val uri = java.net.URI(u)
+                                val host = uri.host ?: error("无效主机名")
+                                val port = if (uri.port > 0) uri.port else when {
+                                    u.startsWith("rtsp://", true) -> 554
+                                    u.startsWith("rtmps://", true) -> 443
+                                    else -> 1935
+                                }
+                                java.net.Socket().use { sock ->
+                                    sock.connect(java.net.InetSocketAddress(host, port), 3500)
+                                }
                                 val ms = (System.currentTimeMillis() - start).toInt()
-                                LiveProbeOutcome(url = u, ok = res.isSuccessful, status = res.code, ms = ms, level = "head")
+                                LiveProbeOutcome(url = u, ok = true, status = 200, ms = ms, level = "tcp")
+                            } else {
+                                val req = Request.Builder()
+                                    .url(u)
+                                    .header("User-Agent", defaultUa)
+                                    .header("Range", "bytes=0-1")
+                                    .get()
+                                    .build()
+                                probeClient.newCall(req).execute().use { res ->
+                                    val ms = (System.currentTimeMillis() - start).toInt()
+                                    LiveProbeOutcome(url = u, ok = res.isSuccessful, status = res.code, ms = ms, level = "head")
+                                }
                             }
                         }.getOrElse { err ->
                             LiveProbeOutcome(url = u, ok = false, error = err.message)

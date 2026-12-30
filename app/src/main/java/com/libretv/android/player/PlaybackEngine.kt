@@ -9,8 +9,14 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.datasource.rtmp.RtmpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -37,11 +43,12 @@ data class PlaybackEngineState(
 )
 
 /**
- * 共享播放器引擎（Facade + Observer 模式）：
- * - 使用独立的 HTTP/1.1 媒体 OkHttpClient（规避国内 HLS/M3U8 CDN 因 HTTP/2 多路复用引发的「连接关闭 / StreamReset」）；
- * - 生命周期绑定至 MainViewModel，在竖屏/横屏/全屏切换时复用同一个 ExoPlayer 实例，零重载、零进度丢失；
- * - 内置直播断流指数退避重连、点播瞬时 IO 重试与起播失败自动切源，以及缓冲卡死看门狗；
- * - 自动在后台（ON_PAUSE）暂停播放并回写点播观看进度。
+ * 全格式共享播放器引擎（Facade + Strategy + Observer 模式）：
+ * - 启用 Jellyfin Media3 FFmpeg 音频软解扩展（`EXTENSION_RENDERER_MODE_ON` + `enableDecoderFallback`），
+ *   硬解优先，遇 AC3 / E-AC3 / DTS / TrueHD / MP2 / FLAC 等系统缺失解码器时无缝软解，告别“有画无声”；
+ * - 协议路由支持 HLS / DASH / SmoothStreaming / MP4 / MKV / FLV / TS / RTSP（含 TCP 回退）/ RTMP；
+ * - 遇到无 `.m3u8` 后缀的动态流报容器解析错误时，自动切 `HlsMediaSource`（chunkless）兜底重试；
+ * - 独立 HTTP/1.1 媒体 OkHttpClient 规避国内 CDN HTTP/2 连接重置，并在全屏/横竖屏切换时零重建复用。
  */
 @OptIn(UnstableApi::class)
 class PlaybackEngine(
@@ -95,11 +102,30 @@ class PlaybackEngine(
         }
         .build()
 
+    private val httpDataSourceFactory: OkHttpDataSource.Factory =
+        OkHttpDataSource.Factory(mediaHttpClient).setUserAgent(MEDIA_UA)
+
+    private val defaultMediaSourceFactory: DefaultMediaSourceFactory =
+        DefaultMediaSourceFactory(httpDataSourceFactory)
+
+    private val hlsMediaSourceFactory: HlsMediaSource.Factory =
+        HlsMediaSource.Factory(httpDataSourceFactory).setAllowChunklessPreparation(true)
+
+    private val rtmpMediaSourceFactory: ProgressiveMediaSource.Factory =
+        ProgressiveMediaSource.Factory(RtmpDataSource.Factory())
+
+    private val rtspUdpMediaSourceFactory: RtspMediaSource.Factory =
+        RtspMediaSource.Factory().setForceUseRtpTcp(false)
+
+    private val rtspTcpMediaSourceFactory: RtspMediaSource.Factory =
+        RtspMediaSource.Factory().setForceUseRtpTcp(true)
+
     val exoPlayer: ExoPlayer = run {
-        val dataSourceFactory = OkHttpDataSource.Factory(mediaHttpClient)
-            .setUserAgent(MEDIA_UA)
-        ExoPlayer.Builder(context.applicationContext)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+        val renderersFactory = DefaultRenderersFactory(context.applicationContext)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setEnableDecoderFallback(true)
+        ExoPlayer.Builder(context.applicationContext, renderersFactory)
+            .setMediaSourceFactory(defaultMediaSourceFactory)
             .build()
     }
 
@@ -110,6 +136,8 @@ class PlaybackEngine(
     private var activeIsLive: Boolean = false
     private var hasRenderedReady: Boolean = false
     private var vodIoRetries: Int = 0
+    private var forcedHlsAttempted: Boolean = false
+    private var forcedRtspTcpAttempted: Boolean = false
     private var lastPersistedAt: Long = 0L
     private var tickerJob: Job? = null
     private var reconnectJob: Job? = null
@@ -165,6 +193,29 @@ class PlaybackEngine(
             reconnectJob?.cancel()
             Log.w(TAG, "Playback error [${error.errorCodeName}] url=$activeUrl cause=${error.cause}", error)
 
+            // 0a. RTSP 遇 NAT/防火墙丢包：自动从 UDP 切换为 RTP over TCP 重试
+            if (activeUrl.startsWith("rtsp://", ignoreCase = true) && !forcedRtspTcpAttempted) {
+                forcedRtspTcpAttempted = true
+                Log.i(TAG, "Retrying RTSP over TCP for $activeUrl")
+                _state.update { it.copy(isBuffering = true, errorMessage = null) }
+                prepareCurrentSource(startPositionMs = 0L, forceHls = false, forceRtspTcp = true)
+                return
+            }
+
+            // 0b. 无 .m3u8 后缀的 HTTP(S) 动态流报格式解析错时，自动强制以 HlsMediaSource 重试
+            if (
+                !forcedHlsAttempted &&
+                (activeUrl.startsWith("http://", true) || activeUrl.startsWith("https://", true)) &&
+                isContainerOrManifestError(error)
+            ) {
+                forcedHlsAttempted = true
+                val resumePos = if (activeIsLive) 0L else exoPlayer.currentPosition.coerceAtLeast(0L)
+                Log.i(TAG, "Retrying extensionless stream as HLS for $activeUrl")
+                _state.update { it.copy(isBuffering = true, errorMessage = null) }
+                prepareCurrentSource(startPositionMs = resumePos, forceHls = true, forceRtspTcp = false)
+                return
+            }
+
             // 1. 点播瞬时网络抖动/连接关闭：先无缝从当前进度自动重试一次
             if (!activeIsLive && isTransientIoError(error) && vodIoRetries < MAX_VOD_IO_RETRIES) {
                 vodIoRetries++
@@ -182,13 +233,13 @@ class PlaybackEngine(
                 return
             }
 
-            // 2. 尝试切换下一条代理回退线路（自定义代理 / 服务端代理）
+            // 2. 尝试切换下一条代理回退线路（内置代理 / 服务端代理）
             if (onAutoFallback()) {
                 _state.update { it.copy(isBuffering = true, errorMessage = null, reconnectAttempt = 0) }
                 return
             }
 
-            // 3. 点播尚未起播就失败：自动尝试下一个同名聚合片源，减少用户手动换源次数
+            // 3. 点播尚未起播就失败：自动尝试下一个同名聚合片源
             if (!activeIsLive && !hasRenderedReady && onAutoSwitchVodSource()) {
                 _state.update { it.copy(isBuffering = true, errorMessage = null, reconnectAttempt = 0) }
                 return
@@ -229,6 +280,9 @@ class PlaybackEngine(
         activeIsLive = isLive
         hasRenderedReady = false
         vodIoRetries = 0
+        val alreadyM3u8 = looksLikeHlsUrl(playableUrl)
+        forcedHlsAttempted = alreadyM3u8
+        forcedRtspTcpAttempted = false
         val safeStart = if (isLive) 0L else startPositionMs.coerceAtLeast(0L)
         _state.update {
             it.copy(
@@ -240,21 +294,57 @@ class PlaybackEngine(
             )
         }
 
-        val mediaItem = MediaItem.fromUri(playableUrl)
-        if (safeStart > 0L) {
-            exoPlayer.setMediaItem(mediaItem, safeStart)
-        } else {
-            exoPlayer.setMediaItem(mediaItem)
-        }
         if (isLive) {
             exoPlayer.playbackParameters = PlaybackParameters(1.0f)
             _state.update { it.copy(speedIndex = 1) }
         } else {
             exoPlayer.playbackParameters = PlaybackParameters(PLAYBACK_SPEEDS[_state.value.speedIndex])
         }
+        prepareCurrentSource(
+            startPositionMs = safeStart,
+            forceHls = alreadyM3u8,
+            forceRtspTcp = false,
+        )
+    }
+
+    private fun prepareCurrentSource(
+        startPositionMs: Long,
+        forceHls: Boolean,
+        forceRtspTcp: Boolean,
+    ) {
+        val source = buildMediaSource(activeUrl, forceHls = forceHls, forceRtspTcp = forceRtspTcp)
+        if (startPositionMs > 0L) {
+            exoPlayer.setMediaSource(source, startPositionMs)
+        } else {
+            exoPlayer.setMediaSource(source)
+        }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
         startStallWatchdog()
+    }
+
+    private fun buildMediaSource(
+        url: String,
+        forceHls: Boolean,
+        forceRtspTcp: Boolean,
+    ): MediaSource {
+        val mediaItem = MediaItem.fromUri(url)
+        val lower = url.lowercase()
+        return when {
+            lower.startsWith("rtmp://") || lower.startsWith("rtmps://") ->
+                rtmpMediaSourceFactory.createMediaSource(mediaItem)
+            lower.startsWith("rtsp://") ->
+                (if (forceRtspTcp) rtspTcpMediaSourceFactory else rtspUdpMediaSourceFactory).createMediaSource(mediaItem)
+            forceHls ->
+                hlsMediaSourceFactory.createMediaSource(mediaItem)
+            else ->
+                defaultMediaSourceFactory.createMediaSource(mediaItem)
+        }
+    }
+
+    private fun looksLikeHlsUrl(url: String): Boolean {
+        val path = url.substringBefore('?').substringBefore('#').lowercase()
+        return path.endsWith(".m3u8") || url.contains(".m3u8", ignoreCase = true)
     }
 
     fun retry() {
@@ -324,6 +414,8 @@ class PlaybackEngine(
         activeUrl = ""
         hasRenderedReady = false
         vodIoRetries = 0
+        forcedHlsAttempted = false
+        forcedRtspTcpAttempted = false
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
         _state.update {
@@ -349,6 +441,14 @@ class PlaybackEngine(
         stallJob?.cancel()
         exoPlayer.removeListener(listener)
         exoPlayer.release()
+    }
+
+    private fun isContainerOrManifestError(error: PlaybackException): Boolean = when (error.errorCode) {
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED -> true
+        else -> false
     }
 
     private fun isTransientIoError(error: PlaybackException): Boolean = when (error.errorCode) {

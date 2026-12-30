@@ -90,7 +90,7 @@ object M3uAndCmsParser {
     }
 
     private fun resolveRelative(url: String, baseUrl: String?): String {
-        if (url.startsWith("http://", true) || url.startsWith("https://", true) || baseUrl.isNullOrBlank()) {
+        if (url.contains("://") || baseUrl.isNullOrBlank()) {
             return url
         }
         return runCatching { URI(baseUrl).resolve(url).toString() }.getOrDefault(url)
