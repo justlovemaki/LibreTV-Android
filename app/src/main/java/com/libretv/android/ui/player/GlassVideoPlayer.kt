@@ -76,8 +76,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.libretv.android.ui.theme.GlassActionButton
-import com.libretv.android.ui.theme.GlassSurface
+import com.libretv.android.ui.theme.LiquidButton
+import com.libretv.android.ui.theme.LiquidGlassBox
 import com.libretv.android.ui.theme.LocalGlassPalette
 import com.libretv.android.viewmodel.ActivePlayback
 import kotlinx.coroutines.delay
@@ -266,9 +266,10 @@ fun GlassVideoPlayer(
 
         // Buffering indicator
         if (isBuffering && errorMessage == null) {
-            GlassSurface(
+            LiquidGlassBox(
                 modifier = Modifier.align(Alignment.Center),
                 shape = CircleShape,
+                strong = true,
                 contentPadding = PaddingValues(14.dp),
             ) {
                 CircularProgressIndicator(
@@ -281,11 +282,11 @@ fun GlassVideoPlayer(
 
         // Error overlay with quick retry
         if (errorMessage != null) {
-            GlassSurface(
+            LiquidGlassBox(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(20.dp),
-                elevated = true,
+                strong = true,
                 contentPadding = PaddingValues(18.dp),
             ) {
                 Column(
@@ -297,8 +298,9 @@ fun GlassVideoPlayer(
                         color = Color(0xFFFCA5A5),
                         fontSize = 13.sp,
                     )
-                    GlassActionButton(
+                    LiquidButton(
                         primary = true,
+                        compact = true,
                         onClick = {
                             errorMessage = null
                             isBuffering = true
@@ -344,7 +346,7 @@ fun GlassVideoPlayer(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (playback.isFullscreen) {
-                        GlassSurface(
+                        LiquidGlassBox(
                             shape = CircleShape,
                             onClick = { (onCloseFullscreen ?: onToggleFullscreen)() },
                             contentPadding = PaddingValues(8.dp),
@@ -394,7 +396,7 @@ fun GlassVideoPlayer(
                     }
 
                     if (!playback.isLive) {
-                        GlassSurface(
+                        LiquidGlassBox(
                             shape = RoundedCornerShape(999.dp),
                             onClick = {
                                 speedIndex = (speedIndex + 1) % speeds.size
@@ -409,7 +411,7 @@ fun GlassVideoPlayer(
                         }
                     }
 
-                    GlassSurface(
+                    LiquidGlassBox(
                         shape = RoundedCornerShape(999.dp),
                         onClick = { resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -462,7 +464,7 @@ fun GlassVideoPlayer(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (onPrev != null) {
-                                GlassSurface(
+                                LiquidGlassBox(
                                     shape = CircleShape,
                                     onClick = onPrev,
                                     contentPadding = PaddingValues(8.dp),
@@ -471,7 +473,7 @@ fun GlassVideoPlayer(
                                 }
                             }
                             if (!playback.isLive) {
-                                GlassSurface(
+                                LiquidGlassBox(
                                     shape = CircleShape,
                                     onClick = { exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) },
                                     contentPadding = PaddingValues(8.dp),
@@ -479,7 +481,7 @@ fun GlassVideoPlayer(
                                     Icon(Icons.Rounded.Replay10, contentDescription = "后退10秒", tint = Color.White, modifier = Modifier.size(18.dp))
                                 }
                             }
-                            GlassSurface(
+                            LiquidGlassBox(
                                 shape = CircleShape,
                                 selected = true,
                                 onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() },
@@ -493,7 +495,7 @@ fun GlassVideoPlayer(
                                 )
                             }
                             if (!playback.isLive) {
-                                GlassSurface(
+                                LiquidGlassBox(
                                     shape = CircleShape,
                                     onClick = { exoPlayer.seekTo(exoPlayer.currentPosition + 10_000L) },
                                     contentPadding = PaddingValues(8.dp),
@@ -502,7 +504,7 @@ fun GlassVideoPlayer(
                                 }
                             }
                             if (onNext != null) {
-                                GlassSurface(
+                                LiquidGlassBox(
                                     shape = CircleShape,
                                     onClick = onNext,
                                     contentPadding = PaddingValues(8.dp),
@@ -531,7 +533,7 @@ fun GlassVideoPlayer(
                             }
                         }
 
-                        GlassSurface(
+                        LiquidGlassBox(
                             shape = CircleShape,
                             onClick = onToggleFullscreen,
                             contentPadding = PaddingValues(8.dp),

@@ -1,5 +1,6 @@
 package com.libretv.android.ui.theme
 
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -14,15 +15,30 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -34,33 +50,49 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 
+/**
+ * V2 液态影院玻璃设计系统（VisionOS / Apple TV+ 风格）：
+ * - 克制的深曜石底色 + 电影级柔和环境光晕，杜绝廉价高饱和蓝紫大色块；
+ * - 玻璃质感用于「悬浮导航、操作胶囊、播放器 HUD、弹窗与抽屉」，海报与列表保持无冗余套盒的高级留白；
+ * - 极细 0.75dp 顶部镜面高光描边 + 清晰的 TV D-Pad 焦点白金外发光环。
+ */
 @Immutable
 data class GlassPalette(
     val isDark: Boolean,
-    val bgTop: Color,
-    val bgMid: Color,
-    val bgBottom: Color,
-    val orbPrimary: Color,
-    val orbSecondary: Color,
-    val orbTertiary: Color,
-    val glassFillTop: Color,
-    val glassFillBottom: Color,
-    val glassFillElevated: Color,
-    val glassBorderTop: Color,
-    val glassBorderBottom: Color,
+    val canvas: Color,
+    val canvasElevated: Color,
+    val ambientGlowA: Color,
+    val ambientGlowB: Color,
+    val glassSurface: Color,
+    val glassSurfaceStrong: Color,
+    val glassSurfaceSubtle: Color,
+    val glassRimTop: Color,
+    val glassRimBottom: Color,
+    val hairline: Color,
     val accent: Color,
-    val accentSecondary: Color,
+    val accentSoft: Color,
+    val onAccent: Color,
     val focusRing: Color,
     val textPrimary: Color,
     val textSecondary: Color,
@@ -72,23 +104,23 @@ data class GlassPalette(
 
 val DarkGlassPalette = GlassPalette(
     isDark = true,
-    bgTop = Color(0xFF050814),
-    bgMid = Color(0xFF0B132B),
-    bgBottom = Color(0xFF070C1A),
-    orbPrimary = Color(0x382563EB),
-    orbSecondary = Color(0x308B5CF6),
-    orbTertiary = Color(0x2806B6D4),
-    glassFillTop = Color(0x24FFFFFF),
-    glassFillBottom = Color(0x0DFFFFFF),
-    glassFillElevated = Color(0x30FFFFFF),
-    glassBorderTop = Color(0x47FFFFFF),
-    glassBorderBottom = Color(0x14FFFFFF),
-    accent = Color(0xFF38BDF8),
-    accentSecondary = Color(0xFF818CF8),
-    focusRing = Color(0xFF38BDF8),
+    canvas = Color(0xFF07090F),
+    canvasElevated = Color(0xFF101420),
+    ambientGlowA = Color(0x1E3B82F6),
+    ambientGlowB = Color(0x188B5CF6),
+    glassSurface = Color(0x1AFFFFFF),
+    glassSurfaceStrong = Color(0xCC121726),
+    glassSurfaceSubtle = Color(0x0DFFFFFF),
+    glassRimTop = Color(0x38FFFFFF),
+    glassRimBottom = Color(0x0CFFFFFF),
+    hairline = Color(0x17FFFFFF),
+    accent = Color(0xFF60A5FA),
+    accentSoft = Color(0x2860A5FA),
+    onAccent = Color(0xFF050812),
+    focusRing = Color(0xE6FFFFFF),
     textPrimary = Color(0xFFF8FAFC),
     textSecondary = Color(0xFFCBD5E1),
-    textMuted = Color(0xFF94A3B8),
+    textMuted = Color(0xFF7C8AA5),
     success = Color(0xFF34D399),
     warning = Color(0xFFFBBF24),
     danger = Color(0xFFF87171),
@@ -96,19 +128,19 @@ val DarkGlassPalette = GlassPalette(
 
 val LightGlassPalette = GlassPalette(
     isDark = false,
-    bgTop = Color(0xFFE0ECFF),
-    bgMid = Color(0xFFF1F5FD),
-    bgBottom = Color(0xFFE8E4FF),
-    orbPrimary = Color(0x333B82F6),
-    orbSecondary = Color(0x2A8B5CF6),
-    orbTertiary = Color(0x2806B6D4),
-    glassFillTop = Color(0xCCFFFFFF),
-    glassFillBottom = Color(0x88FFFFFF),
-    glassFillElevated = Color(0xE6FFFFFF),
-    glassBorderTop = Color(0xE6FFFFFF),
-    glassBorderBottom = Color(0x4D94A3B8),
+    canvas = Color(0xFFF2F5FA),
+    canvasElevated = Color(0xFFFFFFFF),
+    ambientGlowA = Color(0x1C3B82F6),
+    ambientGlowB = Color(0x168B5CF6),
+    glassSurface = Color(0xB8FFFFFF),
+    glassSurfaceStrong = Color(0xE8FFFFFF),
+    glassSurfaceSubtle = Color(0x75FFFFFF),
+    glassRimTop = Color(0xF0FFFFFF),
+    glassRimBottom = Color(0x2464748B),
+    hairline = Color(0x1A0F172A),
     accent = Color(0xFF2563EB),
-    accentSecondary = Color(0xFF7C3AED),
+    accentSoft = Color(0x1C2563EB),
+    onAccent = Color.White,
     focusRing = Color(0xFF2563EB),
     textPrimary = Color(0xFF0F172A),
     textSecondary = Color(0xFF334155),
@@ -129,10 +161,9 @@ fun LibreTvGlassTheme(
     val colorScheme = if (darkTheme) {
         darkColorScheme(
             primary = palette.accent,
-            secondary = palette.accentSecondary,
-            background = palette.bgTop,
-            surface = Color(0xFF0F172A),
-            onPrimary = Color(0xFF020617),
+            background = palette.canvas,
+            surface = palette.canvasElevated,
+            onPrimary = palette.onAccent,
             onBackground = palette.textPrimary,
             onSurface = palette.textPrimary,
             error = palette.danger,
@@ -140,10 +171,9 @@ fun LibreTvGlassTheme(
     } else {
         lightColorScheme(
             primary = palette.accent,
-            secondary = palette.accentSecondary,
-            background = palette.bgTop,
-            surface = Color(0xFFFFFFFF),
-            onPrimary = Color.White,
+            background = palette.canvas,
+            surface = palette.canvasElevated,
+            onPrimary = palette.onAccent,
             onBackground = palette.textPrimary,
             onSurface = palette.textPrimary,
             error = palette.danger,
@@ -154,75 +184,88 @@ fun LibreTvGlassTheme(
         LocalGlassPalette provides palette,
         LocalContentColor provides palette.textPrimary,
     ) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            content = content,
-        )
+        MaterialTheme(colorScheme = colorScheme, content = content)
     }
 }
 
-/**
- * 极光磨砂玻璃背景画布（低开销 GPU 径向渐变 + 深空质感，衬托液态玻璃高光边框）
- */
+/** 极简深空环境光底布（克制低饱和，突出电影海报色彩与液态玻璃高光） */
 @Composable
-fun AuroraGlassBackground(
+fun CinematicGlassCanvas(
     modifier: Modifier = Modifier,
+    ambientImageUrl: String? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val p = LocalGlassPalette.current
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(p.bgTop, p.bgMid, p.bgBottom),
-                )
-            )
+            .background(p.canvas)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(p.orbPrimary, Color.Transparent),
-                    center = Offset(size.width * 0.16f, size.height * 0.12f),
-                    radius = size.maxDimension * 0.52f,
-                ),
-                center = Offset(size.width * 0.16f, size.height * 0.12f),
-                radius = size.maxDimension * 0.52f,
+        // 可选：将当前推荐大片海报柔焦化作顶部氛围环境光（Apple TV+ 风格）
+        if (!ambientImageUrl.isNullOrBlank() && p.isDark) {
+            val blurMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Modifier.blur(56.dp)
+            } else {
+                Modifier
+            }
+            AsyncImage(
+                model = ambientImageUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.24f,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(420.dp)
+                    .then(blurMod),
             )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(p.orbSecondary, Color.Transparent),
-                    center = Offset(size.width * 0.88f, size.height * 0.25f),
-                    radius = size.maxDimension * 0.48f,
-                ),
-                center = Offset(size.width * 0.88f, size.height * 0.25f),
-                radius = size.maxDimension * 0.48f,
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(440.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0x3307090F), p.canvas.copy(alpha = 0.82f), p.canvas)
+                        )
+                    )
             )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(p.orbTertiary, Color.Transparent),
-                    center = Offset(size.width * 0.55f, size.height * 0.92f),
-                    radius = size.maxDimension * 0.45f,
-                ),
-                center = Offset(size.width * 0.55f, size.height * 0.92f),
-                radius = size.maxDimension * 0.45f,
-            )
+        } else {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(p.ambientGlowA, Color.Transparent),
+                        center = Offset(size.width * 0.15f, size.height * 0.08f),
+                        radius = size.maxDimension * 0.55f,
+                    ),
+                    center = Offset(size.width * 0.15f, size.height * 0.08f),
+                    radius = size.maxDimension * 0.55f,
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(p.ambientGlowB, Color.Transparent),
+                        center = Offset(size.width * 0.90f, size.height * 0.82f),
+                        radius = size.maxDimension * 0.50f,
+                    ),
+                    center = Offset(size.width * 0.90f, size.height * 0.82f),
+                    radius = size.maxDimension * 0.50f,
+                )
+            }
         }
         content()
     }
 }
 
 /**
- * 液态玻璃容器：顶部高光描边 + 半透明渐变填充 + 可选点击/TV D-Pad 焦点发光缩放
+ * 液态磨砂玻璃容器：克制半透明填充 + 0.75dp 顶部高光丝线 + D-Pad 聚焦柔光缩放
  */
 @Composable
-fun GlassSurface(
+fun LiquidGlassBox(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(18.dp),
-    elevated: Boolean = false,
+    shape: Shape = RoundedCornerShape(20.dp),
+    strong: Boolean = false,
+    subtle: Boolean = false,
     selected: Boolean = false,
     onClick: (() -> Unit)? = null,
-    focusScale: Float = 1.035f,
+    focusScale: Float = 1.03f,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -232,91 +275,167 @@ fun GlassSurface(
 
     val scale by animateFloatAsState(
         targetValue = if (isFocused && onClick != null) focusScale else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-        label = "glassFocusScale",
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = 460f),
+        label = "liquidGlassScale",
     )
 
+    val fillColor = when {
+        selected -> if (p.isDark) Color(0x33FFFFFF) else p.accentSoft
+        strong -> p.glassSurfaceStrong
+        subtle -> p.glassSurfaceSubtle
+        else -> p.glassSurface
+    }
+
     val borderBrush = when {
-        isFocused && onClick != null -> Brush.linearGradient(listOf(p.focusRing, p.accentSecondary))
-        selected -> Brush.linearGradient(listOf(p.accent.copy(alpha = 0.85f), p.accentSecondary.copy(alpha = 0.55f)))
-        else -> Brush.linearGradient(listOf(p.glassBorderTop, p.glassBorderBottom))
+        isFocused && onClick != null -> SolidColor(p.focusRing)
+        selected -> Brush.linearGradient(listOf(p.accent.copy(alpha = 0.75f), p.glassRimTop))
+        else -> Brush.verticalGradient(listOf(p.glassRimTop, p.glassRimBottom))
     }
-    val borderWidth: Dp = if ((isFocused && onClick != null) || selected) 1.75.dp else 1.dp
+    val borderWidth: Dp = if (isFocused && onClick != null) 1.8.dp else 0.75.dp
 
-    val fillBrush = when {
-        selected -> Brush.linearGradient(
-            listOf(p.accent.copy(alpha = if (p.isDark) 0.28f else 0.18f), p.accentSecondary.copy(alpha = if (p.isDark) 0.16f else 0.10f))
-        )
-        elevated -> Brush.linearGradient(listOf(p.glassFillElevated, p.glassFillBottom))
-        else -> Brush.linearGradient(listOf(p.glassFillTop, p.glassFillBottom))
-    }
+    val baseMod = modifier
+        .scale(scale)
+        .clip(shape)
+        .background(fillColor)
+        .border(BorderStroke(borderWidth, borderBrush), shape)
 
-    val clickableMod = if (onClick != null) {
-        Modifier
-            .scale(scale)
-            .clip(shape)
-            .background(fillBrush)
-            .border(BorderStroke(borderWidth, borderBrush), shape)
+    val finalMod = if (onClick != null) {
+        baseMod
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .focusable(interactionSource = interactionSource)
     } else {
-        Modifier
-            .clip(shape)
-            .background(fillBrush)
-            .border(BorderStroke(borderWidth, borderBrush), shape)
+        baseMod
     }
 
-    Box(
-        modifier = modifier
-            .then(clickableMod)
-            .padding(contentPadding),
-        content = content,
-    )
+    Box(modifier = finalMod.padding(contentPadding), content = content)
 }
 
+/** 轻量胶囊筛选标签（无厚重边框，选中态纯白/主色微光） */
 @Composable
-fun GlassChip(
+fun GlassPillTab(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    leadingContent: (@Composable () -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
 ) {
     val p = LocalGlassPalette.current
-    val textColor by animateColorAsState(
-        targetValue = if (selected) p.textPrimary else p.textSecondary,
-        label = "chipTextColor",
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.05f else 1f,
+        label = "pillScale",
     )
-    GlassSurface(
+    val bg by animateColorAsState(
+        targetValue = when {
+            selected -> if (p.isDark) Color(0xFFF8FAFC) else p.accent
+            else -> if (p.isDark) Color(0x14FFFFFF) else Color(0x99FFFFFF)
+        },
+        label = "pillBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = when {
+            selected -> if (p.isDark) Color(0xFF07090F) else Color.White
+            else -> p.textSecondary
+        },
+        label = "pillFg",
+    )
+    val shape = RoundedCornerShape(999.dp)
+    val border = when {
+        isFocused -> BorderStroke(1.6.dp, p.focusRing)
+        selected -> BorderStroke(0.dp, Color.Transparent)
+        else -> BorderStroke(0.6.dp, p.glassRimTop)
+    }
+
+    Row(
+        modifier = modifier
+            .scale(scale)
+            .clip(shape)
+            .background(bg)
+            .border(border, shape)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .focusable(interactionSource = interactionSource)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (leading != null) {
+            CompositionLocalProvider(LocalContentColor provides fg) { leading() }
+        }
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 分段式玻璃选择器（iOS Segmented Control 风格） */
+@Composable
+fun GlassSegmentedControl(
+    options: List<Pair<String, String>>,
+    selectedKey: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalGlassPalette.current
+    LiquidGlassBox(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
-        selected = selected,
-        onClick = onClick,
-        focusScale = 1.05f,
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        subtle = true,
+        contentPadding = PaddingValues(3.dp),
     ) {
         Row(
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (leadingContent != null) leadingContent()
-            Text(
-                text = label,
-                color = textColor,
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-            )
+            options.forEach { (key, label) ->
+                val active = key == selectedKey
+                val interactionSource = remember { MutableInteractionSource() }
+                val isFocused by interactionSource.collectIsFocusedAsState()
+                val bg = when {
+                    active -> if (p.isDark) Color(0xFFF8FAFC) else p.accent
+                    else -> Color.Transparent
+                }
+                val fg = when {
+                    active -> if (p.isDark) Color(0xFF07090F) else Color.White
+                    else -> p.textSecondary
+                }
+                val shape = RoundedCornerShape(999.dp)
+                Box(
+                    modifier = Modifier
+                        .clip(shape)
+                        .background(bg)
+                        .then(if (isFocused) Modifier.border(1.5.dp, p.focusRing, shape) else Modifier)
+                        .clickable(interactionSource = interactionSource, indication = null) { onSelect(key) }
+                        .focusable(interactionSource = interactionSource)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        color = fg,
+                        fontSize = 12.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }
 
+/** 精致玻璃动作按钮（主按钮为高亮纯白/高对比流光，次按钮为通透磨砂） */
 @Composable
-fun GlassActionButton(
+fun LiquidButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     primary: Boolean = false,
+    danger: Boolean = false,
     enabled: Boolean = true,
+    compact: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     val p = LocalGlassPalette.current
@@ -324,22 +443,29 @@ fun GlassActionButton(
     val isFocused by interactionSource.collectIsFocusedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isFocused && enabled) 1.04f else 1f,
-        label = "btnFocusScale",
+        label = "liquidBtnScale",
     )
-    val shape = RoundedCornerShape(14.dp)
-
+    val shape = RoundedCornerShape(999.dp)
     val bg = when {
-        !enabled -> Brush.linearGradient(listOf(p.glassFillBottom, p.glassFillBottom))
-        primary -> Brush.linearGradient(listOf(p.accent, p.accentSecondary))
-        else -> Brush.linearGradient(listOf(p.glassFillElevated, p.glassFillBottom))
+        !enabled -> p.glassSurfaceSubtle
+        danger -> Color(0x33EF4444)
+        primary -> if (p.isDark) Color(0xFFF8FAFC) else p.accent
+        else -> p.glassSurface
     }
-    val border = if (isFocused && enabled) {
-        BorderStroke(2.dp, Color.White.copy(alpha = 0.9f))
-    } else {
-        BorderStroke(1.dp, if (primary) Color.White.copy(alpha = 0.35f) else p.glassBorderTop)
+    val fg = when {
+        !enabled -> p.textMuted
+        danger -> p.danger
+        primary -> if (p.isDark) Color(0xFF07090F) else Color.White
+        else -> p.textPrimary
+    }
+    val border = when {
+        isFocused && enabled -> BorderStroke(1.8.dp, p.focusRing)
+        primary -> BorderStroke(0.dp, Color.Transparent)
+        danger -> BorderStroke(0.8.dp, p.danger.copy(alpha = 0.45f))
+        else -> BorderStroke(0.75.dp, p.glassRimTop)
     }
 
-    Surface(
+    Row(
         modifier = modifier
             .scale(scale)
             .clip(shape)
@@ -351,19 +477,275 @@ fun GlassActionButton(
                 indication = null,
                 onClick = onClick,
             )
-            .focusable(enabled = enabled, interactionSource = interactionSource),
-        color = Color.Transparent,
-        shape = shape,
+            .focusable(enabled = enabled, interactionSource = interactionSource)
+            .padding(
+                horizontal = if (compact) 12.dp else 18.dp,
+                vertical = if (compact) 7.dp else 10.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        CompositionLocalProvider(
-            LocalContentColor provides if (primary && enabled) Color.White else if (enabled) p.textPrimary else p.textMuted
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                content = content,
+        CompositionLocalProvider(LocalContentColor provides fg) {
+            content()
+        }
+    }
+}
+
+/** 自定义纤细液态玻璃输入框（替代笨重的 Material3 OutlinedTextField） */
+@Composable
+fun GlassTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    singleLine: Boolean = true,
+    height: Dp = 44.dp,
+) {
+    val p = LocalGlassPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(14.dp)
+
+    Row(
+        modifier = modifier
+            .height(height)
+            .clip(shape)
+            .background(if (p.isDark) Color(0x16FFFFFF) else Color(0xCCFFFFFF))
+            .border(
+                BorderStroke(
+                    width = if (isFocused) 1.4.dp else 0.75.dp,
+                    color = if (isFocused) p.accent else p.glassRimTop,
+                ),
+                shape,
             )
+            .padding(horizontal = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (leadingIcon != null) leadingIcon()
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    color = p.textMuted,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = singleLine,
+                textStyle = TextStyle(
+                    color = p.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Normal,
+                ),
+                cursorBrush = SolidColor(p.accent),
+                visualTransformation = visualTransformation,
+                keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
+                interactionSource = interactionSource,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (trailingIcon != null) trailingIcon()
+    }
+}
+
+/**
+ * 影院级无外框海报卡片（Apple TV+ / Infuse 风格）：
+ * 拒绝“海报外面再套一层厚重方框”，纯净 2:3 全出血圆角海报 + 柔光投影 + 极简毛玻璃评分胶囊 + 下方干净文字
+ */
+@Composable
+fun CinemaPosterCard(
+    title: String,
+    imageUrl: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    rating: String? = null,
+    topLeftBadge: String? = null,
+    bottomRightBadge: String? = null,
+) {
+    val p = LocalGlassPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.055f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "posterScale",
+    )
+    val posterShape = RoundedCornerShape(14.dp)
+
+    Column(
+        modifier = modifier
+            .scale(scale)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .focusable(interactionSource = interactionSource),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.68f)
+                .shadow(
+                    elevation = if (isFocused) 14.dp else 6.dp,
+                    shape = posterShape,
+                    ambientColor = Color.Black,
+                    spotColor = Color.Black,
+                )
+                .clip(posterShape)
+                .background(if (p.isDark) Color(0xFF151B2B) else Color(0xFFE2E8F0))
+                .border(
+                    BorderStroke(
+                        width = if (isFocused) 2.2.dp else 0.6.dp,
+                        color = if (isFocused) p.focusRing else p.glassRimTop.copy(alpha = 0.55f),
+                    ),
+                    posterShape,
+                ),
+        ) {
+            if (imageUrl.isNotBlank()) {
+                AsyncImage(
+                    model = imageUrl,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    Icons.Rounded.Movie,
+                    contentDescription = null,
+                    tint = p.textMuted,
+                    modifier = Modifier.align(Alignment.Center).size(30.dp),
+                )
+            }
+
+            if (!topLeftBadge.isNullOrBlank()) {
+                Text(
+                    text = topLeftBadge,
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(Color(0xB30F172A))
+                        .border(0.5.dp, Color(0x33FFFFFF), RoundedCornerShape(7.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+
+            if (!rating.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xB307090F))
+                        .border(0.5.dp, Color(0x33FFFFFF), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(11.dp))
+                    Text(rating, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            if (!bottomRightBadge.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC050811))))
+                )
+                Text(
+                    text = bottomRightBadge,
+                    color = Color(0xFFE2E8F0),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(horizontal = 7.dp, vertical = 5.dp),
+                )
+            }
+        }
+
+        Column(modifier = Modifier.padding(horizontal = 2.dp)) {
+            Text(
+                text = title,
+                color = p.textPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = p.textMuted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** 优雅毛玻璃弹窗（替代表单堆砌） */
+@Composable
+fun GlassModalDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val p = LocalGlassPalette.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        LiquidGlassBox(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .padding(vertical = 16.dp),
+            shape = RoundedCornerShape(24.dp),
+            strong = true,
+            contentPadding = PaddingValues(18.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(title, color = p.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    LiquidGlassBox(
+                        shape = CircleShape,
+                        onClick = onDismiss,
+                        contentPadding = PaddingValues(6.dp),
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = p.textSecondary, modifier = Modifier.size(16.dp))
+                    }
+                }
+                content()
+            }
         }
     }
 }

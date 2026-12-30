@@ -1,6 +1,7 @@
 package com.libretv.android.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,48 +20,50 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import com.libretv.android.data.model.SearchResultItem
-import com.libretv.android.ui.DeviceFormFactor
+import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.MainDestination
 import com.libretv.android.ui.player.GlassVideoPlayer
-import com.libretv.android.ui.theme.GlassActionButton
-import com.libretv.android.ui.theme.GlassSurface
+import com.libretv.android.ui.theme.CinemaPosterCard
+import com.libretv.android.ui.theme.GlassSegmentedControl
+import com.libretv.android.ui.theme.GlassTextField
+import com.libretv.android.ui.theme.LiquidButton
+import com.libretv.android.ui.theme.LiquidGlassBox
 import com.libretv.android.ui.theme.LocalGlassPalette
 import com.libretv.android.viewmodel.MainViewModel
 
 @Composable
 fun VodScreen(
     vm: MainViewModel,
-    formFactor: DeviceFormFactor,
+    metrics: AdaptiveMetrics,
     bottomPadding: PaddingValues,
 ) {
     val state by vm.uiState.collectAsState()
@@ -69,120 +72,122 @@ fun VodScreen(
     val p = LocalGlassPalette.current
 
     if (state.selectedVodItem != null) {
-        VodDetailScreen(vm = vm, formFactor = formFactor, bottomPadding = bottomPadding)
+        VodDetailScreen(vm = vm, metrics = metrics, bottomPadding = bottomPadding)
         return
     }
 
     val enabledCount = allVodSources.count { !disabledKeys.contains(it.key) }
-    val padH = if (formFactor == DeviceFormFactor.TV) 24.dp else 14.dp
-    val minCardWidth = when (formFactor) {
-        DeviceFormFactor.TV -> 168.dp
-        DeviceFormFactor.TABLET_OR_LANDSCAPE -> 148.dp
-        DeviceFormFactor.PHONE_PORTRAIT -> 114.dp
+    val padH = if (metrics.isTv) 26.dp else 14.dp
+    val gridColumns = when {
+        metrics.isTv -> GridCells.Adaptive(156.dp)
+        metrics.isLandscapeOrWide -> GridCells.Adaptive(126.dp)
+        else -> GridCells.Fixed(3)
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = padH, vertical = 12.dp),
+            .padding(horizontal = padH, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Glass Search Header
-        GlassSurface(
-            elevated = true,
-            shape = RoundedCornerShape(20.dp),
-            contentPadding = PaddingValues(12.dp),
+        // Spotlight 风格极简玻璃搜索栏（无外层冗余方框）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = state.vodSearchQuery,
-                        onValueChange = vm::setVodSearchQuery,
-                        placeholder = { Text("输入片名、演员，跨源聚合搜索...", fontSize = 13.sp, color = p.textMuted) },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = p.accent, modifier = Modifier.size(18.dp)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { vm.searchVod() }),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = p.accent,
-                            unfocusedBorderColor = p.glassBorderTop,
-                            focusedTextColor = p.textPrimary,
-                            unfocusedTextColor = p.textPrimary,
-                        ),
-                    )
-                    GlassActionButton(primary = true, onClick = { vm.searchVod() }) {
-                        Text(if (state.vodSearching) "搜索中" else "搜索", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            GlassTextField(
+                value = state.vodSearchQuery,
+                onValueChange = vm::setVodSearchQuery,
+                placeholder = "搜索电影、剧集、动漫...",
+                height = 44.dp,
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = p.accent, modifier = Modifier.size(18.dp)) },
+                trailingIcon = if (state.vodSearchQuery.isNotEmpty()) {
+                    {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "清空",
+                            tint = p.textMuted,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .clickable { vm.setVodSearchQuery("") },
+                        )
                     }
-                    GlassSurface(
-                        shape = RoundedCornerShape(14.dp),
-                        onClick = { vm.selectTab(MainDestination.SETTINGS) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Icon(Icons.Rounded.Tune, contentDescription = "管理点播源", tint = p.textPrimary, modifier = Modifier.size(16.dp))
-                            Text("源($enabledCount)", color = p.textPrimary, fontSize = 12.sp)
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(state.vodSearchStatus, color = p.textSecondary, fontSize = 12.sp)
-                    if (state.vodSearching) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = p.accent, strokeWidth = 2.dp)
-                    }
+                } else null,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { vm.searchVod() }),
+                modifier = Modifier.weight(1f),
+            )
+            LiquidButton(primary = true, compact = true, onClick = { vm.searchVod() }) {
+                Text(if (state.vodSearching) "搜索中" else "搜索", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+            LiquidGlassBox(
+                shape = RoundedCornerShape(999.dp),
+                subtle = true,
+                onClick = { vm.selectTab(MainDestination.SETTINGS) },
+                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 9.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Rounded.Tune, contentDescription = "点播源", tint = p.textSecondary, modifier = Modifier.size(15.dp))
+                    Text("$enabledCount", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
 
-        // Results Grid
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(state.vodSearchStatus, color = p.textMuted, fontSize = 12.sp)
+            if (state.vodSearching) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), color = p.accent, strokeWidth = 2.dp)
+            }
+        }
+
         if (state.vodResults.isEmpty() && !state.vodSearching) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                GlassSurface(contentPadding = PaddingValues(24.dp)) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Rounded.Movie, contentDescription = null, tint = p.accent, modifier = Modifier.size(40.dp))
-                        Text(
-                            text = if (enabledCount == 0) "尚未配置点播源" else "输入片名开始聚合搜索",
-                            color = p.textPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = if (enabledCount == 0) "可连接 LibreTV 服务端同步，或在设置中导入订阅 / 添加 Apple CMS 点播源" else "支持 LibreTV 服务端加速聚合或纯客户端直连搜索",
-                            color = p.textMuted,
-                            fontSize = 12.sp,
-                        )
-                        if (enabledCount == 0) {
-                            GlassActionButton(primary = true, onClick = { vm.selectTab(MainDestination.SETTINGS) }) {
-                                Text("前往配置点播源", fontSize = 13.sp)
-                            }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(24.dp),
+                ) {
+                    Icon(Icons.Rounded.Movie, contentDescription = null, tint = p.textMuted.copy(alpha = 0.5f), modifier = Modifier.size(44.dp))
+                    Text(
+                        text = if (enabledCount == 0) "尚未配置点播源" else "输入关键词跨源聚合搜索",
+                        color = p.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = if (enabledCount == 0) "前往设置连接 LibreTV、导入订阅或手动添加点播源" else "支持 LibreTV 服务端流式聚合与本地直连",
+                        color = p.textMuted,
+                        fontSize = 12.sp,
+                    )
+                    if (enabledCount == 0) {
+                        LiquidButton(primary = true, compact = true, onClick = { vm.selectTab(MainDestination.SETTINGS) }) {
+                            Text("配置点播源", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = minCardWidth),
+                columns = gridColumns,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = bottomPadding.calculateBottomPadding() + 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = bottomPadding.calculateBottomPadding() + 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 items(state.vodResults, key = { "${it.sourceKey}_${it.vodId}" }) { item ->
-                    VodResultCard(
-                        item = item,
+                    val sub = listOfNotNull(item.year, item.typeName).filter { it.isNotBlank() }.joinToString(" · ")
+                    CinemaPosterCard(
+                        title = item.name,
                         imageUrl = vm.resolveImageUrl(item.pic),
+                        subtitle = sub.ifBlank { null },
+                        topLeftBadge = item.sourceName.ifBlank { null },
+                        bottomRightBadge = item.remarks,
                         onClick = { vm.openVodDetail(item) },
                     )
                 }
@@ -192,93 +197,9 @@ fun VodScreen(
 }
 
 @Composable
-private fun VodResultCard(
-    item: SearchResultItem,
-    imageUrl: String,
-    onClick: () -> Unit,
-) {
-    val p = LocalGlassPalette.current
-    GlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        onClick = onClick,
-        focusScale = 1.045f,
-    ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(0.72f)
-                    .background(Color(0x1FFFFFFF)),
-            ) {
-                if (imageUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = imageUrl,
-                        contentDescription = item.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Icon(Icons.Rounded.Movie, contentDescription = null, tint = p.textMuted, modifier = Modifier.align(Alignment.Center).size(30.dp))
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC020617))))
-                )
-                if (item.sourceName.isNotBlank()) {
-                    Text(
-                        text = item.sourceName,
-                        color = Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(6.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xB32563EB))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-                if (!item.remarks.isNullOrBlank()) {
-                    Text(
-                        text = item.remarks,
-                        color = Color(0xFF86EFAC),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(6.dp),
-                    )
-                }
-            }
-            Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp)) {
-                Text(
-                    text = item.name,
-                    color = p.textPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val sub = listOfNotNull(item.year, item.typeName).filter { it.isNotBlank() }.joinToString(" · ")
-                if (sub.isNotBlank()) {
-                    Text(sub, color = p.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun VodDetailScreen(
     vm: MainViewModel,
-    formFactor: DeviceFormFactor,
+    metrics: AdaptiveMetrics,
     bottomPadding: PaddingValues,
 ) {
     val state by vm.uiState.collectAsState()
@@ -287,117 +208,99 @@ private fun VodDetailScreen(
     val detail = state.currentVodDetail
     val episodes = detail?.normalizedEpisodes().orEmpty()
     val vodPlayback = state.playback?.takeIf { !it.isLive }
-    val isWide = formFactor != DeviceFormFactor.PHONE_PORTRAIT
-    val padH = if (formFactor == DeviceFormFactor.TV) 22.dp else 12.dp
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = padH, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        // Top back bar
+    if (metrics.isLandscapeOrWide) {
+        // 横屏 / 平板 / TV 专属详情页：左 66% 全高影院播放器 + 右 34% 磨砂玻璃选集/简介切换侧栏
+        var sideTab by remember { mutableStateOf("episodes") }
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = if (metrics.isTv) 18.dp else 10.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            GlassActionButton(onClick = { vm.closeVodDetail() }) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", modifier = Modifier.size(16.dp))
-                Text("返回搜索", fontSize = 13.sp)
-            }
-            Text(
-                text = detail?.videoInfo?.title ?: item.name,
-                color = p.textPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(item.sourceName, color = p.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-        }
-
-        if (state.vodDetailLoading) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = p.accent)
-            }
-            return
-        }
-
-        if (state.vodDetailError != null) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                GlassSurface(contentPadding = PaddingValues(20.dp)) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(state.vodDetailError ?: "加载失败", color = p.danger, fontSize = 13.sp)
-                        GlassActionButton(primary = true, onClick = { vm.openVodDetail(item) }) {
-                            Text("重试", fontSize = 13.sp)
-                        }
-                    }
-                }
-            }
-            return
-        }
-
-        if (isWide) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            Box(
+                modifier = Modifier
+                    .weight(1.75f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color.Black),
             ) {
-                Column(
-                    modifier = Modifier.weight(1.45f).fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    GlassSurface(
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        shape = RoundedCornerShape(20.dp),
-                        elevated = true,
-                    ) {
-                        if (vodPlayback != null) {
-                            GlassVideoPlayer(
-                                playback = vodPlayback,
-                                okHttpClient = vm.apiClient.okHttpClient,
-                                onToggleFullscreen = { vm.setPlayerFullscreen(!vodPlayback.isFullscreen) },
-                                onPrev = if (state.currentEpisodeIndex > 0) ({ vm.playVodEpisode(state.currentEpisodeIndex - 1) }) else null,
-                                onNext = if (state.currentEpisodeIndex + 1 < episodes.size) ({ vm.playVodEpisode(state.currentEpisodeIndex + 1) }) else null,
-                                onEnded = { vm.playNextEpisodeIfAvailable() },
-                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)),
-                            )
-                        }
-                    }
-                    detail?.videoInfo?.desc?.takeIf { it.isNotBlank() }?.let { desc ->
-                        GlassSurface(contentPadding = PaddingValues(12.dp), shape = RoundedCornerShape(14.dp)) {
-                            Text(desc, color = p.textSecondary, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
+                if (state.vodDetailLoading) {
+                    CircularProgressIndicator(color = p.accent, modifier = Modifier.align(Alignment.Center))
+                } else if (vodPlayback != null) {
+                    GlassVideoPlayer(
+                        playback = vodPlayback,
+                        okHttpClient = vm.apiClient.okHttpClient,
+                        onToggleFullscreen = { vm.setPlayerFullscreen(!vodPlayback.isFullscreen) },
+                        onPrev = if (state.currentEpisodeIndex > 0) ({ vm.playVodEpisode(state.currentEpisodeIndex - 1) }) else null,
+                        onNext = if (state.currentEpisodeIndex + 1 < episodes.size) ({ vm.playVodEpisode(state.currentEpisodeIndex + 1) }) else null,
+                        onEnded = { vm.playNextEpisodeIfAvailable() },
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
+            }
 
-                // Right Episode Grid
-                GlassSurface(
-                    modifier = Modifier.weight(0.95f).fillMaxHeight(),
-                    shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(12.dp),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("选集列表（共 ${episodes.size} 集）", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            LiquidGlassBox(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                shape = RoundedCornerShape(22.dp),
+                subtle = true,
+                contentPadding = PaddingValues(12.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LiquidGlassBox(
+                            shape = CircleShape,
+                            onClick = { vm.closeVodDetail() },
+                            contentPadding = PaddingValues(7.dp),
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = p.textPrimary, modifier = Modifier.size(16.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = detail?.videoInfo?.title ?: item.name,
+                                color = p.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(item.sourceName, color = p.accent, fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+
+                    GlassSegmentedControl(
+                        options = listOf("episodes" to "选集 (${episodes.size})", "info" to "简介"),
+                        selectedKey = sideTab,
+                        onSelect = { sideTab = it },
+                    )
+
+                    if (state.vodDetailError != null) {
+                        Text(state.vodDetailError ?: "加载失败", color = p.danger, fontSize = 12.sp)
+                    } else if (sideTab == "episodes") {
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 84.dp),
+                            columns = GridCells.Adaptive(minSize = 72.dp),
                             modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
                             itemsIndexed(episodes) { idx, ep ->
-                                GlassSurface(
-                                    shape = RoundedCornerShape(12.dp),
+                                LiquidGlassBox(
+                                    shape = RoundedCornerShape(10.dp),
                                     selected = idx == state.currentEpisodeIndex,
                                     onClick = { vm.playVodEpisode(idx) },
                                     focusScale = 1.05f,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 9.dp),
                                 ) {
                                     Text(
                                         text = ep.name ?: "第${idx + 1}集",
                                         color = p.textPrimary,
                                         fontSize = 12.sp,
-                                        fontWeight = if (idx == state.currentEpisodeIndex) FontWeight.Bold else FontWeight.Medium,
+                                        fontWeight = if (idx == state.currentEpisodeIndex) FontWeight.Bold else FontWeight.Normal,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.align(Alignment.Center),
@@ -405,81 +308,129 @@ private fun VodDetailScreen(
                                 }
                             }
                         }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            detail?.videoInfo?.let { info ->
+                                val meta = listOfNotNull(info.year, info.area, info.typeName, info.remarks)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" · ")
+                                if (meta.isNotBlank()) Text(meta, color = p.accent, fontSize = 12.sp)
+                                if (!info.director.isNullOrBlank()) Text("导演：${info.director}", color = p.textSecondary, fontSize = 12.sp)
+                                if (!info.actor.isNullOrBlank()) Text("主演：${info.actor}", color = p.textSecondary, fontSize = 12.sp)
+                                if (!info.desc.isNullOrBlank()) Text(info.desc, color = p.textMuted, fontSize = 12.sp, lineHeight = 18.sp)
+                            }
+                        }
                     }
                 }
             }
-        } else {
-            // Portrait Phone layout
+        }
+    } else {
+        // 手机竖屏专属详情页：贴顶 16:9 播放器 + 紧凑标题信息 + 简洁 4 列选集网格
+        var descExpanded by remember { mutableStateOf(false) }
+        Column(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(Color.Black),
+            ) {
+                if (state.vodDetailLoading) {
+                    CircularProgressIndicator(color = p.accent, modifier = Modifier.align(Alignment.Center))
+                } else if (vodPlayback != null) {
+                    GlassVideoPlayer(
+                        playback = vodPlayback,
+                        okHttpClient = vm.apiClient.okHttpClient,
+                        onToggleFullscreen = { vm.setPlayerFullscreen(!vodPlayback.isFullscreen) },
+                        onPrev = if (state.currentEpisodeIndex > 0) ({ vm.playVodEpisode(state.currentEpisodeIndex - 1) }) else null,
+                        onNext = if (state.currentEpisodeIndex + 1 < episodes.size) ({ vm.playVodEpisode(state.currentEpisodeIndex + 1) }) else null,
+                        onEnded = { vm.playNextEpisodeIfAvailable() },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                LiquidGlassBox(
+                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                    shape = CircleShape,
+                    strong = true,
+                    onClick = { vm.closeVodDetail() },
+                    contentPadding = PaddingValues(7.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(17.dp))
+                }
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(bottom = bottomPadding.calculateBottomPadding() + 18.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .padding(bottom = bottomPadding.calculateBottomPadding() + 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                GlassSurface(
-                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
-                    shape = RoundedCornerShape(18.dp),
-                    elevated = true,
-                ) {
-                    if (vodPlayback != null) {
-                        GlassVideoPlayer(
-                            playback = vodPlayback,
-                            okHttpClient = vm.apiClient.okHttpClient,
-                            onToggleFullscreen = { vm.setPlayerFullscreen(!vodPlayback.isFullscreen) },
-                            onPrev = if (state.currentEpisodeIndex > 0) ({ vm.playVodEpisode(state.currentEpisodeIndex - 1) }) else null,
-                            onNext = if (state.currentEpisodeIndex + 1 < episodes.size) ({ vm.playVodEpisode(state.currentEpisodeIndex + 1) }) else null,
-                            onEnded = { vm.playNextEpisodeIfAvailable() },
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(18.dp)),
-                        )
-                    }
-                }
-
-                // Meta & Synopsis
-                detail?.videoInfo?.let { info ->
-                    GlassSurface(contentPadding = PaddingValues(14.dp), shape = RoundedCornerShape(16.dp)) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val meta = listOfNotNull(info.year, info.area, info.typeName, info.remarks)
-                                .filter { it.isNotBlank() }
-                                .joinToString(" · ")
-                            if (meta.isNotBlank()) Text(meta, color = p.accent, fontSize = 12.sp)
-                            if (!info.director.isNullOrBlank()) Text("导演：${info.director}", color = p.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (!info.actor.isNullOrBlank()) Text("主演：${info.actor}", color = p.textSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (!info.desc.isNullOrBlank()) Text(info.desc, color = p.textMuted, fontSize = 12.sp, lineHeight = 18.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = detail?.videoInfo?.title ?: item.name,
+                        color = p.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    val meta = listOfNotNull(
+                        item.sourceName,
+                        detail?.videoInfo?.year,
+                        detail?.videoInfo?.area,
+                        detail?.videoInfo?.typeName,
+                        detail?.videoInfo?.remarks,
+                    ).filter { it.isNotBlank() }.joinToString(" · ")
+                    if (meta.isNotBlank()) Text(meta, color = p.accent, fontSize = 12.sp)
+                    detail?.videoInfo?.desc?.takeIf { it.isNotBlank() }?.let { desc ->
+                        LiquidGlassBox(
+                            shape = RoundedCornerShape(12.dp),
+                            subtle = true,
+                            onClick = { descExpanded = !descExpanded },
+                            focusScale = 1.0f,
+                            contentPadding = PaddingValues(10.dp),
+                        ) {
+                            Text(
+                                text = desc,
+                                color = p.textMuted,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                maxLines = if (descExpanded) 12 else 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
 
-                // Episodes
-                GlassSurface(contentPadding = PaddingValues(14.dp), shape = RoundedCornerShape(16.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("选集（共 ${episodes.size} 集）", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        episodes.chunked(4).forEachIndexed { rowIdx, rowItems ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                rowItems.forEachIndexed { colIdx, ep ->
-                                    val idx = rowIdx * 4 + colIdx
-                                    GlassSurface(
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(10.dp),
-                                        selected = idx == state.currentEpisodeIndex,
-                                        onClick = { vm.playVodEpisode(idx) },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                                    ) {
-                                        Text(
-                                            text = ep.name ?: "第${idx + 1}集",
-                                            color = p.textPrimary,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.align(Alignment.Center),
-                                        )
-                                    }
+                if (state.vodDetailError != null) {
+                    Text(state.vodDetailError ?: "加载失败", color = p.danger, fontSize = 13.sp)
+                } else {
+                    Text("选集 (${episodes.size})", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    episodes.chunked(4).forEachIndexed { rIdx, row ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEachIndexed { cIdx, ep ->
+                                val idx = rIdx * 4 + cIdx
+                                LiquidGlassBox(
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(11.dp),
+                                    selected = idx == state.currentEpisodeIndex,
+                                    onClick = { vm.playVodEpisode(idx) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                                ) {
+                                    Text(
+                                        text = ep.name ?: "第${idx + 1}集",
+                                        color = p.textPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (idx == state.currentEpisodeIndex) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.align(Alignment.Center),
+                                    )
                                 }
-                                repeat(4 - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
                             }
+                            repeat(4 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
                         }
                     }
                 }

@@ -6,7 +6,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -41,7 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -51,17 +57,17 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.libretv.android.ui.DeviceFormFactor
+import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.MainDestination
 import com.libretv.android.ui.player.GlassVideoPlayer
-import com.libretv.android.ui.rememberFormFactor
+import com.libretv.android.ui.rememberAdaptiveMetrics
 import com.libretv.android.ui.screens.HomeScreen
 import com.libretv.android.ui.screens.IptvScreen
 import com.libretv.android.ui.screens.SettingsScreen
 import com.libretv.android.ui.screens.VodScreen
-import com.libretv.android.ui.theme.AuroraGlassBackground
-import com.libretv.android.ui.theme.GlassSurface
+import com.libretv.android.ui.theme.CinematicGlassCanvas
 import com.libretv.android.ui.theme.LibreTvGlassTheme
+import com.libretv.android.ui.theme.LiquidGlassBox
 import com.libretv.android.ui.theme.LocalGlassPalette
 import com.libretv.android.viewmodel.MainViewModel
 
@@ -73,22 +79,21 @@ class MainActivity : ComponentActivity() {
         setContent {
             val vm: MainViewModel = viewModel()
             val state by vm.uiState.collectAsState()
-            val formFactor = rememberFormFactor()
+            val metrics = rememberAdaptiveMetrics()
 
-            // Manage immersive fullscreen & landscape orientation on phone when fullscreen player is active
             val isFullscreen = state.playback?.isFullscreen == true
-            DisposableEffect(isFullscreen, formFactor) {
+            DisposableEffect(isFullscreen, metrics.isTv) {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 controller.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 if (isFullscreen) {
                     controller.hide(WindowInsetsCompat.Type.systemBars())
-                    if (formFactor != DeviceFormFactor.TV) {
+                    if (!metrics.isTv) {
                         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     }
                 } else {
                     controller.show(WindowInsetsCompat.Type.systemBars())
-                    if (formFactor != DeviceFormFactor.TV) {
+                    if (!metrics.isTv) {
                         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                     }
                 }
@@ -96,7 +101,7 @@ class MainActivity : ComponentActivity() {
             }
 
             LibreTvGlassTheme(darkTheme = state.serverConfig.darkTheme) {
-                MainRootScaffold(vm = vm, formFactor = formFactor)
+                MainRootScaffold(vm = vm, metrics = metrics)
             }
         }
     }
@@ -105,7 +110,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MainRootScaffold(
     vm: MainViewModel,
-    formFactor: DeviceFormFactor,
+    metrics: AdaptiveMetrics,
 ) {
     val state by vm.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -120,9 +125,7 @@ private fun MainRootScaffold(
 
     val fullscreenPlayback = state.playback?.takeIf { it.isFullscreen }
     if (fullscreenPlayback != null) {
-        BackHandler {
-            vm.setPlayerFullscreen(false)
-        }
+        BackHandler { vm.setPlayerFullscreen(false) }
         val episodes = state.currentVodDetail?.normalizedEpisodes().orEmpty()
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
             GlassVideoPlayer(
@@ -147,30 +150,36 @@ private fun MainRootScaffold(
         return
     }
 
-    AuroraGlassBackground {
-        val useLeftRail = formFactor != DeviceFormFactor.PHONE_PORTRAIT
-        if (useLeftRail) {
+    val ambientPoster = if (state.currentTab == MainDestination.HOME) {
+        state.recommendItems.firstOrNull()?.cover?.let { vm.resolveImageUrl(it) }
+    } else null
+
+    CinematicGlassCanvas(ambientImageUrl = ambientPoster) {
+        if (metrics.isLandscapeOrWide) {
+            // 横屏 / 平板 / Android TV：极窄悬浮液态玻璃侧栏，最大化宽屏观影与内容展示区
             Row(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding(),
             ) {
-                GlassNavigationRail(
+                SlimGlassRail(
                     current = state.currentTab,
                     onSelect = vm::selectTab,
-                    isTv = formFactor == DeviceFormFactor.TV,
+                    isTv = metrics.isTv,
+                    isCompactHeight = metrics.isCompactHeight,
                 )
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     DestinationContent(
                         vm = vm,
                         tab = state.currentTab,
-                        formFactor = formFactor,
+                        metrics = metrics,
                         bottomPadding = PaddingValues(0.dp),
                     )
                 }
             }
         } else {
+            // 手机竖屏：底部悬浮精致液态玻璃胶囊 Dock，单手拇指触达
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -180,15 +189,15 @@ private fun MainRootScaffold(
                 DestinationContent(
                     vm = vm,
                     tab = state.currentTab,
-                    formFactor = formFactor,
-                    bottomPadding = PaddingValues(bottom = 86.dp),
+                    metrics = metrics,
+                    bottomPadding = PaddingValues(bottom = 82.dp),
                 )
-                FloatingGlassBottomBar(
+                FloatingLiquidDock(
                     current = state.currentTab,
                     onSelect = vm::selectTab,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
                 )
             }
         }
@@ -198,7 +207,7 @@ private fun MainRootScaffold(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 10.dp),
+                .padding(top = 8.dp),
         )
     }
 }
@@ -207,14 +216,14 @@ private fun MainRootScaffold(
 private fun DestinationContent(
     vm: MainViewModel,
     tab: MainDestination,
-    formFactor: DeviceFormFactor,
+    metrics: AdaptiveMetrics,
     bottomPadding: PaddingValues,
 ) {
     when (tab) {
-        MainDestination.HOME -> HomeScreen(vm = vm, formFactor = formFactor, bottomPadding = bottomPadding)
-        MainDestination.IPTV -> IptvScreen(vm = vm, formFactor = formFactor, bottomPadding = bottomPadding)
-        MainDestination.VOD -> VodScreen(vm = vm, formFactor = formFactor, bottomPadding = bottomPadding)
-        MainDestination.SETTINGS -> SettingsScreen(vm = vm, formFactor = formFactor, bottomPadding = bottomPadding)
+        MainDestination.HOME -> HomeScreen(vm = vm, metrics = metrics, bottomPadding = bottomPadding)
+        MainDestination.IPTV -> IptvScreen(vm = vm, metrics = metrics, bottomPadding = bottomPadding)
+        MainDestination.VOD -> VodScreen(vm = vm, metrics = metrics, bottomPadding = bottomPadding)
+        MainDestination.SETTINGS -> SettingsScreen(vm = vm, metrics = metrics, bottomPadding = bottomPadding)
     }
 }
 
@@ -225,63 +234,77 @@ private fun MainDestination.icon(): ImageVector = when (this) {
     MainDestination.SETTINGS -> Icons.Rounded.Settings
 }
 
+/** 横屏/平板/TV 极简悬浮玻璃侧栏（手机横屏仅 60dp 宽，不浪费宝贵横向空间） */
 @Composable
-private fun GlassNavigationRail(
+private fun SlimGlassRail(
     current: MainDestination,
     onSelect: (MainDestination) -> Unit,
     isTv: Boolean,
+    isCompactHeight: Boolean,
 ) {
     val p = LocalGlassPalette.current
-    GlassSurface(
+    val railWidth = when {
+        isTv -> 88.dp
+        isCompactHeight -> 58.dp
+        else -> 68.dp
+    }
+
+    LiquidGlassBox(
         modifier = Modifier
             .fillMaxHeight()
-            .padding(start = 12.dp, top = 12.dp, bottom = 12.dp)
-            .width(if (isTv) 104.dp else 82.dp),
+            .padding(start = 10.dp, top = 10.dp, bottom = 10.dp)
+            .width(railWidth),
         shape = RoundedCornerShape(24.dp),
-        elevated = true,
-        contentPadding = PaddingValues(vertical = 18.dp, horizontal = 10.dp),
+        strong = true,
+        contentPadding = PaddingValues(vertical = if (isCompactHeight) 10.dp else 16.dp, horizontal = 6.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 12.dp, Alignment.CenterVertically),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Brush.linearGradient(listOf(p.accent, p.accentSecondary))),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.LiveTv, contentDescription = "LibreTV", tint = Color.White, modifier = Modifier.size(24.dp))
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-
             MainDestination.entries.forEach { dest ->
                 val selected = dest == current
-                GlassSurface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    selected = selected,
-                    onClick = { onSelect(dest) },
-                    focusScale = 1.06f,
-                    contentPadding = PaddingValues(vertical = 11.dp),
+                val interactionSource = remember { MutableInteractionSource() }
+                val isFocused by interactionSource.collectIsFocusedAsState()
+                val bg by animateColorAsState(
+                    targetValue = when {
+                        selected -> if (p.isDark) Color(0xFFF8FAFC) else p.accent
+                        isFocused -> p.glassSurface
+                        else -> Color.Transparent
+                    },
+                    label = "railItemBg",
+                )
+                val fg by animateColorAsState(
+                    targetValue = when {
+                        selected -> if (p.isDark) Color(0xFF07090F) else Color.White
+                        else -> p.textSecondary
+                    },
+                    label = "railItemFg",
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(bg)
+                        .clickable(interactionSource = interactionSource, indication = null) { onSelect(dest) }
+                        .focusable(interactionSource = interactionSource)
+                        .padding(vertical = if (isCompactHeight) 8.dp else 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            dest.icon(),
-                            contentDescription = dest.label,
-                            tint = if (selected) p.accent else p.textSecondary,
-                            modifier = Modifier.size(if (isTv) 24.dp else 21.dp),
-                        )
+                    Icon(
+                        dest.icon(),
+                        contentDescription = dest.label,
+                        tint = fg,
+                        modifier = Modifier.size(if (isTv) 23.dp else 20.dp),
+                    )
+                    if (!isCompactHeight) {
                         Text(
                             text = dest.label,
-                            color = if (selected) p.textPrimary else p.textMuted,
-                            fontSize = if (isTv) 13.sp else 11.sp,
+                            color = fg,
+                            fontSize = if (isTv) 12.sp else 10.5.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         )
                     }
@@ -291,51 +314,63 @@ private fun GlassNavigationRail(
     }
 }
 
+/** 手机竖屏悬浮液态玻璃胶囊 Dock（iOS 26 / VisionOS 风格） */
 @Composable
-private fun FloatingGlassBottomBar(
+private fun FloatingLiquidDock(
     current: MainDestination,
     onSelect: (MainDestination) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalGlassPalette.current
-    GlassSurface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        elevated = true,
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+    val shape = RoundedCornerShape(999.dp)
+    LiquidGlassBox(
+        modifier = modifier
+            .shadow(elevation = 16.dp, shape = shape, ambientColor = Color.Black, spotColor = Color.Black)
+            .fillMaxWidth(),
+        shape = shape,
+        strong = true,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceAround,
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             MainDestination.entries.forEach { dest ->
                 val selected = dest == current
-                GlassSurface(
-                    shape = RoundedCornerShape(20.dp),
-                    selected = selected,
-                    onClick = { onSelect(dest) },
-                    focusScale = 1.05f,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                val bg by animateColorAsState(
+                    targetValue = if (selected) (if (p.isDark) Color(0xFFF8FAFC) else p.accent) else Color.Transparent,
+                    label = "dockBg",
+                )
+                val fg by animateColorAsState(
+                    targetValue = if (selected) (if (p.isDark) Color(0xFF07090F) else Color.White) else p.textSecondary,
+                    label = "dockFg",
+                )
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(bg)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { onSelect(dest) }
+                        .padding(horizontal = if (selected) 16.dp else 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            dest.icon(),
-                            contentDescription = dest.label,
-                            tint = if (selected) p.accent else p.textSecondary,
-                            modifier = Modifier.size(20.dp),
+                    Icon(
+                        dest.icon(),
+                        contentDescription = dest.label,
+                        tint = fg,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    if (selected) {
+                        Text(
+                            text = dest.label,
+                            color = fg,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
                         )
-                        if (selected) {
-                            Text(
-                                text = dest.label,
-                                color = p.textPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
                     }
                 }
             }

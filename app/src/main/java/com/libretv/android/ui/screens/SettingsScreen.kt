@@ -1,10 +1,13 @@
 package com.libretv.android.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -13,12 +16,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -26,17 +32,16 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.RssFeed
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,222 +49,351 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.libretv.android.ui.DeviceFormFactor
-import com.libretv.android.ui.theme.GlassActionButton
-import com.libretv.android.ui.theme.GlassChip
-import com.libretv.android.ui.theme.GlassSurface
+import com.libretv.android.ui.AdaptiveMetrics
+import com.libretv.android.ui.theme.GlassModalDialog
+import com.libretv.android.ui.theme.GlassPillTab
+import com.libretv.android.ui.theme.GlassTextField
+import com.libretv.android.ui.theme.LiquidButton
+import com.libretv.android.ui.theme.LiquidGlassBox
 import com.libretv.android.ui.theme.LocalGlassPalette
 import com.libretv.android.viewmodel.MainViewModel
+
+private enum class SettingsSection(val title: String, val icon: ImageVector) {
+    SERVER("LibreTV 服务端", Icons.Rounded.CloudDone),
+    SUBS("订阅与 EPG", Icons.Rounded.RssFeed),
+    LIVE("IPTV 直播源", Icons.Rounded.LiveTv),
+    VOD("影视点播源", Icons.Rounded.Movie),
+    PREFS("外观与偏好", Icons.Rounded.Tune),
+}
 
 @Composable
 fun SettingsScreen(
     vm: MainViewModel,
-    formFactor: DeviceFormFactor,
+    metrics: AdaptiveMetrics,
     bottomPadding: PaddingValues,
 ) {
     val state by vm.uiState.collectAsState()
-    val allVodSources by vm.allVodSources.collectAsState()
-    val disabledVodKeys by vm.disabledVodKeys.collectAsState()
-    val allLiveSources by vm.allLiveSources.collectAsState()
     val p = LocalGlassPalette.current
 
-    var serverUrlInput by remember { mutableStateOf(state.serverConfig.baseUrl) }
-    var serverPasswordInput by remember { mutableStateOf("") }
-    var subUrlInput by remember { mutableStateOf("") }
-    var customEpgInput by remember { mutableStateOf(state.serverConfig.customEpgUrl) }
-    var newLiveName by remember { mutableStateOf("") }
-    var newLiveUrl by remember { mutableStateOf("") }
-    var newLiveEpg by remember { mutableStateOf("") }
-    var newVodName by remember { mutableStateOf("") }
-    var newVodUrl by remember { mutableStateOf("") }
+    var activeSection by remember { mutableStateOf(SettingsSection.SERVER) }
+    var showServerDialog by remember { mutableStateOf(false) }
+    var showAddLiveDialog by remember { mutableStateOf(false) }
+    var showAddVodDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.serverConfig.baseUrl) {
-        if (serverUrlInput.isBlank() && state.serverConfig.baseUrl.isNotBlank()) {
-            serverUrlInput = state.serverConfig.baseUrl
-        }
-    }
-    LaunchedEffect(state.serverConfig.customEpgUrl) {
-        if (customEpgInput.isBlank() && state.serverConfig.customEpgUrl.isNotBlank()) {
-            customEpgInput = state.serverConfig.customEpgUrl
-        }
-    }
-
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = p.accent,
-        unfocusedBorderColor = p.glassBorderTop,
-        focusedTextColor = p.textPrimary,
-        unfocusedTextColor = p.textPrimary,
-    )
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = if (formFactor == DeviceFormFactor.TV) 26.dp else 14.dp,
-            end = if (formFactor == DeviceFormFactor.TV) 26.dp else 14.dp,
-            top = 14.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 28.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        // 1. LibreTV 服务端连接
-        item {
-            GlassSurface(elevated = true, shape = RoundedCornerShape(22.dp), contentPadding = PaddingValues(16.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.CloudDone, contentDescription = null, tint = p.accent)
-                            Column {
-                                Text("LibreTV 服务端连接（可选）", color = p.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                Text("连接后自动同步服务端点播源、直播源、豆瓣推荐、代理与分片测活", color = p.textMuted, fontSize = 12.sp)
-                            }
-                        }
-                        GlassChip(
-                            label = if (state.serverConfig.darkTheme) "暗色玻璃" else "浅色玻璃",
-                            selected = false,
-                            onClick = { vm.updateServerPreferences { it.copy(darkTheme = !it.darkTheme) } },
-                            leadingContent = {
-                                Icon(
-                                    if (state.serverConfig.darkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                                    contentDescription = null,
-                                    tint = p.accent,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            },
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = serverUrlInput,
-                        onValueChange = { serverUrlInput = it },
-                        label = { Text("服务端地址（如 http://192.168.1.100:8080 或 https://tv.example.com）", fontSize = 12.sp) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = fieldColors,
-                    )
-                    OutlinedTextField(
-                        value = serverPasswordInput,
-                        onValueChange = { serverPasswordInput = it },
-                        label = { Text("访问密码（本地仅保存会话 Token，不保存明文密码）", fontSize = 12.sp) },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = fieldColors,
-                    )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GlassActionButton(
-                            primary = true,
-                            enabled = !state.serverBusy,
-                            onClick = {
-                                vm.loginServer(serverUrlInput, serverPasswordInput)
-                                serverPasswordInput = ""
-                            },
+    if (metrics.isLandscapeOrWide) {
+        // 横屏 / 平板 / TV 专属：主从双栏（左侧毛玻璃分类栏 + 右侧宽敞详情区）
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = if (metrics.isTv) 22.dp else 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            LiquidGlassBox(
+                modifier = Modifier.weight(0.36f).fillMaxHeight(),
+                shape = RoundedCornerShape(22.dp),
+                subtle = true,
+                contentPadding = PaddingValues(10.dp),
+            ) {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(SettingsSection.entries) { sec ->
+                        val selected = sec == activeSection
+                        LiquidGlassBox(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            selected = selected,
+                            subtle = !selected,
+                            onClick = { activeSection = sec },
+                            focusScale = 1.02f,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text(if (state.serverBusy) "连接中..." else "登录并同步", fontSize = 13.sp)
-                        }
-                        GlassActionButton(
-                            enabled = !state.serverBusy,
-                            onClick = { vm.checkServerStatus(serverUrlInput) },
-                        ) {
-                            Text("检测状态", fontSize = 13.sp)
-                        }
-                        if (state.serverVerified || state.serverConfig.token.isNotBlank()) {
-                            GlassActionButton(onClick = { vm.logoutServer() }) {
-                                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("断开", fontSize = 13.sp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(sec.icon, contentDescription = null, tint = if (selected) p.accent else p.textSecondary, modifier = Modifier.size(18.dp))
+                                Text(sec.title, color = p.textPrimary, fontSize = 13.5.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
                             }
                         }
                     }
+                }
+            }
 
-                    GlassSurface(shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(10.dp)) {
-                        Text(
-                            text = state.serverDiagMessage,
-                            color = if (state.serverVerified) p.success else p.textSecondary,
-                            fontSize = 12.sp,
+            LiquidGlassBox(
+                modifier = Modifier.weight(0.64f).fillMaxHeight(),
+                shape = RoundedCornerShape(22.dp),
+                subtle = true,
+                contentPadding = PaddingValues(18.dp),
+            ) {
+                SettingsSectionContent(
+                    section = activeSection,
+                    vm = vm,
+                    onOpenServerDialog = { showServerDialog = true },
+                    onOpenAddLive = { showAddLiveDialog = true },
+                    onOpenAddVod = { showAddVodDialog = true },
+                )
+            }
+        }
+    } else {
+        // 手机竖屏专属：iOS 分组卡片式设置（绝不把 10 个表单直接摊在屏幕上，点开弹窗编辑！）
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 14.dp,
+                end = 14.dp,
+                top = 10.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 26.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            item {
+                Text("设置", color = p.textPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+            }
+            // 顶部醒目服务端状态卡片（点击弹出登录窗）
+            item {
+                ServerStatusHeroCard(vm = vm, onOpenDialog = { showServerDialog = true })
+            }
+            // 分组横向切页，单次只聚焦一个模块，告别超长滚屏表单！
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(SettingsSection.entries.filter { it != SettingsSection.SERVER }) { sec ->
+                        GlassPillTab(
+                            label = sec.title,
+                            selected = activeSection == sec || (activeSection == SettingsSection.SERVER && sec == SettingsSection.LIVE),
+                            onClick = { activeSection = sec },
                         )
                     }
-
-                    // 协同策略开关
-                    SettingsSwitchRow(
-                        title = "服务端解析 M3U 列表",
-                        subtitle = "经 /api/live/playlist 解析分组与台标，规避客户端网络限制",
-                        checked = state.serverConfig.useServerPlaylist,
-                        onCheckedChange = { v -> vm.updateServerPreferences { it.copy(useServerPlaylist = v) } },
-                    )
-                    SettingsSwitchRow(
-                        title = "服务端代理直播流",
-                        subtitle = "经 /api/live/stream 转发 HLS/FLV，支持内网源与防盗链源",
-                        checked = state.serverConfig.useServerLiveProxy,
-                        onCheckedChange = { v -> vm.updateServerPreferences { it.copy(useServerLiveProxy = v) } },
-                    )
-                    SettingsSwitchRow(
-                        title = "服务端分片级测活",
-                        subtitle = "经 /api/live/probe?stream=1 流式返回真实延迟、速率与 HEVC 提示",
-                        checked = state.serverConfig.useServerProbe,
-                        onCheckedChange = { v -> vm.updateServerPreferences { it.copy(useServerProbe = v) } },
-                    )
-                    SettingsSwitchRow(
-                        title = "服务端代理点播流",
-                        subtitle = "经 /api/proxy 代理点播 m3u8 播放",
-                        checked = state.serverConfig.useServerVodProxy,
-                        onCheckedChange = { v -> vm.updateServerPreferences { it.copy(useServerVodProxy = v) } },
-                    )
-                    SettingsSwitchRow(
-                        title = "过滤成人内容",
-                        subtitle = "搜索点播结果时自动过滤成人分类",
-                        checked = state.serverConfig.filterAdult,
-                        onCheckedChange = { v -> vm.updateServerPreferences { it.copy(filterAdult = v) } },
+                }
+            }
+            item {
+                val displaySec = if (activeSection == SettingsSection.SERVER) SettingsSection.LIVE else activeSection
+                LiquidGlassBox(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    subtle = true,
+                    contentPadding = PaddingValues(16.dp),
+                ) {
+                    SettingsSectionContent(
+                        section = displaySec,
+                        vm = vm,
+                        onOpenServerDialog = { showServerDialog = true },
+                        onOpenAddLive = { showAddLiveDialog = true },
+                        onOpenAddVod = { showAddVodDialog = true },
+                        embedScroll = false,
                     )
                 }
             }
         }
+    }
 
-        // 2. 订阅导入与 EPG
-        item {
-            GlassSurface(shape = RoundedCornerShape(22.dp), contentPadding = PaddingValues(16.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.RssFeed, contentDescription = null, tint = p.accent)
-                        Text("远程订阅导入与 EPG", color = p.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    // 弹窗 1：LibreTV 服务端登录
+    if (showServerDialog) {
+        var urlInput by remember { mutableStateOf(state.serverConfig.baseUrl) }
+        var pwdInput by remember { mutableStateOf("") }
+        GlassModalDialog(title = "连接 LibreTV 服务端", onDismiss = { showServerDialog = false }) {
+            GlassTextField(
+                value = urlInput,
+                onValueChange = { urlInput = it },
+                placeholder = "服务端地址，如 https://xxx.vercel.app",
+                modifier = Modifier.fillMaxWidth(),
+            )
+            GlassTextField(
+                value = pwdInput,
+                onValueChange = { pwdInput = it },
+                placeholder = "访问密码（仅用于换取会话 Token）",
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(state.serverDiagMessage, color = if (state.serverVerified) p.success else p.textMuted, fontSize = 12.sp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LiquidButton(
+                    primary = true,
+                    enabled = !state.serverBusy,
+                    onClick = {
+                        vm.loginServer(urlInput, pwdInput)
+                        pwdInput = ""
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(if (state.serverBusy) "连接中..." else "登录并同步", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+                LiquidButton(
+                    enabled = !state.serverBusy,
+                    onClick = { vm.checkServerStatus(urlInput) },
+                ) {
+                    Text("检测", fontSize = 13.sp)
+                }
+            }
+        }
+    }
+
+    // 弹窗 2：添加本地直播源
+    if (showAddLiveDialog) {
+        var name by remember { mutableStateOf("") }
+        var url by remember { mutableStateOf("") }
+        var epg by remember { mutableStateOf("") }
+        GlassModalDialog(title = "添加本地 IPTV 直播源", onDismiss = { showAddLiveDialog = false }) {
+            GlassTextField(value = name, onValueChange = { name = it }, placeholder = "名称（如 我的直播源）", modifier = Modifier.fillMaxWidth())
+            GlassTextField(value = url, onValueChange = { url = it }, placeholder = "M3U 订阅地址 (http/https)", modifier = Modifier.fillMaxWidth())
+            GlassTextField(value = epg, onValueChange = { epg = it }, placeholder = "专属 EPG 地址（可选）", modifier = Modifier.fillMaxWidth())
+            LiquidButton(
+                primary = true,
+                onClick = {
+                    vm.addLocalLiveSource(name, url, epg)
+                    showAddLiveDialog = false
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("保存直播源", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+
+    // 弹窗 3：添加本地点播源
+    if (showAddVodDialog) {
+        var name by remember { mutableStateOf("") }
+        var url by remember { mutableStateOf("") }
+        GlassModalDialog(title = "添加本地 Apple CMS 点播源", onDismiss = { showAddVodDialog = false }) {
+            GlassTextField(value = name, onValueChange = { name = it }, placeholder = "名称（如 影视采集源 A）", modifier = Modifier.fillMaxWidth())
+            GlassTextField(value = url, onValueChange = { url = it }, placeholder = "API 地址 (api.php/provide/vod)", modifier = Modifier.fillMaxWidth())
+            LiquidButton(
+                primary = true,
+                onClick = {
+                    vm.addLocalVodSource(name, url)
+                    showAddVodDialog = false
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("保存点播源", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServerStatusHeroCard(
+    vm: MainViewModel,
+    onOpenDialog: () -> Unit,
+) {
+    val state by vm.uiState.collectAsState()
+    val p = LocalGlassPalette.current
+
+    LiquidGlassBox(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        onClick = onOpenDialog,
+        contentPadding = PaddingValues(16.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(if (state.serverVerified) p.success.copy(alpha = 0.18f) else p.glassSurface),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (state.serverVerified) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                    contentDescription = null,
+                    tint = if (state.serverVerified) p.success else p.textMuted,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (state.serverVerified) "LibreTV ${state.serverVersion.ifBlank { "已连接" }}" else "连接 LibreTV 服务端",
+                    color = p.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = state.serverConfig.baseUrl.ifBlank { "未配置 · 点击登录同步云端源、代理与豆瓣推荐" },
+                    color = p.textMuted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (state.serverVerified) {
+                IconButton(onClick = { vm.logoutServer() }) {
+                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "断开", tint = p.danger, modifier = Modifier.size(18.dp))
+                }
+            } else {
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = p.textMuted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionContent(
+    section: SettingsSection,
+    vm: MainViewModel,
+    onOpenServerDialog: () -> Unit,
+    onOpenAddLive: () -> Unit,
+    onOpenAddVod: () -> Unit,
+    embedScroll: Boolean = true,
+) {
+    val state by vm.uiState.collectAsState()
+    val allLiveSources by vm.allLiveSources.collectAsState()
+    val allVodSources by vm.allVodSources.collectAsState()
+    val disabledVodKeys by vm.disabledVodKeys.collectAsState()
+    val p = LocalGlassPalette.current
+
+    var subInput by remember { mutableStateOf("") }
+    var epgInput by remember(state.serverConfig.customEpgUrl) { mutableStateOf(state.serverConfig.customEpgUrl) }
+
+    val contentBlock: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when (section) {
+                SettingsSection.SERVER -> {
+                    ServerStatusHeroCard(vm = vm, onOpenDialog = onOpenServerDialog)
+                    Text(state.serverDiagMessage, color = p.textMuted, fontSize = 12.sp)
+                    HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
+                    CleanSwitchRow("服务端解析 M3U", "获取分组与台标，规避跨域", state.serverConfig.useServerPlaylist) { v ->
+                        vm.updateServerPreferences { it.copy(useServerPlaylist = v) }
                     }
-                    Text(
-                        "支持 LibreTV-SourceList JSON 与 TVBOX 配置链接（一次导入点播源 + 直播源，独立模式也可用）",
-                        color = p.textMuted,
-                        fontSize = 12.sp,
-                    )
+                    CleanSwitchRow("服务端代理直播流", "通过 /api/live/stream 转发 HLS/FLV", state.serverConfig.useServerLiveProxy) { v ->
+                        vm.updateServerPreferences { it.copy(useServerLiveProxy = v) }
+                    }
+                    CleanSwitchRow("服务端分片级测活", "展示延迟、速率与 HEVC 提示", state.serverConfig.useServerProbe) { v ->
+                        vm.updateServerPreferences { it.copy(useServerProbe = v) }
+                    }
+                    CleanSwitchRow("服务端代理点播流", "通过 /api/proxy 代理点播资源", state.serverConfig.useServerVodProxy) { v ->
+                        vm.updateServerPreferences { it.copy(useServerVodProxy = v) }
+                    }
+                }
+
+                SettingsSection.SUBS -> {
+                    Text("远程订阅导入", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("支持 LibreTV-SourceList JSON 与 TVBOX 配置（独立模式也可直接解析）", color = p.textMuted, fontSize = 12.sp)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = subUrlInput,
-                            onValueChange = { subUrlInput = it },
-                            placeholder = { Text("https://example.com/sources.json", fontSize = 12.sp, color = p.textMuted) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f),
-                            colors = fieldColors,
-                        )
-                        GlassActionButton(primary = true, onClick = { vm.importSubscription(subUrlInput) }) {
-                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text("导入", fontSize = 13.sp)
+                        GlassTextField(value = subInput, onValueChange = { subInput = it }, placeholder = "https://example.com/sources.json", modifier = Modifier.weight(1f))
+                        LiquidButton(primary = true, compact = true, onClick = { vm.importSubscription(subInput) }) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Text("导入", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-
                     if (state.serverDefaultSubscriptions.isNotEmpty()) {
-                        Text("服务端预置订阅（点击一键导入）：", color = p.textSecondary, fontSize = 12.sp)
+                        Text("服务端预置订阅（点击一键导入）", color = p.textSecondary, fontSize = 12.sp)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(state.serverDefaultSubscriptions) { sub ->
-                                GlassChip(
+                                GlassPillTab(
                                     label = sub.name?.takeIf { it.isNotBlank() } ?: sub.url,
                                     selected = false,
                                     onClick = { vm.importSubscription(sub.url) },
@@ -267,183 +401,149 @@ fun SettingsScreen(
                             }
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(4.dp))
+                    HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
+                    Text("默认 XMLTV EPG 地址", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = customEpgInput,
-                            onValueChange = { customEpgInput = it },
-                            label = { Text("默认 XMLTV EPG 地址（可选）", fontSize = 12.sp) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f),
-                            colors = fieldColors,
-                        )
-                        GlassActionButton(onClick = {
-                            vm.updateServerPreferences { it.copy(customEpgUrl = customEpgInput.trim()) }
-                            vm.showToast("已保存默认 EPG 地址")
+                        GlassTextField(value = epgInput, onValueChange = { epgInput = it }, placeholder = "https://epg.example.com/e.xml.gz", modifier = Modifier.weight(1f))
+                        LiquidButton(compact = true, onClick = {
+                            vm.updateServerPreferences { it.copy(customEpgUrl = epgInput.trim()) }
+                            vm.showToast("已保存默认 EPG")
                         }) {
-                            Text("保存", fontSize = 13.sp)
+                            Text("保存", fontSize = 12.5.sp)
                         }
                     }
                 }
-            }
-        }
 
-        // 3. 本地直播源配置
-        item {
-            GlassSurface(shape = RoundedCornerShape(22.dp), contentPadding = PaddingValues(16.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.LiveTv, contentDescription = null, tint = p.accent)
-                        Text("IPTV 直播源管理（共 ${allLiveSources.size} 个）", color = p.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedTextField(
-                        value = newLiveName,
-                        onValueChange = { newLiveName = it },
-                        label = { Text("直播源名称", fontSize = 12.sp) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                SettingsSection.LIVE -> {
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        colors = fieldColors,
-                    )
-                    OutlinedTextField(
-                        value = newLiveUrl,
-                        onValueChange = { newLiveUrl = it },
-                        label = { Text("M3U 订阅 URL", fontSize = 12.sp) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = fieldColors,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = newLiveEpg,
-                            onValueChange = { newLiveEpg = it },
-                            label = { Text("专属 EPG 地址（可选）", fontSize = 12.sp) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f),
-                            colors = fieldColors,
-                        )
-                        GlassActionButton(
-                            primary = true,
-                            onClick = {
-                                vm.addLocalLiveSource(newLiveName, newLiveUrl, newLiveEpg)
-                                newLiveName = ""
-                                newLiveUrl = ""
-                                newLiveEpg = ""
-                            },
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text("添加", fontSize = 13.sp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("IPTV 直播源 (${allLiveSources.size})", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        LiquidButton(primary = true, compact = true, onClick = onOpenAddLive) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Text("添加源", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-
                     allLiveSources.forEach { src ->
-                        GlassSurface(shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("${src.name}  [${originLabel(src.origin)}]", color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                    Text(src.url, color = p.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                if (src.origin == "custom" || src.origin == "subscription") {
-                                    IconButton(onClick = { vm.removeLocalLiveSource(src.url) }) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = p.danger, modifier = Modifier.size(18.dp))
-                                    }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(src.name, color = p.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                Text("${originLabel(src.origin)} · ${src.url}", color = p.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (src.origin == "custom" || src.origin == "subscription") {
+                                IconButton(onClick = { vm.removeLocalLiveSource(src.url) }) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = p.danger, modifier = Modifier.size(17.dp))
                                 }
                             }
                         }
+                        HorizontalDivider(thickness = 0.4.dp, color = p.hairline)
                     }
                 }
-            }
-        }
 
-        // 4. 本地与服务端点播源管理
-        item {
-            GlassSurface(shape = RoundedCornerShape(22.dp), contentPadding = PaddingValues(16.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Movie, contentDescription = null, tint = p.accent)
-                        Text("影视点播源管理（共 ${allVodSources.size} 个）", color = p.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedTextField(
-                        value = newVodName,
-                        onValueChange = { newVodName = it },
-                        label = { Text("点播源名称", fontSize = 12.sp) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                SettingsSection.VOD -> {
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        colors = fieldColors,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = newVodUrl,
-                            onValueChange = { newVodUrl = it },
-                            label = { Text("Apple CMS API 地址 (api.php/provide/vod)", fontSize = 12.sp) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f),
-                            colors = fieldColors,
-                        )
-                        GlassActionButton(
-                            primary = true,
-                            onClick = {
-                                vm.addLocalVodSource(newVodName, newVodUrl)
-                                newVodName = ""
-                                newVodUrl = ""
-                            },
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text("添加", fontSize = 13.sp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("点播源 (${allVodSources.size})", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        LiquidButton(primary = true, compact = true, onClick = onOpenAddVod) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Text("添加源", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-
                     if (allVodSources.isEmpty()) {
-                        Text("暂无点播源，可连接 LibreTV、导入订阅或在上方手动添加。", color = p.textMuted, fontSize = 12.sp)
+                        Text("暂无点播源，点击右上角「添加源」或去「订阅与 EPG」批量导入。", color = p.textMuted, fontSize = 12.sp)
                     } else {
                         allVodSources.forEach { src ->
                             val enabled = !disabledVodKeys.contains(src.key)
-                            GlassSurface(shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Checkbox(
-                                        checked = enabled,
-                                        onCheckedChange = { vm.toggleVodSourceEnabled(src.key) },
-                                        colors = CheckboxDefaults.colors(checkedColor = p.accent),
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("${src.name}  [${originLabel(src.origin)}]", color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                        Text(src.url, color = p.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    if (src.origin != "server") {
-                                        IconButton(onClick = { vm.removeLocalVodSource(src.url) }) {
-                                            Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = p.danger, modifier = Modifier.size(18.dp))
-                                        }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = enabled,
+                                    onCheckedChange = { vm.toggleVodSourceEnabled(src.key) },
+                                    colors = CheckboxDefaults.colors(checkedColor = p.accent),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(src.name, color = p.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                    Text("${originLabel(src.origin)} · ${src.url}", color = p.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (src.origin != "server") {
+                                    IconButton(onClick = { vm.removeLocalVodSource(src.url) }) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = p.danger, modifier = Modifier.size(17.dp))
                                     }
                                 }
                             }
+                            HorizontalDivider(thickness = 0.4.dp, color = p.hairline)
                         }
                     }
+                }
 
-                    GlassActionButton(onClick = { vm.clearWatchHistory() }) {
-                        Text("清空本地观看历史", fontSize = 12.sp)
+                SettingsSection.PREFS -> {
+                    Text("外观与播放偏好", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(
+                                if (state.serverConfig.darkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                                contentDescription = null,
+                                tint = p.accent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text("深色影院玻璃主题", color = p.textPrimary, fontSize = 13.5.sp)
+                        }
+                        Switch(
+                            checked = state.serverConfig.darkTheme,
+                            onCheckedChange = { v -> vm.updateServerPreferences { it.copy(darkTheme = v) } },
+                            colors = SwitchDefaults.colors(checkedTrackColor = p.accent),
+                        )
+                    }
+                    CleanSwitchRow("过滤成人分类", "点播搜索时隐藏成人内容", state.serverConfig.filterAdult) { v ->
+                        vm.updateServerPreferences { it.copy(filterAdult = v) }
+                    }
+                    CleanSwitchRow("服务端解析 M3U", "连接服务端时优先走 /api/live/playlist", state.serverConfig.useServerPlaylist) { v ->
+                        vm.updateServerPreferences { it.copy(useServerPlaylist = v) }
+                    }
+                    CleanSwitchRow("服务端代理直播流", "连接服务端时优先走 /api/live/stream", state.serverConfig.useServerLiveProxy) { v ->
+                        vm.updateServerPreferences { it.copy(useServerLiveProxy = v) }
+                    }
+                    CleanSwitchRow("服务端分片级测活", "连接服务端时优先走 /api/live/probe", state.serverConfig.useServerProbe) { v ->
+                        vm.updateServerPreferences { it.copy(useServerProbe = v) }
+                    }
+                    CleanSwitchRow("服务端代理点播流", "连接服务端时优先走 /api/proxy", state.serverConfig.useServerVodProxy) { v ->
+                        vm.updateServerPreferences { it.copy(useServerVodProxy = v) }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    LiquidButton(danger = true, compact = true, onClick = { vm.clearWatchHistory() }) {
+                        Text("清空本地观看历史", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
         }
     }
+
+    if (embedScroll) {
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            item { contentBlock() }
+        }
+    } else {
+        contentBlock()
+    }
 }
 
 @Composable
-private fun SettingsSwitchRow(
+private fun CleanSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
@@ -456,8 +556,8 @@ private fun SettingsSwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = p.textMuted, fontSize = 11.sp)
+            Text(title, color = p.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = p.textMuted, fontSize = 11.5.sp)
         }
         Switch(
             checked = checked,

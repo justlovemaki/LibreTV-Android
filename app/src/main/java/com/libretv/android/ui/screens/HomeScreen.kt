@@ -1,19 +1,21 @@
 package com.libretv.android.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -23,11 +25,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
@@ -50,21 +51,25 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.libretv.android.data.model.RecommendItem
 import com.libretv.android.data.model.SearchResultItem
-import com.libretv.android.ui.DeviceFormFactor
+import com.libretv.android.data.model.WatchHistoryItem
+import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.MainDestination
-import com.libretv.android.ui.theme.GlassActionButton
-import com.libretv.android.ui.theme.GlassChip
-import com.libretv.android.ui.theme.GlassSurface
+import com.libretv.android.ui.theme.CinemaPosterCard
+import com.libretv.android.ui.theme.GlassPillTab
+import com.libretv.android.ui.theme.GlassSegmentedControl
+import com.libretv.android.ui.theme.LiquidButton
+import com.libretv.android.ui.theme.LiquidGlassBox
 import com.libretv.android.ui.theme.LocalGlassPalette
+import com.libretv.android.viewmodel.MainUiState
 import com.libretv.android.viewmodel.MainViewModel
 
 private val HOT_LIST_TABS = listOf(
-    "douban_movie_weekly" to "豆瓣电影周榜",
-    "douban_tv_chinese" to "华语口碑剧",
-    "douban_tv_global" to "全球口碑剧",
-    "douban_show_chinese" to "国内口碑综艺",
-    "douban_show_global" to "国外口碑综艺",
-    "baidu_teleplay" to "百度热播剧",
+    "douban_movie_weekly" to "电影周榜",
+    "douban_tv_chinese" to "华语剧集",
+    "douban_tv_global" to "全球剧集",
+    "douban_show_chinese" to "国内综艺",
+    "douban_show_global" to "国外综艺",
+    "baidu_teleplay" to "百度热播",
 )
 
 private val DOUBAN_TAGS = listOf("热门", "最新", "豆瓣高分", "华语", "欧美", "日本", "韩国", "动画", "科幻", "悬疑")
@@ -79,306 +84,166 @@ private val WEEKDAYS = listOf(
     7 to "周日",
 )
 
+private val SOURCE_SEGMENTS = listOf(
+    "hot-list" to "热榜",
+    "douban" to "豆瓣",
+    "bangumi" to "新番",
+)
+
 @Composable
 fun HomeScreen(
     vm: MainViewModel,
-    formFactor: DeviceFormFactor,
+    metrics: AdaptiveMetrics,
     bottomPadding: PaddingValues,
 ) {
     val state by vm.uiState.collectAsState()
     val history by vm.watchHistory.collectAsState()
-    val p = LocalGlassPalette.current
 
-    val minCardWidth = when (formFactor) {
-        DeviceFormFactor.TV -> 164.dp
-        DeviceFormFactor.TABLET_OR_LANDSCAPE -> 144.dp
-        DeviceFormFactor.PHONE_PORTRAIT -> 114.dp
+    if (metrics.isPortrait) {
+        PortraitHomeLayout(vm = vm, state = state, history = history, bottomPadding = bottomPadding)
+    } else {
+        LandscapeAndTvHomeLayout(vm = vm, state = state, history = history, metrics = metrics)
     }
+}
+
+/**
+ * 手机竖屏专属首页：
+ * 发挥纵向沉浸浏览优势 —— 顶部全出血大片 Hero 焦点卡片 + 极简分段毛玻璃切换 + 3列纯净无外框海报瀑布流
+ */
+@Composable
+private fun PortraitHomeLayout(
+    vm: MainViewModel,
+    state: MainUiState,
+    history: List<WatchHistoryItem>,
+    bottomPadding: PaddingValues,
+) {
+    val p = LocalGlassPalette.current
+    val featured = state.recommendItems.firstOrNull()
+    val gridItems = if (state.recommendItems.size > 1) state.recommendItems.drop(1) else state.recommendItems
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = minCardWidth),
+        columns = GridCells.Fixed(3),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = if (formFactor == DeviceFormFactor.TV) 24.dp else 14.dp,
-            end = if (formFactor == DeviceFormFactor.TV) 24.dp else 14.dp,
-            top = 14.dp,
-            bottom = bottomPadding.calculateBottomPadding() + 20.dp,
+            start = 14.dp,
+            end = 14.dp,
+            top = 8.dp,
+            bottom = bottomPadding.calculateBottomPadding() + 24.dp,
         ),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Header Banner
+        // 顶部精简透明栏：品牌 + 状态微胶囊 + 搜索球
         item(span = { GridItemSpan(maxLineSpan) }) {
-            GlassSurface(
-                elevated = true,
-                shape = RoundedCornerShape(22.dp),
-                contentPadding = PaddingValues(16.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                Text(
+                    text = "LibreTV",
+                    color = p.textPrimary,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.5).sp,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LiquidGlassBox(
+                        shape = RoundedCornerShape(999.dp),
+                        subtle = true,
+                        onClick = { vm.selectTab(MainDestination.SETTINGS) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Brush.linearGradient(listOf(p.accent, p.accentSecondary))),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-                            }
-                            Column {
-                                Text(
-                                    text = "精选发现",
-                                    color = p.textPrimary,
-                                    fontSize = if (formFactor == DeviceFormFactor.TV) 22.sp else 19.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    text = "点击任意海报即可聚合搜索与播放",
-                                    color = p.textMuted,
-                                    fontSize = 12.sp,
-                                )
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            GlassChip(
-                                label = if (state.serverVerified) "LibreTV ${state.serverVersion.ifBlank { "在线" }}" else "本地独立模式",
-                                selected = state.serverVerified,
-                                onClick = { vm.selectTab(MainDestination.SETTINGS) },
-                                leadingContent = {
-                                    Icon(
-                                        if (state.serverVerified) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
-                                        contentDescription = null,
-                                        tint = if (state.serverVerified) p.success else p.textMuted,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                },
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(
+                                if (state.serverVerified) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                                contentDescription = null,
+                                tint = if (state.serverVerified) p.success else p.textMuted,
+                                modifier = Modifier.size(13.dp),
                             )
-                            GlassSurface(
-                                shape = CircleShape,
-                                onClick = { vm.selectTab(MainDestination.VOD) },
-                                contentPadding = PaddingValues(9.dp),
-                            ) {
-                                Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = p.textPrimary, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-
-                    // Primary recommendation source selector
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            GlassChip(
-                                label = "影视热榜",
-                                selected = state.recommendSource == "hot-list",
-                                onClick = { vm.setRecommendSource("hot-list") },
-                            )
-                        }
-                        item {
-                            GlassChip(
-                                label = "豆瓣分类",
-                                selected = state.recommendSource == "douban",
-                                onClick = { vm.setRecommendSource("douban") },
-                            )
-                        }
-                        item {
-                            GlassChip(
-                                label = "新番放送",
-                                selected = state.recommendSource == "bangumi",
-                                onClick = { vm.setRecommendSource("bangumi") },
-                            )
-                        }
-                        item {
-                            GlassChip(
-                                label = "刷新",
-                                selected = false,
-                                onClick = { vm.loadRecommendations() },
-                                leadingContent = {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = p.textSecondary, modifier = Modifier.size(14.dp))
-                                },
+                            Text(
+                                text = if (state.serverVerified) "云端已连" else "独立模式",
+                                color = p.textSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
                             )
                         }
                     }
-
-                    // Secondary category chips
-                    when (state.recommendSource) {
-                        "hot-list" -> {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(HOT_LIST_TABS) { (id, label) ->
-                                    GlassChip(
-                                        label = label,
-                                        selected = state.hotListId == id,
-                                        onClick = { vm.setHotListId(id) },
-                                    )
-                                }
-                            }
-                        }
-                        "douban" -> {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                item {
-                                    GlassChip(
-                                        label = "电影",
-                                        selected = state.doubanType == "movie",
-                                        onClick = { vm.setDoubanFilter(type = "movie") },
-                                    )
-                                }
-                                item {
-                                    GlassChip(
-                                        label = "剧集",
-                                        selected = state.doubanType == "tv",
-                                        onClick = { vm.setDoubanFilter(type = "tv") },
-                                    )
-                                }
-                                items(DOUBAN_TAGS) { tag ->
-                                    GlassChip(
-                                        label = tag,
-                                        selected = state.doubanTag == tag,
-                                        onClick = { vm.setDoubanFilter(tag = tag) },
-                                    )
-                                }
-                            }
-                        }
-                        "bangumi" -> {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(WEEKDAYS) { (day, label) ->
-                                    GlassChip(
-                                        label = label,
-                                        selected = state.bangumiWeekday == day,
-                                        onClick = { vm.setBangumiWeekday(day) },
-                                    )
-                                }
-                            }
-                        }
+                    LiquidGlassBox(
+                        shape = CircleShape,
+                        onClick = { vm.selectTab(MainDestination.VOD) },
+                        contentPadding = PaddingValues(8.dp),
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = p.textPrimary, modifier = Modifier.size(18.dp))
                     }
                 }
             }
         }
 
-        // Continue Watching Strip
+        // 沉浸式 Hero 推荐大片卡片（全宽 16:10，海报羽化 + 悬浮玻璃操作）
+        if (featured != null && !state.recommendLoading) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                PortraitHeroCard(
+                    item = featured,
+                    imageUrl = vm.resolveImageUrl(featured.cover),
+                    onPlayClick = { vm.searchFromRecommendation(featured.title) },
+                )
+            }
+        }
+
+        // 紧凑两行筛选：第一行居中分段控制器 + 刷新；第二行轻量化横向分类芯片
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    GlassSegmentedControl(
+                        options = SOURCE_SEGMENTS,
+                        selectedKey = state.recommendSource,
+                        onSelect = vm::setRecommendSource,
+                    )
+                    LiquidGlassBox(
+                        shape = CircleShape,
+                        subtle = true,
+                        onClick = { vm.loadRecommendations() },
+                        contentPadding = PaddingValues(8.dp),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = p.textSecondary, modifier = Modifier.size(16.dp))
+                    }
+                }
+                SubCategoryStrip(vm = vm, state = state)
+            }
+        }
+
+        // 继续观看横向条（仅在有记录时出现）
         if (history.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(Icons.Rounded.History, contentDescription = null, tint = p.accent, modifier = Modifier.size(18.dp))
-                        Text("继续观看", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(history.take(10), key = { "${it.sourceKey}_${it.vodId}" }) { item ->
-                            GlassSurface(
-                                modifier = Modifier.width(210.dp),
-                                shape = RoundedCornerShape(16.dp),
-                                onClick = {
-                                    vm.selectTab(MainDestination.VOD)
-                                    vm.openVodDetail(
-                                        SearchResultItem(
-                                            sourceKey = item.sourceKey,
-                                            sourceName = item.sourceName,
-                                            sourceUrl = item.sourceUrl,
-                                            vodId = item.vodId,
-                                            name = item.title,
-                                            pic = item.cover,
-                                        ),
-                                        resumeEpisode = item.episodeIndex,
-                                    )
-                                },
-                                contentPadding = PaddingValues(10.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    AsyncImage(
-                                        model = vm.resolveImageUrl(item.cover),
-                                        contentDescription = item.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(width = 46.dp, height = 62.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(Color(0x22FFFFFF)),
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.title,
-                                            color = p.textPrimary,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Spacer(modifier = Modifier.height(3.dp))
-                                        Text(
-                                            text = "上次看到 ${item.episodeName}",
-                                            color = p.accent,
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = item.sourceName,
-                                            color = p.textMuted,
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                ContinueWatchingRow(vm = vm, history = history, cardWidthDp = 196)
             }
         }
 
-        // Loading / Error / Poster Grid
+        // 加载 / 错误 / 3列无外框影院海报墙
         if (state.recommendLoading) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(color = p.accent)
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = p.accent, strokeWidth = 2.5.dp)
                 }
             }
         } else if (state.recommendError != null) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                GlassSurface(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(20.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(state.recommendError ?: "", color = p.textSecondary, fontSize = 13.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            GlassActionButton(primary = true, onClick = { vm.loadRecommendations() }) {
-                                Text("重试", fontSize = 13.sp)
-                            }
-                            if (!state.serverVerified) {
-                                GlassActionButton(onClick = { vm.selectTab(MainDestination.SETTINGS) }) {
-                                    Text("连接 LibreTV", fontSize = 13.sp)
-                                }
-                            }
-                        }
-                    }
-                }
+                RecommendErrorCard(vm = vm, state = state)
             }
         } else {
-            items(state.recommendItems, key = { "${it.id}_${it.title}" }) { item ->
-                RecommendPosterCard(
-                    item = item,
+            items(gridItems, key = { "${it.id}_${it.title}" }) { item ->
+                CinemaPosterCard(
+                    title = item.title,
                     imageUrl = vm.resolveImageUrl(item.cover),
+                    rating = item.rating,
                     onClick = { vm.searchFromRecommendation(item.title) },
                 )
             }
@@ -387,79 +252,410 @@ fun HomeScreen(
 }
 
 @Composable
-private fun RecommendPosterCard(
+private fun PortraitHeroCard(
     item: RecommendItem,
     imageUrl: String,
-    onClick: () -> Unit,
+    onPlayClick: () -> Unit,
 ) {
-    val p = LocalGlassPalette.current
-    GlassSurface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        onClick = onClick,
-        focusScale = 1.05f,
+    val shape = RoundedCornerShape(22.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(238.dp)
+            .clip(shape)
+            .background(Color(0xFF121726))
+            .border(0.8.dp, Color(0x38FFFFFF), shape),
     ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(0.70f)
-                    .background(Color(0x1FFFFFFF)),
-            ) {
-                if (imageUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = imageUrl,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+        if (imageUrl.isNotBlank()) {
+            AsyncImage(
+                model = imageUrl,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color(0x1407090F),
+                        0.45f to Color(0x5507090F),
+                        1.0f to Color(0xEB07090F),
                     )
-                } else {
-                    Icon(
-                        Icons.Rounded.Movie,
-                        contentDescription = null,
-                        tint = p.textMuted,
-                        modifier = Modifier.align(Alignment.Center).size(32.dp),
-                    )
-                }
-
-                // Bottom gradient scrim
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(listOf(Color.Transparent, Color(0xBB020617)))
-                        )
                 )
-
-                // Rating glass pill
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "今日焦点",
+                    color = Color(0xFFBAE6FD),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0x3338BDF8))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
                 if (!item.rating.isNullOrBlank()) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(7.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0xAA020617))
-                            .padding(horizontal = 7.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(12.dp))
-                        Text(item.rating, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(13.dp))
+                        Text(item.rating, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
-
             Text(
                 text = item.title,
-                color = p.textPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
             )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LiquidButton(primary = true, compact = true, onClick = onPlayClick) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Text("立即搜索播放", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 手机横屏 / 平板 / Android TV 专属首页：
+ * 解决横屏纵高较矮的痛点 ——
+ * 1. 顶栏压缩为单行 44dp（分段控制器 + 分类标签同排或极紧凑）；
+ * 2. 采用 Apple TV+ 影院横向货架（Compact Split Hero + 横向大片卡片流），绝不把横屏塞成拥挤的小方块！
+ */
+@Composable
+private fun LandscapeAndTvHomeLayout(
+    vm: MainViewModel,
+    state: MainUiState,
+    history: List<WatchHistoryItem>,
+    metrics: AdaptiveMetrics,
+) {
+    val p = LocalGlassPalette.current
+    val featured = state.recommendItems.firstOrNull()
+    val restItems = if (state.recommendItems.size > 1) state.recommendItems.drop(1) else state.recommendItems
+    val padH = if (metrics.isTv) 28.dp else 18.dp
+    val posterWidth = when {
+        metrics.isTv -> 152.dp
+        metrics.isCompactHeight -> 114.dp
+        else -> 136.dp
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = padH, vertical = if (metrics.isCompactHeight) 8.dp else 14.dp),
+        verticalArrangement = Arrangement.spacedBy(if (metrics.isCompactHeight) 12.dp else 18.dp),
+    ) {
+        // 单行极简顶栏（高度可控，横屏不挡内容）
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                GlassSegmentedControl(
+                    options = SOURCE_SEGMENTS,
+                    selectedKey = state.recommendSource,
+                    onSelect = vm::setRecommendSource,
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    SubCategoryStrip(vm = vm, state = state)
+                }
+                LiquidGlassBox(
+                    shape = CircleShape,
+                    subtle = true,
+                    onClick = { vm.loadRecommendations() },
+                    contentPadding = PaddingValues(8.dp),
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = p.textSecondary, modifier = Modifier.size(16.dp))
+                }
+                LiquidGlassBox(
+                    shape = CircleShape,
+                    onClick = { vm.selectTab(MainDestination.VOD) },
+                    contentPadding = PaddingValues(8.dp),
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = "搜索", tint = p.textPrimary, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+
+        // 横向紧凑 Split Hero 焦点横幅（左海报 + 右大字与操作，高度随横屏动态收缩）
+        if (featured != null && !state.recommendLoading) {
+            item {
+                val heroHeight = when {
+                    metrics.isTv -> 240.dp
+                    metrics.isCompactHeight -> 158.dp
+                    else -> 210.dp
+                }
+                val shape = RoundedCornerShape(22.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(heroHeight)
+                        .clip(shape)
+                        .background(Color(0xFF101522))
+                        .border(0.8.dp, Color(0x30FFFFFF), shape),
+                ) {
+                    val coverUrl = vm.resolveImageUrl(featured.cover)
+                    if (coverUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = coverUrl,
+                            contentDescription = featured.title,
+                            contentScale = ContentScale.Crop,
+                            alpha = 0.45f,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    0.0f to Color(0xF007090F),
+                                    0.55f to Color(0xAA07090F),
+                                    1.0f to Color(0x3307090F),
+                                )
+                            )
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = if (state.serverVerified) "LibreTV 精选" else "热门推荐",
+                                    color = Color(0xFF93C5FD),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (!featured.rating.isNullOrBlank()) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(13.dp))
+                                        Text(featured.rating, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            Text(
+                                text = featured.title,
+                                color = Color.White,
+                                fontSize = if (metrics.isCompactHeight) 20.sp else 26.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                LiquidButton(primary = true, compact = metrics.isCompactHeight, onClick = { vm.searchFromRecommendation(featured.title) }) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Text("立即搜索播放", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
+                                LiquidButton(compact = metrics.isCompactHeight, onClick = { vm.selectTab(MainDestination.IPTV) }) {
+                                    Text("看电视直播", fontSize = 12.5.sp)
+                                }
+                            }
+                        }
+                        if (coverUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = coverUrl,
+                                contentDescription = featured.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .width(if (metrics.isCompactHeight) 92.dp else 132.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(0.8.dp, Color(0x44FFFFFF), RoundedCornerShape(14.dp)),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 继续观看横向货架
+        if (history.isNotEmpty()) {
+            item {
+                ContinueWatchingRow(vm = vm, history = history, cardWidthDp = 220)
+            }
+        }
+
+        // 加载 / 错误 / 横向影院海报货架（分成两排优雅浏览，天然契合横屏与 TV 遥控器左右滑动！）
+        if (state.recommendLoading) {
+            item {
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = p.accent, strokeWidth = 2.5.dp)
+                }
+            }
+        } else if (state.recommendError != null) {
+            item { RecommendErrorCard(vm = vm, state = state) }
+        } else if (restItems.isNotEmpty()) {
+            val firstRow = restItems.take(12)
+            val secondRow = restItems.drop(12)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("热门推荐", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(firstRow, key = { "r1_${it.id}_${it.title}" }) { item ->
+                            CinemaPosterCard(
+                                title = item.title,
+                                imageUrl = vm.resolveImageUrl(item.cover),
+                                rating = item.rating,
+                                onClick = { vm.searchFromRecommendation(item.title) },
+                                modifier = Modifier.width(posterWidth),
+                            )
+                        }
+                    }
+                }
+            }
+            if (secondRow.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("更多精彩", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            items(secondRow, key = { "r2_${it.id}_${it.title}" }) { item ->
+                                CinemaPosterCard(
+                                    title = item.title,
+                                    imageUrl = vm.resolveImageUrl(item.cover),
+                                    rating = item.rating,
+                                    onClick = { vm.searchFromRecommendation(item.title) },
+                                    modifier = Modifier.width(posterWidth),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubCategoryStrip(vm: MainViewModel, state: MainUiState) {
+    when (state.recommendSource) {
+        "hot-list" -> LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            items(HOT_LIST_TABS) { (id, label) ->
+                GlassPillTab(label = label, selected = state.hotListId == id, onClick = { vm.setHotListId(id) })
+            }
+        }
+        "douban" -> LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            item {
+                GlassPillTab(
+                    label = if (state.doubanType == "movie") "电影 ▾" else "剧集 ▾",
+                    selected = true,
+                    onClick = { vm.setDoubanFilter(type = if (state.doubanType == "movie") "tv" else "movie") },
+                )
+            }
+            items(DOUBAN_TAGS) { tag ->
+                GlassPillTab(label = tag, selected = state.doubanTag == tag, onClick = { vm.setDoubanFilter(tag = tag) })
+            }
+        }
+        "bangumi" -> LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            items(WEEKDAYS) { (day, label) ->
+                GlassPillTab(label = label, selected = state.bangumiWeekday == day, onClick = { vm.setBangumiWeekday(day) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueWatchingRow(
+    vm: MainViewModel,
+    history: List<WatchHistoryItem>,
+    cardWidthDp: Int,
+) {
+    val p = LocalGlassPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Rounded.History, contentDescription = null, tint = p.accent, modifier = Modifier.size(16.dp))
+            Text("继续观看", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(history.take(10), key = { "${it.sourceKey}_${it.vodId}" }) { item ->
+                LiquidGlassBox(
+                    modifier = Modifier.width(cardWidthDp.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    subtle = true,
+                    onClick = {
+                        vm.selectTab(MainDestination.VOD)
+                        vm.openVodDetail(
+                            SearchResultItem(
+                                sourceKey = item.sourceKey,
+                                sourceName = item.sourceName,
+                                sourceUrl = item.sourceUrl,
+                                vodId = item.vodId,
+                                name = item.title,
+                                pic = item.cover,
+                            ),
+                            resumeEpisode = item.episodeIndex,
+                        )
+                    },
+                    contentPadding = PaddingValues(9.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        AsyncImage(
+                            model = vm.resolveImageUrl(item.cover),
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(width = 44.dp, height = 58.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0x18FFFFFF)),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.title, color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(item.episodeName, color = p.accent, fontSize = 11.sp, maxLines = 1)
+                            Text(item.sourceName, color = p.textMuted, fontSize = 10.sp, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendErrorCard(vm: MainViewModel, state: MainUiState) {
+    val p = LocalGlassPalette.current
+    LiquidGlassBox(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(state.recommendError ?: "", color = p.textSecondary, fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LiquidButton(primary = true, compact = true, onClick = { vm.loadRecommendations() }) {
+                    Text("重试", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (!state.serverVerified) {
+                    LiquidButton(compact = true, onClick = { vm.selectTab(MainDestination.SETTINGS) }) {
+                        Text("连接服务端", fontSize = 12.5.sp)
+                    }
+                }
+            }
         }
     }
 }
