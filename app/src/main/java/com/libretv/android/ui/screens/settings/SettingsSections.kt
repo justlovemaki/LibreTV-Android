@@ -490,6 +490,13 @@ internal fun SettingsSectionContent(
                     CleanSwitchRow("过滤成人分类", "点播搜索时跳过标记 18+ 的源与成人分类", state.serverConfig.filterAdult) { v ->
                         vm.updateServerPreferences { it.copy(filterAdult = v) }
                     }
+                    CleanSwitchRow(
+                        title = "多线程预缓冲加速",
+                        subtitle = "点播 HLS 后台并发预拉取后续分片（老盒子自动限流 2 线程/12MB）",
+                        checked = state.serverConfig.enableMultiThreadBuffer,
+                    ) { v ->
+                        vm.updateServerPreferences { it.copy(enableMultiThreadBuffer = v) }
+                    }
                     HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
                     Text("自定义回退代理前缀（可选）", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Text("直连与内置镜像均报错时自动回退（支持 {url} 占位符或直接拼接）", color = p.textMuted, fontSize = 11.5.sp)

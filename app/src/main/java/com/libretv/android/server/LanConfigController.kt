@@ -279,6 +279,7 @@ class LanConfigController(
             put("serverConfig", buildJsonObject {
                 put("fallbackProxyUrl", cfg.fallbackProxyUrl)
                 put("filterAdult", cfg.filterAdult)
+                put("enableMultiThreadBuffer", cfg.enableMultiThreadBuffer)
                 put("customEpgUrl", cfg.customEpgUrl)
                 put("darkTheme", cfg.darkTheme)
                 put("recommendSource", hooks.getRecommendSource())
@@ -351,6 +352,7 @@ class LanConfigController(
         val updated = cur.copy(
             darkTheme = obj.bool("darkTheme") ?: cur.darkTheme,
             filterAdult = obj.bool("filterAdult") ?: cur.filterAdult,
+            enableMultiThreadBuffer = obj.bool("enableMultiThreadBuffer") ?: cur.enableMultiThreadBuffer,
             fallbackProxyUrl = obj.str("fallbackProxyUrl")?.trim() ?: cur.fallbackProxyUrl,
             customEpgUrl = obj.str("customEpgUrl")?.trim() ?: cur.customEpgUrl,
             recommendSource = nextRec,

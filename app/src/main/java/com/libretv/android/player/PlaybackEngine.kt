@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import java.util.concurrent.TimeUnit
@@ -54,6 +55,7 @@ data class PlaybackEngineState(
 /** 独立进度流：仅在进度条可见时由叶子组件订阅，彻底隔离高频重组 */
 data class PlaybackProgress(
     val currentPosMs: Long = 0L,
+    val bufferedPosMs: Long = 0L,
     val durationMs: Long = 0L,
 )
 
@@ -92,10 +94,27 @@ class PlaybackEngine(
         private const val PROGRESS_PERSIST_INTERVAL_MS = 15_000L
     }
 
-    /** 媒体专用 OkHttpClient：强制 HTTP/1.1 + 自动补齐 Referer/Accept + 独立短连接池 */
+    /** 识别老旧/低内存电视盒子（<=2.5GB 内存或 Android 9 以下），启用轻量缓冲与防 GC 卡顿策略 */
+    private val isLowEndDevice: Boolean = run {
+        val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        val totalMem = if (am != null) {
+            am.getMemoryInfo(memInfo)
+            memInfo.totalMem
+        } else 0L
+        (am?.isLowRamDevice == true) ||
+            (totalMem in 1L..2_600_000_000L) ||
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+    }
+
+    /** 媒体专用 OkHttpClient：强制 HTTP/1.1 + 提高单域名并发上限支持多线程预缓冲 + 自动补齐 Referer/Accept */
     private val mediaHttpClient: OkHttpClient = baseOkHttpClient.newBuilder()
         .protocols(listOf(Protocol.HTTP_1_1))
-        .connectionPool(ConnectionPool(4, 30, TimeUnit.SECONDS))
+        .dispatcher(Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 8
+        })
+        .connectionPool(ConnectionPool(8, 45, TimeUnit.SECONDS))
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(12, TimeUnit.SECONDS)
@@ -117,12 +136,23 @@ class PlaybackEngine(
         }
         .build()
 
+    /** 多线程 HLS 分片预缓冲器（老盒子 2 线程/12MB，常规设备 3 线程/24MB） */
+    private val segmentPrefetcher: MediaSegmentPrefetcher = MediaSegmentPrefetcher(
+        httpClient = mediaHttpClient,
+        maxCacheBytes = if (isLowEndDevice) 12 * 1024 * 1024 else 24 * 1024 * 1024,
+        maxConcurrency = if (isLowEndDevice) 2 else 3,
+        lookaheadCount = if (isLowEndDevice) 3 else 4,
+    )
+
     private val httpDataSourceFactory: OkHttpDataSource.Factory =
         OkHttpDataSource.Factory(mediaHttpClient).setUserAgent(MEDIA_UA)
 
-    /** 统一数据源（包裹 OkHttpDataSource + FileDataSource）：同时支持 http(s) 在线流与 file:// 本地离线缓存 */
+    private val prefetchingHttpFactory: PrefetchingDataSourceFactory =
+        PrefetchingDataSourceFactory(httpDataSourceFactory, segmentPrefetcher)
+
+    /** 统一数据源（包裹多线程预取 HttpDataSource + FileDataSource）：同时支持 http(s) 在线流与 file:// 本地离线缓存 */
     private val unifiedDataSourceFactory: DefaultDataSource.Factory =
-        DefaultDataSource.Factory(context.applicationContext, httpDataSourceFactory)
+        DefaultDataSource.Factory(context.applicationContext, prefetchingHttpFactory)
 
     /** 兼容型 HttpURLConnection 数据源：专治 OkHttp 遇非标 IPTV / udpxy / HTTP-TS / ICY 流抛 java.io.IOException */
     private val compatHttpDataSourceFactory: DefaultHttpDataSource.Factory =
@@ -158,19 +188,6 @@ class PlaybackEngine(
 
     private val rtspTcpMediaSourceFactory: RtspMediaSource.Factory =
         RtspMediaSource.Factory().setForceUseRtpTcp(true)
-
-    /** 识别老旧/低内存电视盒子（<=2.5GB 内存或 Android 9 以下），启用轻量缓冲与防 GC 卡顿策略 */
-    private val isLowEndDevice: Boolean = run {
-        val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val memInfo = ActivityManager.MemoryInfo()
-        val totalMem = if (am != null) {
-            am.getMemoryInfo(memInfo)
-            memInfo.totalMem
-        } else 0L
-        (am?.isLowRamDevice == true) ||
-            (totalMem in 1L..2_600_000_000L) ||
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
-    }
 
     val exoPlayer: ExoPlayer = run {
         val appCtx = context.applicationContext
@@ -248,7 +265,8 @@ class PlaybackEngine(
                     vodIoRetries = 0
                     val dur = exoPlayer.duration.coerceAtLeast(0L)
                     val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                    _progress.value = PlaybackProgress(currentPosMs = pos, durationMs = dur)
+                    val buf = exoPlayer.bufferedPosition.coerceAtLeast(pos)
+                    _progress.value = PlaybackProgress(currentPosMs = pos, bufferedPosMs = buf, durationMs = dur)
                     _state.update {
                         it.copy(
                             isBuffering = false,
@@ -395,6 +413,11 @@ class PlaybackEngine(
         startTicker()
     }
 
+    fun setMultiThreadBufferingEnabled(enabled: Boolean) {
+        segmentPrefetcher.enabled = enabled
+        if (!enabled) segmentPrefetcher.reset()
+    }
+
     /** 加载新流；若与当前播放地址一致且未强制刷新，则无缝复用（切全屏零重载） */
     fun load(
         playableUrl: String,
@@ -410,6 +433,8 @@ class PlaybackEngine(
         }
         reconnectJob?.cancel()
         cancelStallWatchdog()
+        segmentPrefetcher.reset()
+        segmentPrefetcher.liveMode = isLive
 
         activeUrl = playableUrl
         activeIsLive = isLive
@@ -420,7 +445,7 @@ class PlaybackEngine(
         forcedRtspTcpAttempted = false
         forcedCompatHttpAttempted = false
         val safeStart = if (isLive) 0L else startPositionMs.coerceAtLeast(0L)
-        _progress.value = PlaybackProgress(currentPosMs = safeStart, durationMs = 0L)
+        _progress.value = PlaybackProgress(currentPosMs = safeStart, bufferedPosMs = safeStart, durationMs = 0L)
         _state.update {
             it.copy(
                 errorMessage = null,
@@ -517,8 +542,10 @@ class PlaybackEngine(
         val maxDur = exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
         val target = positionMs.coerceIn(0L, maxDur)
         exoPlayer.seekTo(target)
+        val buf = exoPlayer.bufferedPosition.coerceAtLeast(target)
         _progress.value = PlaybackProgress(
             currentPosMs = target,
+            bufferedPosMs = buf,
             durationMs = exoPlayer.duration.coerceAtLeast(0L),
         )
     }
@@ -558,6 +585,7 @@ class PlaybackEngine(
         }
         reconnectJob?.cancel()
         cancelStallWatchdog()
+        segmentPrefetcher.reset()
         activeUrl = ""
         hasRenderedReady = false
         vodIoRetries = 0
@@ -580,6 +608,8 @@ class PlaybackEngine(
 
     fun currentPositionMs(): Long = exoPlayer.currentPosition.coerceAtLeast(0L)
 
+    fun bufferedPositionMs(): Long = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+
     fun release() {
         if (!activeIsLive && activeUrl.isNotBlank()) {
             persistProgressNow(force = true)
@@ -587,6 +617,7 @@ class PlaybackEngine(
         tickerJob?.cancel()
         reconnectJob?.cancel()
         stallJob?.cancel()
+        segmentPrefetcher.reset()
         exoPlayer.removeListener(listener)
         exoPlayer.release()
     }
@@ -704,14 +735,20 @@ class PlaybackEngine(
         tickerJob?.cancel()
         tickerJob = scope.launch {
             while (true) {
-                if (activeUrl.isNotBlank() && exoPlayer.isPlaying) {
+                if (activeUrl.isNotBlank()) {
+                    val isPlaying = exoPlayer.isPlaying
+                    val isBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING
                     val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                     val dur = exoPlayer.duration.coerceAtLeast(0L)
-                    _progress.value = PlaybackProgress(currentPosMs = pos, durationMs = dur)
+                    val buf = exoPlayer.bufferedPosition.coerceAtLeast(pos)
+                    val prev = _progress.value
+                    if (isPlaying || isBuffering || buf != prev.bufferedPosMs || dur != prev.durationMs) {
+                        _progress.value = PlaybackProgress(currentPosMs = pos, bufferedPosMs = buf, durationMs = dur)
+                    }
                     if (dur > 0L && _state.value.durationMs != dur) {
                         _state.update { it.copy(durationMs = dur) }
                     }
-                    if (!activeIsLive && pos > 2_000L) {
+                    if (!activeIsLive && isPlaying && pos > 2_000L) {
                         persistProgressNow(force = false)
                     }
                 }

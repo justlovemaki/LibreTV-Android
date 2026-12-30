@@ -291,6 +291,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             store.serverConfigFlow.collect { cfg ->
+                playbackEngine.setMultiThreadBufferingEnabled(cfg.enableMultiThreadBuffer)
                 _uiState.update {
                     it.copy(
                         serverConfig = cfg,
@@ -432,6 +433,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateServerPreferences(transform: (ServerConnectionConfig) -> ServerConnectionConfig) {
         val next = transform(_uiState.value.serverConfig)
+        playbackEngine.setMultiThreadBufferingEnabled(next.enableMultiThreadBuffer)
         _uiState.update { it.copy(serverConfig = next) }
         viewModelScope.launch { store.saveServerConfig(next) }
     }

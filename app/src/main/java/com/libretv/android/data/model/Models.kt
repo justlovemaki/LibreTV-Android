@@ -17,6 +17,7 @@ data class ServerConnectionConfig(
     val recommendSource: String = "hot-list", // "douban" | "hot-list" | "bangumi"
     val episodeDescending: Boolean = false,   // 持久化选集展示顺序：false=正序, true=倒序
     val playOrderReverse: Boolean = false,    // 持久化连播方向：false=向右, true=向左
+    val enableMultiThreadBuffer: Boolean = true, // 点播 HLS 多线程分片预缓冲加速
 )
 
 @Serializable

@@ -24,10 +24,12 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
@@ -36,9 +38,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 离线缓存与下载管理引擎（支持 HLS `.m3u8` 多分片并发 + AES-128 密钥本地化 & MP4/MKV 断点续传）：
- * - HLS 剧集下载后自动重写为完全自包含的本地 `file://.../index.m3u8`，断网也能在 ExoPlayer 零延迟离线播放与拖动进度；
- * - 支持最多 2 任务并发、单任务 4 分片并发、暂停/断点续传、失败重试、单条/批量删除并清理磁盘空间；
+ * 离线缓存与下载管理引擎（严格单集顺次队列 + 单集内部多线程满速下载）：
+ * - 一集一集按入队顺序（FIFO）专注下载，保证第 1 集最快完结可立即离线观看，随后自动接续下一集；
+ * - HLS `.m3u8` 启用 6 线程分片并发 + AES-128 密钥本地化，完结后生成 100% 本地自包含 `file://.../index.m3u8`；
+ * - MP4/MKV 在服务端支持 Range 时自动开启 4 线程分块并行与分块断点续传，不支持则无缝回退单流续传；
  * - 全量任务队列持久化在 DataStore，重启 App 后已完成缓存与暂停任务不丢失。
  */
 class VideoDownloadManager(
@@ -48,15 +51,21 @@ class VideoDownloadManager(
 ) {
     companion object {
         private const val TAG = "LibreTV-Download"
-        private const val MAX_CONCURRENT_TASKS = 2
-        private const val HLS_SEGMENT_CONCURRENCY = 4
+        private const val MAX_CONCURRENT_TASKS = 1      // 严格一集一集下载，带宽集中打满当前集
+        private const val HLS_SEGMENT_CONCURRENCY = 6   // 单集 HLS 6 线程分片并发
+        private const val MP4_CHUNK_CONCURRENCY = 4     // 单集 MP4 4 线程 Range 分块并发
+        private const val MP4_MULTITHREAD_MIN_BYTES = 4L * 1024L * 1024L
         private const val MEDIA_UA =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
     }
 
     private val downloadClient: OkHttpClient = baseOkHttpClient.newBuilder()
         .protocols(listOf(Protocol.HTTP_1_1))
-        .connectionPool(ConnectionPool(8, 30, TimeUnit.SECONDS))
+        .dispatcher(Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 12
+        })
+        .connectionPool(ConnectionPool(12, 45, TimeUnit.SECONDS))
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
@@ -85,6 +94,9 @@ class VideoDownloadManager(
 
     @Volatile
     private var lastPersistAt: Long = 0L
+
+    private val seqLock = Any()
+    private var lastEnqueuedTs: Long = 0L
 
     init {
         scope.launch {
@@ -137,7 +149,13 @@ class VideoDownloadManager(
             }
         }
 
-        val id = "dl_${System.currentTimeMillis()}_${(Math.random() * 10000).toInt()}"
+        val seqTs = synchronized(seqLock) {
+            val now = System.currentTimeMillis()
+            val next = if (now > lastEnqueuedTs) now else lastEnqueuedTs + 1L
+            lastEnqueuedTs = next
+            next
+        }
+        val id = "dl_${seqTs}_${(Math.random() * 10000).toInt()}"
         val task = DownloadTask(
             id = id,
             title = title,
@@ -147,9 +165,10 @@ class VideoDownloadManager(
             rawUrl = url,
             status = DownloadStatus.QUEUED,
             isHls = url.contains(".m3u8", ignoreCase = true),
-            createdAt = System.currentTimeMillis(),
+            createdAt = seqTs,
         )
-        _tasks.update { listOf(task) + it }
+        // 按顺次追加，保证批量缓存第1~10集时按序排队展示与下载
+        _tasks.update { it + task }
         persistNow(force = true)
         scheduleNext()
         return "已加入离线缓存：$title · $episodeName"
@@ -215,8 +234,10 @@ class VideoDownloadManager(
             val runningCount = activeJobs.size
             if (runningCount >= MAX_CONCURRENT_TASKS) return
             val slots = MAX_CONCURRENT_TASKS - runningCount
+            // 严格 FIFO：按最早入队顺序一集一集下载
             val queued = _tasks.value
                 .filter { it.status == DownloadStatus.QUEUED && !activeJobs.containsKey(it.id) }
+                .sortedBy { it.createdAt }
                 .take(slots)
             queued.forEach { task ->
                 val job = scope.launch {
@@ -426,6 +447,157 @@ class VideoDownloadManager(
         val ext = task.rawUrl.substringBefore('?').substringAfterLast('.', "mp4")
             .lowercase().takeIf { it in setOf("mp4", "mkv", "ts", "flv", "webm", "mov") } ?: "mp4"
         val target = File(dir, "video.$ext")
+
+        // 先探测源站是否支持 Range 分块：支持且文件 >= 4MB 时自动开启 4 线程分块并行下载 + 分块断点续传
+        val rangeTotalBytes = probeRangeTotalLength(task.rawUrl)
+        if (rangeTotalBytes != null && rangeTotalBytes >= MP4_MULTITHREAD_MIN_BYTES && !target.exists()) {
+            downloadProgressiveMultiThread(task, dir, target, rangeTotalBytes)
+            return@withContext
+        }
+        downloadProgressiveSingleStream(task, target)
+    }
+
+    /** 发送极轻 Range: bytes=0-0 探测，判断服务器是否支持 206 分块并解析总文件字节数 */
+    private fun probeRangeTotalLength(url: String): Long? = runCatching {
+        val req = Request.Builder().url(url).header("Range", "bytes=0-0").get().build()
+        downloadClient.newCall(req).execute().use { res ->
+            if (res.code != 206) return@use null
+            val contentRange = res.header("Content-Range") ?: return@use null
+            contentRange.substringAfter('/', "").trim().toLongOrNull()
+        }
+    }.getOrNull()
+
+    private suspend fun downloadProgressiveMultiThread(
+        task: DownloadTask,
+        dir: File,
+        target: File,
+        totalBytes: Long,
+    ) {
+        val chunkCount = MP4_CHUNK_CONCURRENCY
+        val chunkSize = (totalBytes + chunkCount - 1L) / chunkCount
+        val partFiles = (0 until chunkCount).map { i -> File(dir, "part_$i.bin") }
+        val totalDownloaded = AtomicLong(partFiles.sumOf { if (it.exists()) it.length() else 0L })
+        val windowBytes = AtomicLong(0L)
+        val windowStart = AtomicLong(System.currentTimeMillis())
+
+        updateTask(task.id) {
+            it.copy(
+                downloadedBytes = totalDownloaded.get(),
+                totalBytes = totalBytes,
+                progress = (totalDownloaded.get().toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f),
+            )
+        }
+
+        coroutineScope {
+            (0 until chunkCount).map { partIdx ->
+                async(Dispatchers.IO) {
+                    val rangeStart = partIdx * chunkSize
+                    val rangeEnd = ((partIdx + 1) * chunkSize - 1L).coerceAtMost(totalBytes - 1L)
+                    if (rangeStart > rangeEnd) return@async
+                    val expectedLen = rangeEnd - rangeStart + 1L
+                    val partFile = partFiles[partIdx]
+
+                    var retries = 0
+                    while (true) {
+                        val existing = if (partFile.exists()) partFile.length() else 0L
+                        if (existing >= expectedLen) return@async
+                        if (existing > expectedLen) {
+                            totalDownloaded.addAndGet(-existing)
+                            partFile.delete()
+                        }
+                        val resumeOffset = if (partFile.exists()) partFile.length() else 0L
+                        val reqStart = rangeStart + resumeOffset
+                        try {
+                            val req = Request.Builder()
+                                .url(task.rawUrl)
+                                .header("Range", "bytes=$reqStart-$rangeEnd")
+                                .get()
+                                .build()
+                            downloadClient.newCall(req).execute().use { res ->
+                                if (res.code != 206 && !(reqStart == 0L && res.isSuccessful)) {
+                                    error("分块 #$partIdx HTTP ${res.code}")
+                                }
+                                val input = res.body?.byteStream() ?: error("分块 #$partIdx 空流")
+                                val buf = ByteArray(16 * 1024)
+                                FileOutputStream(partFile, resumeOffset > 0L).use { out ->
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n <= 0) break
+                                        out.write(buf, 0, n)
+                                        val acc = totalDownloaded.addAndGet(n.toLong())
+                                        windowBytes.addAndGet(n.toLong())
+                                        val now = System.currentTimeMillis()
+                                        val prevStart = windowStart.get()
+                                        val elapsed = now - prevStart
+                                        if (elapsed >= 500L && windowStart.compareAndSet(prevStart, now)) {
+                                            val sampled = windowBytes.getAndSet(0L)
+                                            val speed = (sampled * 1000L) / elapsed.coerceAtLeast(1L)
+                                            val prog = (acc.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                            updateTask(task.id) {
+                                                it.copy(
+                                                    downloadedBytes = acc,
+                                                    totalBytes = totalBytes,
+                                                    progress = prog,
+                                                    speedBytesPerSec = speed,
+                                                )
+                                            }
+                                            persistNow(force = false)
+                                        }
+                                    }
+                                    out.flush()
+                                }
+                            }
+                            if (partFile.length() >= expectedLen) return@async
+                        } catch (c: CancellationException) {
+                            throw c
+                        } catch (t: Throwable) {
+                            if (retries++ >= 2) throw t
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+
+        // 合并分块为完整本地视频并清理临时分片文件
+        val tmpMerged = File(dir, "${target.name}.merging")
+        val mergeBuf = ByteArray(64 * 1024)
+        FileOutputStream(tmpMerged).use { out ->
+            partFiles.forEach { pf ->
+                if (pf.exists()) {
+                    FileInputStream(pf).use { input ->
+                        while (true) {
+                            val n = input.read(mergeBuf)
+                            if (n <= 0) break
+                            out.write(mergeBuf, 0, n)
+                        }
+                    }
+                }
+            }
+            out.flush()
+        }
+        if (target.exists()) target.delete()
+        if (!tmpMerged.renameTo(target)) {
+            tmpMerged.copyTo(target, overwrite = true)
+            tmpMerged.delete()
+        }
+        partFiles.forEach { runCatching { it.delete() } }
+
+        val finalSize = target.length()
+        updateTask(task.id) {
+            it.copy(
+                status = DownloadStatus.COMPLETED,
+                progress = 1f,
+                downloadedBytes = finalSize,
+                totalBytes = finalSize,
+                speedBytesPerSec = 0L,
+                localPlayPath = Uri.fromFile(target).toString(),
+                errorMessage = null,
+            )
+        }
+        persistNow(force = true)
+    }
+
+    private fun downloadProgressiveSingleStream(task: DownloadTask, target: File) {
         val existingBytes = if (target.exists()) target.length() else 0L
 
         val rb = Request.Builder().url(task.rawUrl).get()

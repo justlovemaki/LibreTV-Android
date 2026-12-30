@@ -888,7 +888,9 @@ fun GlassVideoPlayer(
         ) {
             val dur = playerState.durationMs.coerceAtLeast(1L)
             val targetMs = (tvSeekPreviewMs ?: engine.currentPositionMs()).coerceIn(0L, dur)
+            val bufferedMs = engine.bufferedPositionMs().coerceIn(0L, dur)
             val fraction = if (playerState.durationMs > 0L) (targetMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+            val bufferedFraction = if (playerState.durationMs > 0L) (bufferedMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
             val isForward = tvSeekDeltaSec >= 0
             val deltaLabel = if (isForward) "+${tvSeekDeltaSec}s" else "${tvSeekDeltaSec}s"
 
@@ -940,6 +942,15 @@ fun GlassVideoPlayer(
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(Color(0x33FFFFFF)),
                         ) {
+                            if (bufferedFraction > 0f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(bufferedFraction)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color(0x78FFFFFF)),
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxHeight()
@@ -967,7 +978,7 @@ fun GlassVideoPlayer(
     }
 }
 
-/** 独立叶子进度条组件：仅在控制栏展开时订阅 1Hz 进度流，彻底隔离播放期间的主界面重组 */
+/** 独立叶子进度条组件（三层影院轨道：底轨 + 浅白缓冲进度 + 主色已播进度），仅在控制栏展开时订阅 1Hz 进度流 */
 @Composable
 private fun VodProgressSliderRow(
     engine: PlaybackEngine,
@@ -981,32 +992,88 @@ private fun VodProgressSliderRow(
         mutableFloatStateOf(progress.currentPosMs.toFloat())
     }
     val displayPos = if (isSeeking) sliderPos.toLong() else progress.currentPosMs
+    val playedFraction = (displayPos.toFloat() / effectiveDur.toFloat()).coerceIn(0f, 1f)
+    val bufferedMs = progress.bufferedPosMs.coerceIn(displayPos, effectiveDur)
+    val bufferedFraction = (bufferedMs.toFloat() / effectiveDur.toFloat()).coerceIn(playedFraction, 1f)
+    val bufferedAheadSec = ((bufferedMs - displayPos) / 1000L).coerceAtLeast(0L)
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(formatPlayerTime(displayPos), color = Color.White, fontSize = 11.sp)
-        Slider(
-            value = displayPos.toFloat().coerceIn(0f, effectiveDur.toFloat()),
-            onValueChange = {
-                isSeeking = true
-                sliderPos = it
-            },
-            onValueChangeFinished = {
-                isSeeking = false
-                engine.seekTo(sliderPos.toLong())
-            },
-            valueRange = 0f..effectiveDur.toFloat(),
+        Box(
             modifier = Modifier
                 .weight(1f)
-                .height(24.dp)
-                .focusProperties { canFocus = false },
-            colors = SliderDefaults.colors(
-                thumbColor = accentColor,
-                activeTrackColor = accentColor,
-                inactiveTrackColor = Color(0x55FFFFFF),
-            ),
-        )
-        Text(formatPlayerTime(effectiveDur), color = Color(0xFFCBD5E1), fontSize = 11.sp)
+                .height(26.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            // 底层三段式玻璃轨道：未加载(浅灰) -> 已缓冲(亮半透白) -> 已播放(强调蓝)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0x33FFFFFF)),
+            ) {
+                if (bufferedFraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(bufferedFraction)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0x8AFFFFFF)),
+                    )
+                }
+                if (playedFraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(playedFraction)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(accentColor),
+                    )
+                }
+            }
+            // 上层透明轨道 Slider：保留流畅触控拖拽与圆点指示
+            Slider(
+                value = displayPos.toFloat().coerceIn(0f, effectiveDur.toFloat()),
+                onValueChange = {
+                    isSeeking = true
+                    sliderPos = it
+                },
+                onValueChangeFinished = {
+                    isSeeking = false
+                    engine.seekTo(sliderPos.toLong())
+                },
+                valueRange = 0f..effectiveDur.toFloat(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp)
+                    .focusProperties { canFocus = false },
+                colors = SliderDefaults.colors(
+                    thumbColor = accentColor,
+                    activeTrackColor = Color.Transparent,
+                    inactiveTrackColor = Color.Transparent,
+                ),
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (bufferedAheadSec >= 2L) {
+                Text(
+                    text = "+${bufferedAheadSec}s",
+                    color = Color(0xCC93C5FD),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            Text(formatPlayerTime(effectiveDur), color = Color(0xFFCBD5E1), fontSize = 11.sp)
+        }
     }
 }

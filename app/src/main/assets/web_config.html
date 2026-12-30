@@ -365,6 +365,14 @@
           <label class="toggle"><input type="checkbox" id="prefFilterAdult" /><span></span></label>
         </div>
 
+        <div class="switch-row">
+          <div>
+            <div class="s-title">多线程预缓冲加速</div>
+            <div class="s-sub">点播 HLS 后台并发预拉取后续分片，减少起播与拖动卡顿</div>
+          </div>
+          <label class="toggle"><input type="checkbox" id="prefMultiThreadBuffer" /><span></span></label>
+        </div>
+
         <div class="field" style="margin-top:14px;">
           <label for="prefRecommendSource">首页默认推荐源</label>
           <select id="prefRecommendSource">
@@ -522,6 +530,7 @@
         const sc = data.serverConfig || {};
         document.getElementById('prefDarkTheme').checked = !!sc.darkTheme;
         document.getElementById('prefFilterAdult').checked = !!sc.filterAdult;
+        document.getElementById('prefMultiThreadBuffer').checked = sc.enableMultiThreadBuffer !== false;
         document.getElementById('prefRecommendSource').value = sc.recommendSource || 'hot-list';
         document.getElementById('prefCustomEpgUrl').value = sc.customEpgUrl || '';
         document.getElementById('prefFallbackProxyUrl').value = sc.fallbackProxyUrl || '';
@@ -549,6 +558,7 @@
         const payload = {
           darkTheme: document.getElementById('prefDarkTheme').checked,
           filterAdult: document.getElementById('prefFilterAdult').checked,
+          enableMultiThreadBuffer: document.getElementById('prefMultiThreadBuffer').checked,
           recommendSource: document.getElementById('prefRecommendSource').value,
           customEpgUrl: document.getElementById('prefCustomEpgUrl').value.trim(),
           fallbackProxyUrl: document.getElementById('prefFallbackProxyUrl').value.trim(),
