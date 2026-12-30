@@ -30,8 +30,8 @@ data class AdaptiveMetrics(
 
 enum class MainDestination(val label: String) {
     HOME("发现"),
-    IPTV("直播"),
     VOD("点播"),
+    IPTV("直播"),
     SETTINGS("设置"),
 }
 
