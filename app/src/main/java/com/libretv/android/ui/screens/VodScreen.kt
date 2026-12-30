@@ -180,7 +180,7 @@ fun VodScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                items(state.vodResults, key = { "${it.sourceKey}_${it.vodId}" }) { item ->
+                itemsIndexed(state.vodResults, key = { idx, item -> "v_${idx}_${item.sourceKey}_${item.vodId}" }) { _, item ->
                     val sub = listOfNotNull(item.year, item.typeName).filter { it.isNotBlank() }.joinToString(" · ")
                     CinemaPosterCard(
                         title = item.name,

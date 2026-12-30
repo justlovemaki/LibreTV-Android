@@ -23,17 +23,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.MenuOpen
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.LiveTv
-import androidx.compose.material.icons.rounded.MenuOpen
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -157,7 +158,7 @@ fun IptvScreen(
                     contentPadding = PaddingValues(9.dp),
                 ) {
                     Icon(
-                        if (drawerVisible) Icons.Rounded.KeyboardArrowRight else Icons.Rounded.MenuOpen,
+                        if (drawerVisible) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.AutoMirrored.Rounded.MenuOpen,
                         contentDescription = if (drawerVisible) "收起频道列表" else "展开频道列表",
                         tint = Color.White,
                         modifier = Modifier.size(18.dp),
@@ -221,7 +222,7 @@ fun IptvScreen(
                 modifier = Modifier.fillMaxWidth().height(320.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(liveSources, key = { it.url }) { src ->
+                itemsIndexed(liveSources, key = { idx, src -> "${idx}_${src.url}" }) { _, src ->
                     val selected = state.selectedLiveSourceUrl == src.url
                     LiquidGlassBox(
                         modifier = Modifier.fillMaxWidth(),
@@ -545,7 +546,7 @@ private fun ChannelBrowserSection(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 4.dp, bottom = bottomSpace),
             ) {
-                items(filteredChannels, key = { "${it.id}_${it.url}" }) { ch ->
+                itemsIndexed(filteredChannels, key = { idx, ch -> "${idx}_${ch.id}_${ch.url}" }) { _, ch ->
                     CleanChannelRow(
                         channel = ch,
                         selected = state.currentChannel?.url == ch.url,

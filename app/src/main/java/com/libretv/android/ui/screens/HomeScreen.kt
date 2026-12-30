@@ -20,8 +20,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -239,7 +240,7 @@ private fun PortraitHomeLayout(
                 RecommendErrorCard(vm = vm, state = state)
             }
         } else {
-            items(gridItems, key = { "${it.id}_${it.title}" }) { item ->
+            itemsIndexed(gridItems, key = { idx, item -> "g_${idx}_${item.id}_${item.title}" }) { _, item ->
                 CinemaPosterCard(
                     title = item.title,
                     imageUrl = vm.resolveImageUrl(item.cover),
@@ -514,7 +515,7 @@ private fun LandscapeAndTvHomeLayout(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("热门推荐", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(firstRow, key = { "r1_${it.id}_${it.title}" }) { item ->
+                        itemsIndexed(firstRow, key = { idx, item -> "r1_${idx}_${item.id}_${item.title}" }) { _, item ->
                             CinemaPosterCard(
                                 title = item.title,
                                 imageUrl = vm.resolveImageUrl(item.cover),
@@ -531,7 +532,7 @@ private fun LandscapeAndTvHomeLayout(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("更多精彩", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            items(secondRow, key = { "r2_${it.id}_${it.title}" }) { item ->
+                            itemsIndexed(secondRow, key = { idx, item -> "r2_${idx}_${item.id}_${item.title}" }) { _, item ->
                                 CinemaPosterCard(
                                     title = item.title,
                                     imageUrl = vm.resolveImageUrl(item.cover),
@@ -589,7 +590,7 @@ private fun ContinueWatchingRow(
             Text("继续观看", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(history.take(10), key = { "${it.sourceKey}_${it.vodId}" }) { item ->
+            itemsIndexed(history.take(10), key = { idx, item -> "h_${idx}_${item.sourceKey}_${item.vodId}" }) { _, item ->
                 LiquidGlassBox(
                     modifier = Modifier.width(cardWidthDp.dp),
                     shape = RoundedCornerShape(16.dp),
