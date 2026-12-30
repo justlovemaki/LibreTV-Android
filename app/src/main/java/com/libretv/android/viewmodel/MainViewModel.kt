@@ -979,13 +979,93 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         encodeDefaults = true
     }
 
+    /**
+     * 导出与 LibreTV 服务端/网页端完全一致的 LibreTV-Settings (cfgVer: 2.0.0) JSON 格式，
+     * 可直接导入 LibreTV 网页版「设置 → 数据 → 导入配置」，也可在多台手机/TV 间互通。
+     */
     fun exportConfigJsonText(): String {
-        val payload = com.libretv.android.data.model.SourceListPayload(
-            name = "LibreTV-Android 导出源",
-            sources = allVodSources.value,
-            liveSources = allLiveSources.value.filter { it.origin != "default" },
-        )
-        return prettyJson.encodeToString(com.libretv.android.data.model.SourceListPayload.serializer(), payload)
+        val st = _uiState.value
+        val disabled = disabledVodKeys.value
+        val vodSources = allVodSources.value
+        val liveSources = allLiveSources.value.filter { it.origin != "default" }
+        val favs = favoriteChannels.value
+        val history = watchHistory.value
+
+        val customApisArr = kotlinx.serialization.json.buildJsonArray {
+            vodSources.forEach { s ->
+                add(kotlinx.serialization.json.buildJsonObject {
+                    put("key", kotlinx.serialization.json.JsonPrimitive(s.key))
+                    put("name", kotlinx.serialization.json.JsonPrimitive(s.name))
+                    put("url", kotlinx.serialization.json.JsonPrimitive(s.url))
+                    if (!s.detail.isNullOrBlank()) put("detail", kotlinx.serialization.json.JsonPrimitive(s.detail))
+                    if (s.isAdult) put("isAdult", kotlinx.serialization.json.JsonPrimitive(true))
+                })
+            }
+        }
+        val selectedKeysArr = kotlinx.serialization.json.buildJsonArray {
+            vodSources.filterNot { disabled.contains(it.key) }.forEach { s ->
+                add(kotlinx.serialization.json.JsonPrimitive(s.key))
+            }
+        }
+        val liveSubsArr = kotlinx.serialization.json.buildJsonArray {
+            liveSources.forEach { s ->
+                add(kotlinx.serialization.json.buildJsonObject {
+                    put("url", kotlinx.serialization.json.JsonPrimitive(s.url))
+                    put("name", kotlinx.serialization.json.JsonPrimitive(s.name))
+                    if (!s.epg.isNullOrBlank()) put("epg", kotlinx.serialization.json.JsonPrimitive(s.epg))
+                    put("fromSubscriptions", kotlinx.serialization.json.buildJsonArray {})
+                })
+            }
+        }
+        val liveSelectedArr = kotlinx.serialization.json.buildJsonArray {
+            liveSources.forEach { s -> add(kotlinx.serialization.json.JsonPrimitive(s.url)) }
+        }
+        val liveFavsArr = kotlinx.serialization.json.buildJsonArray {
+            favs.forEach { u -> add(kotlinx.serialization.json.JsonPrimitive(u)) }
+        }
+
+        val zustandSnapshot = kotlinx.serialization.json.buildJsonObject {
+            put("state", kotlinx.serialization.json.buildJsonObject {
+                put("customAPIs", customApisArr)
+                put("selectedKeys", selectedKeysArr)
+                put("liveSubscriptions", liveSubsArr)
+                put("liveSelectedUrls", liveSelectedArr)
+                put("liveFavorites", liveFavsArr)
+                put("yellowFilter", kotlinx.serialization.json.JsonPrimitive(st.serverConfig.filterAdult))
+                put("recommendSource", kotlinx.serialization.json.JsonPrimitive(st.recommendSource))
+            })
+            put("version", kotlinx.serialization.json.JsonPrimitive(9))
+        }
+
+        val historyArr = kotlinx.serialization.json.buildJsonArray {
+            history.forEach { h ->
+                add(kotlinx.serialization.json.buildJsonObject {
+                    put("id", kotlinx.serialization.json.JsonPrimitive("${h.sourceKey}_${h.vodId}"))
+                    put("sourceKey", kotlinx.serialization.json.JsonPrimitive(h.sourceKey))
+                    put("sourceCode", kotlinx.serialization.json.JsonPrimitive(h.sourceKey))
+                    put("sourceName", kotlinx.serialization.json.JsonPrimitive(h.sourceName))
+                    if (!h.sourceUrl.isNullOrBlank()) put("sourceUrl", kotlinx.serialization.json.JsonPrimitive(h.sourceUrl))
+                    put("vodId", kotlinx.serialization.json.JsonPrimitive(h.vodId))
+                    put("vod_id", kotlinx.serialization.json.JsonPrimitive(h.vodId))
+                    put("title", kotlinx.serialization.json.JsonPrimitive(h.title))
+                    if (!h.cover.isNullOrBlank()) put("pic", kotlinx.serialization.json.JsonPrimitive(h.cover))
+                    put("episodeIndex", kotlinx.serialization.json.JsonPrimitive(h.episodeIndex))
+                    put("playbackPosition", kotlinx.serialization.json.JsonPrimitive(h.positionMs / 1000))
+                    put("timestamp", kotlinx.serialization.json.JsonPrimitive(h.updatedAt))
+                })
+            }
+        }
+
+        val root = kotlinx.serialization.json.buildJsonObject {
+            put("name", kotlinx.serialization.json.JsonPrimitive("LibreTV-Settings"))
+            put("time", kotlinx.serialization.json.JsonPrimitive(System.currentTimeMillis().toString()))
+            put("cfgVer", kotlinx.serialization.json.JsonPrimitive("2.0.0"))
+            put("data", kotlinx.serialization.json.buildJsonObject {
+                put("libretv-settings", kotlinx.serialization.json.JsonPrimitive(zustandSnapshot.toString()))
+                put("viewingHistory", kotlinx.serialization.json.JsonPrimitive(historyArr.toString()))
+            })
+        }
+        return prettyJson.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), root)
     }
 
     private suspend fun mergeImportedPayload(payload: com.libretv.android.data.model.SourceListPayload) {

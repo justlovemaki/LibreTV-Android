@@ -470,7 +470,7 @@ private fun SettingsSectionContent(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LiquidButton(compact = true, onClick = {
-                            saveFileLauncher.launch("libretv-sources.json")
+                            saveFileLauncher.launch("libretv-settings.json")
                         }) {
                             Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(15.dp))
                             Text("导出为文件", fontSize = 12.5.sp)

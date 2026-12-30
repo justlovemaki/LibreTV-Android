@@ -187,7 +187,7 @@ object M3uAndCmsParser {
 
         if (element is JsonObject) {
             name = element.str("name")
-            // 0. 兼容 LibreTV 网页端导出的 LibreTV-Settings 完整配置 JSON
+            // 0. 兼容 LibreTV 网页端导出的 LibreTV-Settings 完整配置 JSON（customAPIs + liveSubscriptions + liveFavorites）
             if (name == "LibreTV-Settings" && element["data"] is JsonObject) {
                 val dataObj = element["data"]!!.jsonObject
                 val rawSettingsStr = dataObj.str("libretv-settings")
@@ -213,7 +213,9 @@ object M3uAndCmsParser {
                                 )
                             )
                         }
-                        (stateObj["customLiveSources"] as? JsonArray)?.forEachIndexed { idx, el ->
+                        val liveArr = (stateObj["liveSubscriptions"] as? JsonArray)
+                            ?: (stateObj["customLiveSources"] as? JsonArray)
+                        liveArr?.forEachIndexed { idx, el ->
                             val o = el as? JsonObject ?: return@forEachIndexed
                             val url = o.str("url") ?: return@forEachIndexed
                             if (!url.startsWith("http", true)) return@forEachIndexed
