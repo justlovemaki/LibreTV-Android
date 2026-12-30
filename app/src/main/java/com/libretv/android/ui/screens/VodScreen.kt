@@ -34,7 +34,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -389,16 +388,6 @@ private fun VodDetailScreen(
                             ) {
                                 Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Text("下一集", fontSize = 12.sp)
-                            }
-                        }
-                        if (vodPlayback != null) {
-                            LiquidButton(
-                                primary = true,
-                                compact = true,
-                                onClick = { vm.setPlayerFullscreen(true) },
-                            ) {
-                                Icon(Icons.Rounded.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text(if (metrics.isTv) "全屏播放" else "全屏", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

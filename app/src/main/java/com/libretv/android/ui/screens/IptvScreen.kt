@@ -35,7 +35,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Pause
@@ -179,7 +178,7 @@ fun IptvScreen(
                                 text = if (epgCur != null) {
                                     "${epgCur.title} (${fmt.format(Date(epgCur.start))}-${fmt.format(Date(epgCur.stop))})"
                                 } else {
-                                    "点击视频画面、再点一次在播频道或按「全屏」均可秒进全屏"
+                                    "点击视频画面或再次确认在播频道即可全屏"
                                 },
                                 color = if (epgCur != null) p.accent else p.textMuted,
                                 fontSize = 11.sp,
@@ -209,14 +208,6 @@ fun IptvScreen(
                                     Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Text("换线路", fontSize = 12.sp)
                                 }
-                            }
-                            LiquidButton(
-                                primary = true,
-                                compact = true,
-                                onClick = { vm.setPlayerFullscreen(true) },
-                            ) {
-                                Icon(Icons.Rounded.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text(if (metrics.isTv) "全屏播放" else "全屏", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
 
