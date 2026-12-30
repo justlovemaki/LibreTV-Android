@@ -108,7 +108,7 @@ fun VodScreen(
                 value = state.vodSearchQuery,
                 onValueChange = vm::setVodSearchQuery,
                 placeholder = "搜索电影、剧集、动漫...",
-                height = 44.dp,
+                height = 42.dp,
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = p.accent, modifier = Modifier.size(18.dp)) },
                 trailingIcon = if (state.vodSearchQuery.isNotEmpty()) {
                     {
@@ -127,16 +127,21 @@ fun VodScreen(
                 keyboardActions = KeyboardActions(onSearch = { vm.searchVod() }),
                 modifier = Modifier.weight(1f),
             )
-            LiquidButton(primary = true, compact = true, onClick = { vm.searchVod() }) {
+            LiquidButton(primary = true, compact = true, onClick = { vm.searchVod() }, modifier = Modifier.height(42.dp)) {
                 Text(if (state.vodSearching) "搜索中" else "搜索", fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
             LiquidGlassBox(
+                modifier = Modifier.height(42.dp),
                 shape = RoundedCornerShape(999.dp),
                 subtle = true,
                 onClick = { vm.selectTab(MainDestination.SETTINGS) },
-                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 9.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxHeight(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Icon(Icons.Rounded.Tune, contentDescription = "点播源", tint = p.textSecondary, modifier = Modifier.size(15.dp))
                     Text("$enabledCount", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
@@ -554,13 +559,15 @@ private fun SourceVariantSection(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 LiquidGlassBox(
+                    modifier = Modifier.height(32.dp),
                     shape = RoundedCornerShape(999.dp),
                     selected = isTesting,
                     subtle = !isTesting,
                     onClick = onToggleProbe,
-                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxHeight(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -583,12 +590,14 @@ private fun SourceVariantSection(
                     }
                 }
                 LiquidGlassBox(
+                    modifier = Modifier.height(32.dp),
                     shape = RoundedCornerShape(999.dp),
                     selected = bestKey != null,
                     onClick = onSelectFastest,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxHeight(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
@@ -596,7 +605,7 @@ private fun SourceVariantSection(
                             Icons.Rounded.Bolt,
                             contentDescription = "选最速片源",
                             tint = if (bestKey != null) p.success else p.accent,
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(13.dp),
                         )
                         Text(
                             text = "选最速",

@@ -395,11 +395,13 @@ fun GlassVideoPlayer(
                     // 全屏直播悬浮选台抽屉按钮
                     if (canOpenOsd) {
                         LiquidGlassBox(
+                            modifier = Modifier.height(30.dp),
                             shape = RoundedCornerShape(999.dp),
                             onClick = { showChannelDrawer = true },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
                         ) {
                             Row(
+                                modifier = Modifier.align(Alignment.Center),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
@@ -412,11 +414,13 @@ fun GlassVideoPlayer(
                     // 全屏点播一键选最速片源
                     if (playback.isFullscreen && !playback.isLive && onSelectFastestSource != null) {
                         LiquidGlassBox(
+                            modifier = Modifier.height(30.dp),
                             shape = RoundedCornerShape(999.dp),
                             onClick = onSelectFastestSource,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
                         ) {
                             Row(
+                                modifier = Modifier.align(Alignment.Center),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
@@ -431,12 +435,14 @@ fun GlassVideoPlayer(
                     val isUsingProxy = playback.routeBadge.contains("代理") || playback.routeBadge.contains("服务端")
                     if (isUsingProxy || hasMultipleRoutes) {
                         LiquidGlassBox(
+                            modifier = if (isUsingProxy) Modifier.height(30.dp) else Modifier.size(30.dp),
                             shape = RoundedCornerShape(999.dp),
                             selected = isUsingProxy,
                             onClick = if (hasMultipleRoutes) onSwitchRoute else null,
-                            contentPadding = if (isUsingProxy) PaddingValues(horizontal = 10.dp, vertical = 5.dp) else PaddingValues(6.dp),
+                            contentPadding = if (isUsingProxy) PaddingValues(horizontal = 10.dp) else PaddingValues(0.dp),
                         ) {
                             Row(
+                                modifier = Modifier.align(Alignment.Center),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
@@ -457,11 +463,16 @@ fun GlassVideoPlayer(
 
                     if (!playback.isLive) {
                         LiquidGlassBox(
+                            modifier = Modifier.height(30.dp),
                             shape = RoundedCornerShape(999.dp),
                             onClick = { engine.cycleSpeed() },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.align(Alignment.Center),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
                                 Icon(Icons.Rounded.Speed, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                                 Text("${currentSpeed}x", color = Color.White, fontSize = 12.sp)
                             }
@@ -469,11 +480,16 @@ fun GlassVideoPlayer(
                     }
 
                     LiquidGlassBox(
+                        modifier = Modifier.height(30.dp),
                         shape = RoundedCornerShape(999.dp),
                         onClick = { engine.cycleResizeMode() },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.align(Alignment.Center),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                             Text(resizeMode.second, color = Color.White, fontSize = 12.sp)
                         }

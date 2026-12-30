@@ -67,6 +67,7 @@ import com.libretv.android.data.model.LiveProbeOutcome
 import com.libretv.android.data.model.LiveSourceConfig
 import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.player.GlassVideoPlayer
+import com.libretv.android.ui.theme.GlassIconButton
 import com.libretv.android.ui.theme.GlassModalDialog
 import com.libretv.android.ui.theme.GlassPillTab
 import com.libretv.android.ui.theme.GlassTextField
@@ -376,14 +377,14 @@ private fun ChannelBrowserSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             LiquidGlassBox(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).height(36.dp),
                 shape = RoundedCornerShape(999.dp),
                 subtle = true,
                 onClick = onOpenSourcePicker,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -400,14 +401,13 @@ private fun ChannelBrowserSection(
                 }
             }
 
-            LiquidGlassBox(
-                shape = CircleShape,
+            GlassIconButton(
+                size = 36.dp,
                 selected = searchOpen || state.channelSearchQuery.isNotBlank(),
                 onClick = {
                     searchOpen = !searchOpen
                     if (!searchOpen) vm.setChannelSearchQuery("")
                 },
-                contentPadding = PaddingValues(8.dp),
             ) {
                 Icon(
                     if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
@@ -417,11 +417,10 @@ private fun ChannelBrowserSection(
                 )
             }
 
-            LiquidGlassBox(
-                shape = CircleShape,
+            GlassIconButton(
+                size = 36.dp,
                 selected = state.isProbing,
                 onClick = { vm.toggleLiveProbe() },
-                contentPadding = PaddingValues(8.dp),
             ) {
                 Icon(
                     if (state.isProbing) Icons.Rounded.Stop else Icons.Rounded.NetworkCheck,
@@ -431,13 +430,12 @@ private fun ChannelBrowserSection(
                 )
             }
 
-            LiquidGlassBox(
-                shape = CircleShape,
+            GlassIconButton(
+                size = 36.dp,
                 subtle = true,
                 onClick = {
                     liveSources.find { it.url == state.selectedLiveSourceUrl }?.let { vm.loadLiveSource(it, force = true) }
                 },
-                contentPadding = PaddingValues(8.dp),
             ) {
                 Icon(Icons.Rounded.Refresh, contentDescription = "刷新", tint = p.textSecondary, modifier = Modifier.size(16.dp))
             }

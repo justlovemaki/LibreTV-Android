@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -430,6 +431,7 @@ fun GlassPillTab(
     Row(
         modifier = modifier
             .scale(scale)
+            .height(34.dp)
             .glassOuterShadow(
                 shape = shape,
                 blurRadius = blurRadius,
@@ -440,7 +442,7 @@ fun GlassPillTab(
             .background(bg)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .focusable(interactionSource = interactionSource)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -467,12 +469,13 @@ fun GlassSegmentedControl(
 ) {
     val p = LocalGlassPalette.current
     LiquidGlassBox(
-        modifier = modifier,
+        modifier = modifier.height(36.dp),
         shape = RoundedCornerShape(999.dp),
         subtle = true,
         contentPadding = PaddingValues(3.dp),
     ) {
         Row(
+            modifier = Modifier.fillMaxHeight(),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -501,6 +504,7 @@ fun GlassSegmentedControl(
                 }
                 Box(
                     modifier = Modifier
+                        .fillMaxHeight()
                         .glassOuterShadow(
                             shape = shape,
                             blurRadius = pillBlur,
@@ -511,7 +515,7 @@ fun GlassSegmentedControl(
                         .background(bg)
                         .clickable(interactionSource = interactionSource, indication = null) { onSelect(key) }
                         .focusable(interactionSource = interactionSource)
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -575,6 +579,7 @@ fun LiquidButton(
     Row(
         modifier = modifier
             .scale(scale)
+            .height(if (compact) 36.dp else 44.dp)
             .glassOuterShadow(
                 shape = shape,
                 blurRadius = blurRadius,
@@ -590,16 +595,36 @@ fun LiquidButton(
                 onClick = onClick,
             )
             .focusable(enabled = enabled, interactionSource = interactionSource)
-            .padding(
-                horizontal = if (compact) 12.dp else 18.dp,
-                vertical = if (compact) 7.dp else 10.dp,
-            ),
+            .padding(horizontal = if (compact) 14.dp else 18.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         CompositionLocalProvider(LocalContentColor provides fg) {
             content()
         }
+    }
+}
+
+/** 统一尺寸的圆形玻璃图标按钮（默认 36.dp，与同排分段控件及紧凑按钮等高对齐） */
+@Composable
+fun GlassIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 36.dp,
+    strong: Boolean = false,
+    subtle: Boolean = false,
+    selected: Boolean = false,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    LiquidGlassBox(
+        modifier = modifier.size(size),
+        shape = CircleShape,
+        strong = strong,
+        subtle = subtle,
+        selected = selected,
+        onClick = onClick,
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center, content = content)
     }
 }
 
