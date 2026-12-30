@@ -113,44 +113,56 @@ internal fun SubCategoryStrip(vm: MainViewModel, state: MainUiState) {
     }
 }
 
-/** 竖屏 16:9 精致剧场「继续观看」横向条（带底部微光进度条、单条移除与一键清空） */
+/** 精致剧场「继续观看」横向滑动条（竖屏与横屏共用，支持单条移除、一键清空与进度指示） */
 @Composable
 internal fun ContinueWatchingTheaterRow(
     vm: MainViewModel,
     history: List<WatchHistoryItem>,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val p = LocalGlassPalette.current
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Rounded.History, contentDescription = null, tint = p.accent, modifier = Modifier.size(16.dp))
-                Text("继续观看", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Icon(
+                    Icons.Rounded.History,
+                    contentDescription = null,
+                    tint = p.accent,
+                    modifier = Modifier.size(if (compact) 15.dp else 16.dp),
+                )
+                Text(
+                    text = "继续观看",
+                    color = p.textPrimary,
+                    fontSize = if (compact) 13.5.sp else 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
             }
             LiquidGlassBox(
                 shape = RoundedCornerShape(999.dp),
                 subtle = true,
                 onClick = { vm.clearWatchHistory() },
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 3.dp else 4.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Rounded.DeleteSweep, contentDescription = "清空记录", tint = p.textMuted, modifier = Modifier.size(13.dp))
-                    Text("清空", color = p.textMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                    Text("清空", color = p.textMuted, fontSize = if (compact) 11.sp else 11.5.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
         ) {
-            itemsIndexed(history.take(10), key = { idx, item -> "cw_${idx}_${item.sourceKey}_${item.vodId}" }) { _, item ->
+            itemsIndexed(history.take(20), key = { idx, item -> "cw_${idx}_${item.sourceKey}_${item.vodId}" }) { _, item ->
                 ContinueWatchingTheaterCard(
                     item = item,
                     coverUrl = vm.resolveImageUrl(item.cover),
+                    compact = compact,
                     onResume = { resumeFromHistory(vm, item) },
                     onRemove = { vm.removeWatchHistoryItem(item.sourceKey, item.vodId, item.title) },
                 )
@@ -163,6 +175,7 @@ internal fun ContinueWatchingTheaterRow(
 private fun ContinueWatchingTheaterCard(
     item: WatchHistoryItem,
     coverUrl: String,
+    compact: Boolean,
     onResume: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -170,8 +183,10 @@ private fun ContinueWatchingTheaterCard(
     val epLabel = formatHistoryProgress(item)
 
     LiquidGlassBox(
-        modifier = Modifier.width(214.dp).height(94.dp),
-        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .width(if (compact) 188.dp else 214.dp)
+            .height(if (compact) 76.dp else 94.dp),
+        shape = RoundedCornerShape(if (compact) 14.dp else 16.dp),
         subtle = true,
         onClick = onResume,
         focusScale = 1.03f,
@@ -201,14 +216,17 @@ private fun ContinueWatchingTheaterCard(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 8.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(width = 50.dp, height = 68.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .size(
+                        width = if (compact) 42.dp else 50.dp,
+                        height = if (compact) 56.dp else 68.dp,
+                    )
+                    .clip(RoundedCornerShape(if (compact) 8.dp else 10.dp))
                     .background(Color(0x22FFFFFF)),
             ) {
                 if (coverUrl.isNotBlank()) {
@@ -222,23 +240,28 @@ private fun ContinueWatchingTheaterCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .size(22.dp)
+                        .size(if (compact) 20.dp else 22.dp)
                         .clip(CircleShape)
                         .background(Color(0xB307090F)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Icon(
+                        Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(if (compact) 12.dp else 14.dp),
+                    )
                 }
             }
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 3.dp),
             ) {
                 Text(
                     text = item.title,
                     color = p.textPrimary,
-                    fontSize = 13.sp,
+                    fontSize = if (compact) 12.sp else 13.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -246,7 +269,7 @@ private fun ContinueWatchingTheaterCard(
                 Text(
                     text = epLabel,
                     color = p.accent,
-                    fontSize = 11.sp,
+                    fontSize = if (compact) 10.5.sp else 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -254,7 +277,7 @@ private fun ContinueWatchingTheaterCard(
                 Text(
                     text = item.sourceName,
                     color = p.textMuted,
-                    fontSize = 10.sp,
+                    fontSize = if (compact) 9.5.sp else 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -266,7 +289,7 @@ private fun ContinueWatchingTheaterCard(
                 tint = p.textMuted,
                 modifier = Modifier
                     .align(Alignment.Top)
-                    .size(16.dp)
+                    .size(if (compact) 15.dp else 16.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onRemove),
             )

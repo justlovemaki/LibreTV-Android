@@ -15,21 +15,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -62,10 +57,8 @@ import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.MainDestination
 import com.libretv.android.ui.theme.CinemaPosterCard
 import com.libretv.android.ui.theme.GlassIconButton
-import com.libretv.android.ui.theme.GlassModalDialog
 import com.libretv.android.ui.theme.GlassSegmentedControl
 import com.libretv.android.ui.theme.LiquidButton
-import com.libretv.android.ui.theme.LiquidGlassBox
 import com.libretv.android.ui.theme.LocalGlassPalette
 import com.libretv.android.ui.theme.glassOuterShadow
 import com.libretv.android.viewmodel.MainUiState
@@ -91,7 +84,6 @@ internal fun LandscapeHomeScreen(
     val gridState = rememberLazyGridState()
     val shimmer = rememberGlassShimmerBrush()
     val isHotList = state.recommendSource == "hot-list"
-    var showHistoryModal by remember { mutableStateOf(false) }
 
     // 左侧轮播前 5 部大片；若用户在右侧聚焦了第 6 部之后的影片，则平滑并入预览
     val baseHeroItems = remember(state.recommendItems) { state.recommendItems.take(5) }
@@ -131,17 +123,15 @@ internal fun LandscapeHomeScreen(
             .padding(horizontal = padH, vertical = padV),
         horizontalArrangement = Arrangement.spacedBy(if (metrics.isTv) 18.dp else 12.dp),
     ) {
-        // ==================== 左侧 40%：大幅封面自动轮播舞台 + 紧凑继续观看 ====================
+        // ==================== 左侧 40%：满幅高清封面自动轮播舞台 ====================
         LandscapeHeroCarouselPane(
             vm = vm,
             heroItems = carouselItems,
             focusedItem = focusedOverride,
             isHotList = isHotList,
-            history = history,
             loading = state.recommendLoading,
             isCompactHeight = metrics.isCompactHeight,
             shimmer = shimmer,
-            onOpenAllHistory = { showHistoryModal = true },
             modifier = Modifier
                 .weight(0.40f)
                 .fillMaxHeight(),
@@ -188,7 +178,7 @@ internal fun LandscapeHomeScreen(
             // 第二行：完整宽度横向子分类胶囊
             SubCategoryStrip(vm = vm, state = state)
 
-            // 海报网格主体
+            // 顶部横向可滑动播放历史 + 海报网格主体（播放历史不折叠，直接左右滑动点选）
             if (state.recommendLoading) {
                 LazyVerticalGrid(
                     columns = gridColumns,
@@ -197,11 +187,34 @@ internal fun LandscapeHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (history.isNotEmpty()) {
+                        item(key = "lg_history_loading", span = { GridItemSpan(maxLineSpan) }) {
+                            ContinueWatchingTheaterRow(
+                                vm = vm,
+                                history = history,
+                                compact = metrics.isCompactHeight,
+                                modifier = Modifier.padding(bottom = 2.dp),
+                            )
+                        }
+                    }
                     items(12) { PosterSkeletonCard(shimmer = shimmer) }
                 }
             } else if (state.recommendError != null) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    RecommendErrorCard(vm = vm, state = state)
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (history.isNotEmpty()) {
+                        ContinueWatchingTheaterRow(
+                            vm = vm,
+                            history = history,
+                            compact = metrics.isCompactHeight,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        RecommendErrorCard(vm = vm, state = state)
+                    }
                 }
             } else {
                 LazyVerticalGrid(
@@ -212,6 +225,16 @@ internal fun LandscapeHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (history.isNotEmpty()) {
+                        item(key = "lg_history", span = { GridItemSpan(maxLineSpan) }) {
+                            ContinueWatchingTheaterRow(
+                                vm = vm,
+                                history = history,
+                                compact = metrics.isCompactHeight,
+                                modifier = Modifier.padding(bottom = 2.dp),
+                            )
+                        }
+                    }
                     itemsIndexed(
                         state.recommendItems,
                         key = { idx, item -> "lg_${idx}_${item.id}_${item.title}" },
@@ -252,68 +275,6 @@ internal fun LandscapeHomeScreen(
             }
         }
     }
-
-    if (showHistoryModal) {
-        GlassModalDialog(
-            title = "继续观看 (${history.size})",
-            onDismiss = { showHistoryModal = false },
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                LiquidButton(
-                    danger = true,
-                    compact = true,
-                    onClick = {
-                        vm.clearWatchHistory()
-                        showHistoryModal = false
-                    },
-                ) {
-                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Text("清空全部", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().height(260.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                itemsIndexed(history, key = { idx, h -> "hm_${idx}_${h.sourceKey}_${h.vodId}" }) { _, h ->
-                    LiquidGlassBox(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        subtle = true,
-                        onClick = {
-                            showHistoryModal = false
-                            resumeFromHistory(vm, h)
-                        },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(h.title, color = p.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${formatHistoryProgress(h)} · ${h.sourceName}", color = p.accent, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = "移除",
-                                tint = p.textMuted,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .clickable { vm.removeWatchHistoryItem(h.sourceKey, h.vodId, h.title) },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -322,30 +283,21 @@ private fun LandscapeHeroCarouselPane(
     heroItems: List<RecommendItem>,
     focusedItem: RecommendItem?,
     isHotList: Boolean,
-    history: List<WatchHistoryItem>,
     loading: Boolean,
     isCompactHeight: Boolean,
     shimmer: Brush,
-    onOpenAllHistory: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalGlassPalette.current
     val stageShape = RoundedCornerShape(22.dp)
     val scope = rememberCoroutineScope()
 
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 8.dp else 10.dp),
+    Box(
+        modifier = modifier
+            .glassOuterShadow(shape = stageShape, blurRadius = 14.dp, offsetY = 4.dp, color = Color(0x88000000))
+            .clip(stageShape)
+            .background(if (p.isDark) Color(0xFF0E1422) else Color(0xFFE2E8F0)),
     ) {
-        // 左侧大幅封面可滚动自动轮播舞台（文字与按钮直接覆盖在高清封面上）
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .glassOuterShadow(shape = stageShape, blurRadius = 14.dp, offsetY = 4.dp, color = Color(0x88000000))
-                .clip(stageShape)
-                .background(if (p.isDark) Color(0xFF0E1422) else Color(0xFFE2E8F0)),
-        ) {
             if (loading || heroItems.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize().background(shimmer))
             } else {
@@ -509,66 +461,5 @@ private fun LandscapeHeroCarouselPane(
                     }
                 }
             }
-        }
-
-        // 底部紧凑「继续观看」一键续播胶囊
-        val latestHistory = history.firstOrNull()
-        if (latestHistory != null) {
-            LiquidGlassBox(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                subtle = true,
-                onClick = { resumeFromHistory(vm, latestHistory) },
-                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 8.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(Icons.Rounded.History, contentDescription = null, tint = p.accent, modifier = Modifier.size(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = latestHistory.title,
-                            color = p.textPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${formatHistoryProgress(latestHistory)} · ${latestHistory.sourceName}",
-                            color = p.accent,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (history.size > 1) {
-                        Text(
-                            text = "全部(${history.size})",
-                            color = p.textSecondary,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable(onClick = onOpenAllHistory)
-                                .padding(horizontal = 5.dp, vertical = 2.dp),
-                        )
-                    }
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = "移除",
-                        tint = p.textMuted,
-                        modifier = Modifier
-                            .size(15.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                vm.removeWatchHistoryItem(latestHistory.sourceKey, latestHistory.vodId, latestHistory.title)
-                            },
-                    )
-                }
-            }
-        }
     }
 }
