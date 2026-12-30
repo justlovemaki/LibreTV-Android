@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import com.libretv.android.data.local.SettingsStore
 import com.libretv.android.data.model.LiveSourceConfig
 import com.libretv.android.data.model.SourceConfig
+import com.libretv.android.ui.theme.GlassConfirmDialog
 import com.libretv.android.ui.theme.GlassIconButton
 import com.libretv.android.ui.theme.GlassTextField
 import com.libretv.android.ui.theme.LiquidButton
@@ -100,6 +101,7 @@ internal fun SettingsSectionContent(
     var epgInput by remember(state.serverConfig.customEpgUrl) { mutableStateOf(state.serverConfig.customEpgUrl) }
     var fallbackProxyInput by remember(state.serverConfig.fallbackProxyUrl) { mutableStateOf(state.serverConfig.fallbackProxyUrl) }
     var showJsonImportDialog by remember { mutableStateOf(false) }
+    var showClearHistoryConfirm by remember { mutableStateOf(false) }
 
     // 系统文件选择器：支持选择 .json / .txt（LibreTV 导出配置 / SourceList / TVBOX）以及 .m3u / .m3u8 本地直播列表
     val openFileLauncher = rememberLauncherForActivityResult(
@@ -138,6 +140,16 @@ internal fun SettingsSectionContent(
             onImport = { vm.importConfigJsonText(it) },
             onToast = { vm.showToast(it) },
             onDismiss = { showJsonImportDialog = false },
+        )
+    }
+
+    if (showClearHistoryConfirm) {
+        GlassConfirmDialog(
+            title = "清空本地观看历史",
+            message = "确定要清空全部本地观看历史与续播进度吗？此操作不可恢复。",
+            confirmText = "确认清空",
+            onConfirm = { vm.clearWatchHistory() },
+            onDismiss = { showClearHistoryConfirm = false },
         )
     }
 
@@ -516,7 +528,7 @@ internal fun SettingsSectionContent(
                         compact = true,
                         height = 40.dp,
                         modifier = Modifier.fillMaxWidth(),
-                        onClick = { vm.clearWatchHistory() },
+                        onClick = { showClearHistoryConfirm = true },
                     ) {
                         Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
                         Text("清空本地观看历史", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)

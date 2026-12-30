@@ -987,3 +987,57 @@ fun GlassModalDialog(
         }
     }
 }
+
+/** 通用液态玻璃二次确认弹窗（用于清空历史等不可逆操作，对称 50/50 按钮且兼容 TV 遥控焦点） */
+@Composable
+fun GlassConfirmDialog(
+    title: String,
+    message: String,
+    confirmText: String = "确认",
+    cancelText: String = "取消",
+    danger: Boolean = true,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalGlassPalette.current
+    GlassModalDialog(
+        title = title,
+        onDismiss = onDismiss,
+        scrollable = false,
+    ) {
+        Text(
+            text = message,
+            color = p.textSecondary,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            LiquidButton(
+                compact = true,
+                height = 40.dp,
+                horizontalPadding = 12.dp,
+                modifier = Modifier.weight(1f),
+                onClick = onDismiss,
+            ) {
+                Text(cancelText, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+            }
+            LiquidButton(
+                primary = !danger,
+                danger = danger,
+                compact = true,
+                height = 40.dp,
+                horizontalPadding = 12.dp,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    onConfirm()
+                    onDismiss()
+                },
+            ) {
+                Text(confirmText, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            }
+        }
+    }
+}

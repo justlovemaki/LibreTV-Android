@@ -45,7 +45,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.libretv.android.data.model.WatchHistoryItem
+import com.libretv.android.ui.theme.GlassConfirmDialog
 import com.libretv.android.ui.theme.GlassIconButton
 import com.libretv.android.ui.theme.GlassPillTab
 import com.libretv.android.ui.theme.GlassSegmentedControl
@@ -217,6 +220,17 @@ internal fun ContinueWatchingTheaterRow(
     compact: Boolean = false,
 ) {
     val p = LocalGlassPalette.current
+    var showClearConfirm by remember { mutableStateOf(false) }
+    if (showClearConfirm) {
+        GlassConfirmDialog(
+            title = "清空观看历史",
+            message = "确定要清空全部本地观看历史与续播进度吗？此操作不可恢复。",
+            confirmText = "确认清空",
+            onConfirm = { vm.clearWatchHistory() },
+            onDismiss = { showClearConfirm = false },
+        )
+    }
+
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -240,7 +254,7 @@ internal fun ContinueWatchingTheaterRow(
             LiquidGlassBox(
                 shape = RoundedCornerShape(999.dp),
                 subtle = true,
-                onClick = { vm.clearWatchHistory() },
+                onClick = { showClearConfirm = true },
                 contentPadding = PaddingValues(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 3.dp else 4.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
