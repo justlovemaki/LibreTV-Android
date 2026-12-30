@@ -380,3 +380,11 @@ data class DownloadTask(
     val errorMessage: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
 )
+
+/** 点播源一键测活结果（接口可达性、延迟与失败原因） */
+data class VodSourceHealthOutcome(
+    val key: String,
+    val ok: Boolean,
+    val ms: Int = 0,
+    val error: String? = null,
+)

@@ -22,6 +22,7 @@ import com.libretv.android.data.model.SourceConfig
 import com.libretv.android.data.model.SubscriptionRef
 import com.libretv.android.data.model.VideoDetail
 import com.libretv.android.data.model.VodGroup
+import com.libretv.android.data.model.VodSourceHealthOutcome
 import com.libretv.android.data.model.VodSourceSpeedOutcome
 import com.libretv.android.data.model.WatchHistoryItem
 import com.libretv.android.domain.PinyinMatcher
@@ -113,6 +114,9 @@ data class MainUiState(
     val vodSpeedOutcomes: Map<String, VodSourceSpeedOutcome> = emptyMap(),
     val vodSpeedTesting: Boolean = false,
     val vodSpeedProgress: String = "",
+    val vodSourceHealth: Map<String, VodSourceHealthOutcome> = emptyMap(),
+    val vodSourceProbing: Boolean = false,
+    val vodSourceProbeProgress: String = "",
     val vodDetailLoading: Boolean = false,
     val vodDetailError: String? = null,
     val currentVodDetail: VideoDetail? = null,
@@ -302,6 +306,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private var probeJob: Job? = null
+    private var vodSourceProbeJob: Job? = null
     private var vodSearchJob: Job? = null
     private var vodSuggestJob: Job? = null
     private var vodSpeedJob: Job? = null
@@ -1919,6 +1924,101 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val next = disabledVodKeys.value.toMutableSet()
             if (!next.add(key)) next.remove(key)
             store.saveDisabledVodKeys(next)
+        }
+    }
+
+    /** 一键测活所有点播源并自动暂停（停用）失效源；再次点击可随时暂停测活 */
+    fun toggleVodSourceHealthProbe(autoDisableFailed: Boolean = true) {
+        if (_uiState.value.vodSourceProbing) {
+            vodSourceProbeJob?.cancel()
+            vodSourceProbeJob = null
+            val tested = _uiState.value.vodSourceHealth
+            val okCount = tested.values.count { it.ok }
+            val failCount = tested.values.count { !it.ok }
+            _uiState.update {
+                it.copy(
+                    vodSourceProbing = false,
+                    vodSourceProbeProgress = "已暂停测活：已测 ${tested.size} 个（$okCount 可用 · $failCount 失效）",
+                )
+            }
+            showToast("已暂停点播源测活")
+            return
+        }
+
+        val sources = allVodSources.value
+        if (sources.isEmpty()) {
+            showToast("暂无可测试的点播源")
+            return
+        }
+
+        vodSourceProbeJob?.cancel()
+        _uiState.update {
+            it.copy(
+                vodSourceHealth = emptyMap(),
+                vodSourceProbing = true,
+                vodSourceProbeProgress = "测活中 0/${sources.size}...",
+            )
+        }
+
+        vodSourceProbeJob = viewModelScope.launch {
+            val disabledSet = disabledVodKeys.value.toMutableSet()
+            var done = 0
+            var okCount = 0
+            var failCount = 0
+
+            apiClient.probeVodSources(sources, _uiState.value.serverConfig)
+                .catch { err ->
+                    _uiState.update {
+                        it.copy(vodSourceProbing = false, vodSourceProbeProgress = "测活异常：${err.message}")
+                    }
+                }
+                .collect { outcome ->
+                    done++
+                    if (outcome.ok) {
+                        okCount++
+                        if (autoDisableFailed) disabledSet.remove(outcome.key)
+                    } else {
+                        failCount++
+                        if (autoDisableFailed) disabledSet.add(outcome.key)
+                    }
+                    if (autoDisableFailed) {
+                        store.saveDisabledVodKeys(disabledSet.toSet())
+                    }
+                    _uiState.update { cur ->
+                        cur.copy(
+                            vodSourceHealth = cur.vodSourceHealth + (outcome.key to outcome),
+                            vodSourceProbeProgress = "测活中 $done/${sources.size} · $okCount 可用 · $failCount 失效",
+                        )
+                    }
+                }
+
+            val suffix = if (autoDisableFailed && failCount > 0) "（已自动停用 $failCount 个失效源）" else ""
+            _uiState.update {
+                it.copy(
+                    vodSourceProbing = false,
+                    vodSourceProbeProgress = "测活完成：$okCount 可用 · $failCount 失效$suffix",
+                )
+            }
+            showToast("点播源测活完成：$okCount 可用，$failCount 失效$suffix")
+        }
+    }
+
+    fun disableFailedVodSources() {
+        val failedKeys = _uiState.value.vodSourceHealth.values.filterNot { it.ok }.map { it.key }.toSet()
+        if (failedKeys.isEmpty()) {
+            showToast("当前没有检测到的失效源")
+            return
+        }
+        viewModelScope.launch {
+            store.saveDisabledVodKeys(disabledVodKeys.value + failedKeys)
+            showToast("已停用 ${failedKeys.size} 个失效点播源")
+        }
+    }
+
+    fun enableAllVodSources() {
+        viewModelScope.launch {
+            store.saveDisabledVodKeys(emptySet())
+            showToast("已全部启用所有点播源")
         }
     }
 

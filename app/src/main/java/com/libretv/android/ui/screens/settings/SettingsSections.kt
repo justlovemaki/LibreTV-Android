@@ -37,6 +37,8 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Tune
@@ -373,22 +375,83 @@ internal fun SettingsSectionContent(
                 }
 
                 SettingsSection.VOD -> {
+                    val enabledCount = allVodSources.count { !disabledVodKeys.contains(it.key) }
+                    val failedCount = state.vodSourceHealth.values.count { !it.ok }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("点播源 (${allVodSources.size})", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        LiquidButton(primary = true, compact = true, onClick = onOpenAddVod) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Text("添加源", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "点播源 ($enabledCount/${allVodSources.size})",
+                            color = p.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (allVodSources.isNotEmpty()) {
+                                LiquidButton(
+                                    primary = !state.vodSourceProbing,
+                                    danger = state.vodSourceProbing,
+                                    compact = true,
+                                    onClick = { vm.toggleVodSourceHealthProbe(autoDisableFailed = true) },
+                                ) {
+                                    Icon(
+                                        if (state.vodSourceProbing) Icons.Rounded.Pause else Icons.Rounded.NetworkCheck,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = if (state.vodSourceProbing) "暂停测试" else "一键测活并停用",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                            LiquidButton(compact = true, onClick = onOpenAddVod) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Text("添加源", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
+
+                    if (state.vodSourceProbeProgress.isNotBlank() || disabledVodKeys.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = state.vodSourceProbeProgress.ifBlank { "已停用 ${disabledVodKeys.size} 个点播源" },
+                                color = if (state.vodSourceProbing) p.accent else p.textMuted,
+                                fontSize = 11.5.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (failedCount > 0 && !state.vodSourceProbing) {
+                                    GlassPillTab(
+                                        label = "停用失效($failedCount)",
+                                        selected = false,
+                                        onClick = { vm.disableFailedVodSources() },
+                                    )
+                                }
+                                if (disabledVodKeys.isNotEmpty() && !state.vodSourceProbing) {
+                                    GlassPillTab(
+                                        label = "全部启用",
+                                        selected = false,
+                                        onClick = { vm.enableAllVodSources() },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (allVodSources.isEmpty()) {
                         Text("暂无点播源，点击右上角「添加源」或去「订阅与同步」批量导入。", color = p.textMuted, fontSize = 12.sp)
                     } else {
                         allVodSources.forEach { src ->
                             val enabled = !disabledVodKeys.contains(src.key)
+                            val health = state.vodSourceHealth[src.key]
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -400,7 +463,33 @@ internal fun SettingsSectionContent(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(src.name, color = p.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            text = src.name,
+                                            color = if (enabled) p.textPrimary else p.textMuted,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        if (health != null) {
+                                            val (hText, hColor) = if (health.ok) {
+                                                val lbl = if (health.ms >= 1000) String.format("%.1fs", health.ms / 1000f) else "${health.ms}ms"
+                                                lbl to (if (health.ms < 1200) p.success else p.warning)
+                                            } else {
+                                                (health.error ?: "失效") to p.danger
+                                            }
+                                            Text(
+                                                text = hText,
+                                                color = hColor,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(5.dp))
+                                                    .background(hColor.copy(alpha = 0.16f))
+                                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                            )
+                                        }
                                         if (src.isAdult) {
                                             Text(
                                                 text = "18+",

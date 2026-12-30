@@ -21,6 +21,7 @@ import com.libretv.android.data.model.SourceConfig
 import com.libretv.android.data.model.SourceListPayload
 import com.libretv.android.data.model.SourcePayload
 import com.libretv.android.data.model.VideoDetail
+import com.libretv.android.data.model.VodSourceHealthOutcome
 import com.libretv.android.domain.VodAggregator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -697,6 +698,55 @@ class LibreTvApiClient {
                 }.distinct().take(10)
             }
         }.getOrDefault(emptyList())
+    }
+
+    /** 并发测活所有点播源（验证 Apple CMS V10 接口响应耗时与 JSON 有效性） */
+    fun probeVodSources(
+        sources: List<SourceConfig>,
+        config: ServerConnectionConfig,
+    ): Flow<VodSourceHealthOutcome> = channelFlow {
+        val probeClient = okHttpClient.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .writeTimeout(6, TimeUnit.SECONDS)
+            .build()
+
+        for (batch in sources.chunked(6)) {
+            batch.map { src ->
+                async(Dispatchers.IO) {
+                    val start = System.currentTimeMillis()
+                    val outcome = runCatching {
+                        val sep = if (src.url.contains('?')) '&' else '?'
+                        val target = "${src.url.trimEnd('/')}${sep}ac=list&pg=1"
+                        val req = Request.Builder()
+                            .url(target)
+                            .header("User-Agent", defaultUa)
+                            .header("Accept", "application/json")
+                            .get()
+                            .build()
+                        probeClient.newCall(req).execute().use { res ->
+                            val ms = (System.currentTimeMillis() - start).toInt()
+                            if (!res.isSuccessful) {
+                                return@use VodSourceHealthOutcome(src.key, ok = false, ms = ms, error = "HTTP ${res.code}")
+                            }
+                            val body = res.body?.string()?.trim().orEmpty()
+                            val looksValid = body.startsWith("{") &&
+                                (body.contains("\"list\"") || body.contains("\"class\"") || body.contains("\"code\""))
+                            if (looksValid) {
+                                VodSourceHealthOutcome(src.key, ok = true, ms = ms)
+                            } else {
+                                VodSourceHealthOutcome(src.key, ok = false, ms = ms, error = "非有效接口")
+                            }
+                        }
+                    }.getOrElse { err ->
+                        val ms = (System.currentTimeMillis() - start).toInt()
+                        val msg = if (err.javaClass.simpleName.contains("Timeout", true)) "超时" else "无法连接"
+                        VodSourceHealthOutcome(src.key, ok = false, ms = ms, error = msg)
+                    }
+                    send(outcome)
+                }
+            }.awaitAll()
+        }
     }
 
     // ==================== VOD Search, Detail, Subscriptions ====================
