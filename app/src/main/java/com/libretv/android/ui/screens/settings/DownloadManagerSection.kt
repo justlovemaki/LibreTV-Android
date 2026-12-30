@@ -1,18 +1,26 @@
 package com.libretv.android.ui.screens.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
@@ -27,6 +35,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,7 +57,6 @@ import com.libretv.android.data.model.DownloadTask
 import com.libretv.android.data.model.EpisodeItem
 import com.libretv.android.ui.theme.GlassIconButton
 import com.libretv.android.ui.theme.GlassModalDialog
-import com.libretv.android.ui.theme.GlassPillTab
 import com.libretv.android.ui.theme.GlassSegmentedControl
 import com.libretv.android.ui.theme.LiquidButton
 import com.libretv.android.ui.theme.LiquidGlassBox
@@ -330,102 +339,193 @@ private fun DownloadTaskCard(
     }
 }
 
-/** 离线缓存选择弹窗（支持默认选中当前集、多集批量缓存与一键跳转下载管理） */
-@OptIn(ExperimentalLayoutApi::class)
+/** 离线缓存选择弹窗：严格同步详情页正序/倒序与当前播放集、等宽 4 列网格、固定顶/底操作栏永不遮挡 */
 @Composable
 fun BatchDownloadDialog(
     filmTitle: String,
     episodes: List<EpisodeItem>,
     currentEpisodeIndex: Int = -1,
+    descending: Boolean = false,
     existingUrls: Set<String>,
     onOpenDownloads: () -> Unit,
     onConfirm: (List<Int>) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val p = LocalGlassPalette.current
+    val cfg = LocalConfiguration.current
+    val isLandscape = cfg.screenWidthDp > cfg.screenHeightDp
+    val orderedEpisodes = remember(episodes, descending) {
+        val indexed = episodes.mapIndexed { idx, ep -> idx to ep }
+        if (descending) indexed.reversed() else indexed
+    }
     var selectedIndices by remember(episodes, currentEpisodeIndex) {
         val init = if (currentEpisodeIndex in episodes.indices && !existingUrls.contains(episodes[currentEpisodeIndex].url)) {
             setOf(currentEpisodeIndex)
         } else emptySet()
         mutableStateOf(init)
     }
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(orderedEpisodes, currentEpisodeIndex) {
+        val pos = orderedEpisodes.indexOfFirst { it.first == currentEpisodeIndex }
+        if (pos > 0) {
+            runCatching { gridState.scrollToItem((pos - 4).coerceAtLeast(0)) }
+        }
+    }
 
     GlassModalDialog(
         title = "离线缓存 · $filmTitle",
         onDismiss = onDismiss,
+        scrollable = false,
     ) {
+        // 顶部固定统计与批量选择栏
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "已选 ${selectedIndices.size} / ${episodes.size} 集",
+                text = "已选 ${selectedIndices.size} / ${episodes.size} 集 · ${if (descending) "倒序" else "正序"}",
                 color = p.textSecondary,
                 fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                LiquidButton(compact = true, onClick = {
+            LiquidButton(
+                compact = true,
+                height = 32.dp,
+                horizontalPadding = 10.dp,
+                onClick = {
                     selectedIndices = episodes.indices.filterNot { existingUrls.contains(episodes[it].url) }.toSet()
-                }) {
-                    Text("全选未缓存", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
-                }
-                LiquidButton(compact = true, onClick = { selectedIndices = emptySet() }) {
-                    Text("清空", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
-                }
+                },
+            ) {
+                Text("全选未缓存", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+            }
+            LiquidButton(
+                compact = true,
+                height = 32.dp,
+                horizontalPadding = 10.dp,
+                onClick = { selectedIndices = emptySet() },
+            ) {
+                Text("清空", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
             }
         }
 
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
-            modifier = Modifier.fillMaxWidth(),
+        // 中部限高独立滚动等宽网格：与详情页 4 列整齐卡片视觉一致，右缘绝不留空
+        LazyVerticalGrid(
+            state = gridState,
+            columns = if (isLandscape) GridCells.Adaptive(minSize = 80.dp) else GridCells.Fixed(4),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 96.dp, max = if (isLandscape) 190.dp else 330.dp),
+            contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            episodes.forEachIndexed { idx, ep ->
+            items(orderedEpisodes, key = { (origIdx, _) -> "dl_ep_$origIdx" }) { (origIdx, ep) ->
                 val alreadyIn = existingUrls.contains(ep.url)
-                val checked = selectedIndices.contains(idx)
-                val label = (ep.name ?: "第${idx + 1}集") + if (alreadyIn) " ✓" else ""
-                GlassPillTab(
-                    label = label,
-                    selected = checked || alreadyIn,
-                    onClick = {
-                        if (!alreadyIn) {
-                            selectedIndices = if (checked) selectedIndices - idx else selectedIndices + idx
-                        }
-                    },
-                )
+                val checked = selectedIndices.contains(origIdx)
+                val isPlayingEp = origIdx == currentEpisodeIndex
+                val rawName = ep.name?.takeIf { it.isNotBlank() } ?: "第${origIdx + 1}集"
+                val label = if (alreadyIn) "$rawName ✓" else rawName
+
+                if (alreadyIn) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(p.success.copy(alpha = 0.16f))
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            color = p.success,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    val interaction = remember { MutableInteractionSource() }
+                    val isFocused by interaction.collectIsFocusedAsState()
+                    val tileShape = RoundedCornerShape(11.dp)
+                    val tileBg = when {
+                        checked -> if (p.isDark) Color(0xFFF8FAFC) else p.accent
+                        else -> p.glassSurface
+                    }
+                    val tileFg = when {
+                        checked -> if (p.isDark) Color(0xFF07090F) else Color.White
+                        isPlayingEp -> p.accent
+                        else -> p.textPrimary
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp)
+                            .clip(tileShape)
+                            .background(tileBg)
+                            .then(
+                                if (isFocused) Modifier.border(BorderStroke(1.8.dp, p.focusRing), tileShape)
+                                else Modifier
+                            )
+                            .clickable(interactionSource = interaction, indication = null) {
+                                selectedIndices = if (checked) selectedIndices - origIdx else selectedIndices + origIdx
+                            }
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            color = tileFg,
+                            fontSize = 12.sp,
+                            fontWeight = if (checked || isPlayingEp) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
 
+        HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
+
+        // 底部常驻操作栏：无论 60 集还是 200 集，「开始缓存」始终一步直达
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             LiquidButton(
                 compact = true,
-                height = 38.dp,
+                height = 40.dp,
                 horizontalPadding = 12.dp,
                 onClick = {
                     onDismiss()
                     onOpenDownloads()
                 },
             ) {
-                Text("下载管理", fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                Text("下载管理", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
             }
             LiquidButton(
                 primary = true,
                 compact = true,
-                height = 38.dp,
+                height = 40.dp,
                 horizontalPadding = 12.dp,
                 enabled = selectedIndices.isNotEmpty(),
                 onClick = {
-                    onConfirm(selectedIndices.sorted())
+                    // 按当前弹窗展示顺序顺次入队下载
+                    val orderedSelected = orderedEpisodes
+                        .map { it.first }
+                        .filter { selectedIndices.contains(it) }
+                    onConfirm(orderedSelected)
                     onDismiss()
                 },
                 modifier = Modifier.weight(1f),
             ) {
                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                Text("开始缓存 (${selectedIndices.size}集)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                Text("开始缓存 (${selectedIndices.size}集)", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
         }
     }

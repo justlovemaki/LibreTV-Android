@@ -904,6 +904,7 @@ fun CinemaPosterCard(
 fun GlassModalDialog(
     title: String,
     onDismiss: () -> Unit,
+    scrollable: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val p = LocalGlassPalette.current
@@ -917,20 +918,28 @@ fun GlassModalDialog(
         Box(
             modifier = Modifier
                 .widthIn(max = 520.dp)
-                .fillMaxWidth(0.90f)
+                .fillMaxWidth(0.92f)
                 .padding(vertical = 16.dp)
                 .glassOuterShadow(shape = shape, blurRadius = 20.dp, offsetY = 6.dp, color = Color(0xAA000000))
                 .clip(shape)
                 .background(modalBg)
                 .padding(18.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(title, color = p.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = title,
+                        color = p.textPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                     GlassIconButton(size = 34.dp, subtle = true, onClick = onDismiss) {
                         Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = p.textSecondary, modifier = Modifier.size(16.dp))
                     }
@@ -938,7 +947,7 @@ fun GlassModalDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
+                        .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     content()

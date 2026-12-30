@@ -436,6 +436,7 @@ private fun VodDetailScreen(
             filmTitle = detail?.videoInfo?.title ?: item.name,
             episodes = episodes,
             currentEpisodeIndex = state.currentEpisodeIndex,
+            descending = state.episodeDescending,
             existingUrls = downloadTasks.map { it.rawUrl }.toSet(),
             onOpenDownloads = { vm.openSettingsSection("DOWNLOADS") },
             onConfirm = { vm.downloadVodEpisodes(it) },
