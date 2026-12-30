@@ -37,6 +37,8 @@ data class ActivePlayback(
     val playableUrl: String,
     val isLive: Boolean,
     val routeBadge: String,
+    val candidates: List<Pair<String, String>> = emptyList(),
+    val candidateIndex: Int = 0,
     val isFullscreen: Boolean = false,
 )
 
@@ -205,9 +207,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(toastMessage = msg) }
     }
 
-    fun resolveImageUrl(pic: String?): String {
+    fun resolveImageCandidates(pic: String?): List<String> {
         val st = _uiState.value
-        return apiClient.buildImageUrl(pic, st.serverConfig, st.serverVerified)
+        return apiClient.buildImageCandidates(pic, st.serverConfig, st.serverVerified)
+    }
+
+    fun resolveImageUrl(pic: String?): String {
+        return resolveImageCandidates(pic).firstOrNull().orEmpty()
     }
 
     // ==================== Server Connection ====================
@@ -356,17 +362,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(recommendLoading = true, recommendError = null) }
             when (st.recommendSource) {
                 "douban" -> {
-                    if (!st.serverVerified) {
-                        _uiState.update {
-                            it.copy(
-                                recommendLoading = false,
-                                recommendItems = emptyList(),
-                                recommendError = "「豆瓣分类」需连接 LibreTV 服务端；未连服务端可切换「影视热榜」或「新番放送」直接浏览",
-                            )
-                        }
-                        return@launch
-                    }
-                    apiClient.getDoubanRecommend(st.serverConfig, st.doubanType, st.doubanTag)
+                    apiClient.getDoubanRecommend(st.serverConfig, st.serverVerified, st.doubanType, st.doubanTag)
                         .onSuccess { items ->
                             _uiState.update { it.copy(recommendLoading = false, recommendItems = items) }
                         }
@@ -496,8 +492,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun playLiveChannel(channel: LiveChannel, fullscreen: Boolean = false) {
         val st = _uiState.value
-        val playable = apiClient.buildLiveStreamUrl(channel.url, st.serverConfig, st.serverVerified)
-        val badge = if (playable != channel.url) "LibreTV 代理" else "直连"
+        // 电视直播严禁走服务端中转代理：默认直连，仅配置了自定义回退代理时作为报错兜底
+        val candidateUrls = apiClient.buildLivePlayCandidates(channel.url, st.serverConfig)
+        val candidates = candidateUrls.mapIndexed { idx, u -> u to if (idx == 0) "直连" else "回退代理" }
+        val first = candidates.firstOrNull() ?: (channel.url to "直连")
         _uiState.update {
             it.copy(
                 currentChannel = channel,
@@ -506,9 +504,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     title = channel.name,
                     subtitle = channel.group ?: "直播",
                     rawUrl = channel.url,
-                    playableUrl = playable,
+                    playableUrl = first.first,
                     isLive = true,
-                    routeBadge = badge,
+                    routeBadge = first.second,
+                    candidates = candidates,
+                    candidateIndex = 0,
                     isFullscreen = fullscreen || (it.playback?.isFullscreen == true),
                 ),
             )
@@ -529,7 +529,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val st = _uiState.value
         val epgUrl = st.selectedLiveSourceEpg.ifBlank { st.serverConfig.customEpgUrl.trim() }
         val key = channel.tvgId?.takeIf { it.isNotBlank() } ?: channel.rawName?.takeIf { it.isNotBlank() } ?: channel.name
-        if (epgUrl.isBlank() || !st.serverVerified) return
+        if (epgUrl.isBlank()) return
         viewModelScope.launch {
             apiClient.getLiveEpg(epgUrl, key, st.serverConfig, st.serverVerified)
                 .onSuccess { epg ->
@@ -709,8 +709,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (index !in eps.indices) return
         val ep = eps[index]
         val title = detail.videoInfo.title ?: st.selectedVodItem?.name ?: "影视点播"
-        val playable = apiClient.buildVodPlayUrl(ep.url, st.serverConfig, st.serverVerified)
-        val badge = if (playable != ep.url) "LibreTV 代理" else "直连"
+        val candidates = apiClient.buildVodPlayCandidates(ep.url, st.serverConfig, st.serverVerified)
+        val first = candidates.firstOrNull() ?: (ep.url to "直连")
 
         _uiState.update {
             it.copy(
@@ -719,9 +719,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     title = title,
                     subtitle = ep.name ?: "第${index + 1}集",
                     rawUrl = ep.url,
-                    playableUrl = playable,
+                    playableUrl = first.first,
                     isLive = false,
-                    routeBadge = badge,
+                    routeBadge = first.second,
+                    candidates = candidates,
+                    candidateIndex = 0,
                     isFullscreen = fullscreen || (it.playback?.isFullscreen == true),
                 ),
             )
@@ -757,6 +759,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return true
         }
         return false
+    }
+
+    fun tryFallbackPlaybackRoute(): Boolean {
+        val pb = _uiState.value.playback ?: return false
+        val nextIdx = pb.candidateIndex + 1
+        if (nextIdx >= pb.candidates.size) return false
+        val (nextUrl, nextBadge) = pb.candidates[nextIdx]
+        _uiState.update { st ->
+            st.copy(
+                playback = pb.copy(
+                    playableUrl = nextUrl,
+                    routeBadge = nextBadge,
+                    candidateIndex = nextIdx,
+                ),
+                toastMessage = "当前线路异常，已自动回退：$nextBadge",
+            )
+        }
+        return true
     }
 
     fun setPlayerFullscreen(fullscreen: Boolean) {
@@ -890,6 +910,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     showToast("导入失败：${err.message}")
                 }
         }
+    }
+
+    fun importConfigJsonText(rawJson: String) {
+        val trimmed = rawJson.trim()
+        if (trimmed.isBlank()) {
+            showToast("请先粘贴配置 JSON 文本")
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                com.libretv.android.data.remote.M3uAndCmsParser.parseSubscriptionJson(trimmed)
+            }.onSuccess { payload ->
+                mergeImportedPayload(payload)
+            }.onFailure { err ->
+                showToast("JSON 解析失败：${err.message}")
+            }
+        }
+    }
+
+    fun exportConfigJsonText(): String {
+        val payload = com.libretv.android.data.model.SourceListPayload(
+            name = "LibreTV-Android 导出源",
+            sources = allVodSources.value,
+            liveSources = allLiveSources.value.filter { it.origin != "default" },
+        )
+        return kotlinx.serialization.json.Json { prettyPrint = true; encodeDefaults = true }
+            .encodeToString(com.libretv.android.data.model.SourceListPayload.serializer(), payload)
+    }
+
+    private suspend fun mergeImportedPayload(payload: com.libretv.android.data.model.SourceListPayload) {
+        val existingVod = customVodSources.value.toMutableList()
+        val vodUrls = existingVod.map { it.url.trimEnd('/') }.toMutableSet()
+        var addedVod = 0
+        payload.sources.forEachIndexed { idx, s ->
+            val norm = s.url.trimEnd('/')
+            if (norm.isNotEmpty() && vodUrls.add(norm)) {
+                existingVod.add(
+                    s.copy(
+                        key = s.key.ifBlank { "sub_vod_${System.currentTimeMillis()}_$idx" },
+                        origin = if (s.origin == "custom") "custom" else "subscription",
+                    )
+                )
+                addedVod++
+            }
+        }
+        store.saveCustomVodSources(existingVod)
+
+        val existingLive = customLiveSources.value.toMutableList()
+        val liveUrls = existingLive.map { it.url.trim() }.toMutableSet()
+        var addedLive = 0
+        payload.liveSources.forEachIndexed { idx, s ->
+            val norm = s.url.trim()
+            if (norm.isNotEmpty() && liveUrls.add(norm)) {
+                existingLive.add(
+                    s.copy(
+                        key = s.key.ifBlank { "sub_live_${System.currentTimeMillis()}_$idx" },
+                        origin = if (s.origin == "custom") "custom" else "subscription",
+                    )
+                )
+                addedLive++
+            }
+        }
+        store.saveCustomLiveSources(existingLive)
+        showToast("导入成功：新增 $addedVod 个点播源，$addedLive 个直播源")
     }
 
     fun clearWatchHistory() {

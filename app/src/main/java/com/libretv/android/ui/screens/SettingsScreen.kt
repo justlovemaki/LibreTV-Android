@@ -25,6 +25,8 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
@@ -52,6 +54,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -357,31 +361,79 @@ private fun SettingsSectionContent(
 
     var subInput by remember { mutableStateOf("") }
     var epgInput by remember(state.serverConfig.customEpgUrl) { mutableStateOf(state.serverConfig.customEpgUrl) }
+    var fallbackProxyInput by remember(state.serverConfig.fallbackProxyUrl) { mutableStateOf(state.serverConfig.fallbackProxyUrl) }
+    var showJsonImportDialog by remember { mutableStateOf(false) }
+    val clipboardManager = LocalClipboardManager.current
+
+    if (showJsonImportDialog) {
+        var jsonText by remember { mutableStateOf("") }
+        GlassModalDialog(title = "导入配置 JSON（兼容 LibreTV 网页导出 / TVBOX）", onDismiss = { showJsonImportDialog = false }) {
+            GlassTextField(
+                value = jsonText,
+                onValueChange = { jsonText = it },
+                placeholder = "粘贴 LibreTV 导出配置、SourceList 或 TVBOX JSON...",
+                singleLine = false,
+                height = 120.dp,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                LiquidButton(compact = true, onClick = {
+                    val clip = clipboardManager.getText()?.text.orEmpty()
+                    if (clip.isBlank()) vm.showToast("剪贴板为空") else jsonText = clip
+                }) {
+                    Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Text("从剪贴板粘贴", fontSize = 12.sp)
+                }
+                LiquidButton(primary = true, compact = true, onClick = {
+                    vm.importConfigJsonText(jsonText)
+                    showJsonImportDialog = false
+                }, modifier = Modifier.weight(1f)) {
+                    Text("立即导入", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
 
     val contentBlock: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (section) {
                 SettingsSection.SERVER -> {
                     ServerStatusHeroCard(vm = vm, onOpenDialog = onOpenServerDialog)
-                    Text(state.serverDiagMessage, color = p.textMuted, fontSize = 12.sp)
+                    Text(
+                        "安卓端可 100% 脱离服务端独立运行；连接服务端仅用于同步服务端环境变量预置源与点播报错回退（电视直播始终直连，绝不走服务端代理）。",
+                        color = p.textMuted,
+                        fontSize = 12.sp,
+                    )
+                    Text(state.serverDiagMessage, color = if (state.serverVerified) p.success else p.textSecondary, fontSize = 12.sp)
                     HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
-                    CleanSwitchRow("服务端解析 M3U", "获取分组与台标，规避跨域", state.serverConfig.useServerPlaylist) { v ->
-                        vm.updateServerPreferences { it.copy(useServerPlaylist = v) }
-                    }
-                    CleanSwitchRow("服务端代理直播流", "通过 /api/live/stream 转发 HLS/FLV", state.serverConfig.useServerLiveProxy) { v ->
-                        vm.updateServerPreferences { it.copy(useServerLiveProxy = v) }
-                    }
-                    CleanSwitchRow("服务端分片级测活", "展示延迟、速率与 HEVC 提示", state.serverConfig.useServerProbe) { v ->
+                    CleanSwitchRow("优先服务端分片级测活", "开启后测活走 /api/live/probe，默认走本机直测", state.serverConfig.useServerProbe) { v ->
                         vm.updateServerPreferences { it.copy(useServerProbe = v) }
                     }
-                    CleanSwitchRow("服务端代理点播流", "通过 /api/proxy 代理点播资源", state.serverConfig.useServerVodProxy) { v ->
+                    CleanSwitchRow("点播优先走服务端代理", "关闭时默认直连播放，直连报错会自动回退代理", state.serverConfig.useServerVodProxy) { v ->
                         vm.updateServerPreferences { it.copy(useServerVodProxy = v) }
                     }
                 }
 
                 SettingsSection.SUBS -> {
-                    Text("远程订阅导入", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text("支持 LibreTV-SourceList JSON 与 TVBOX 配置（独立模式也可直接解析）", color = p.textMuted, fontSize = 12.sp)
+                    Text("配置导入 / 导出（同步 LibreTV 网页源）", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("LibreTV 网页端添加的源保存在浏览器本地，可通过「导出配置」复制到此一键导入。", color = p.textMuted, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LiquidButton(primary = true, compact = true, onClick = { showJsonImportDialog = true }) {
+                            Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Text("粘贴 JSON 导入", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        LiquidButton(compact = true, onClick = {
+                            val exported = vm.exportConfigJsonText()
+                            clipboardManager.setText(AnnotatedString(exported))
+                            vm.showToast("已导出所有点播源与直播源 JSON 到剪贴板")
+                        }) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Text("导出到剪贴板", fontSize = 12.5.sp)
+                        }
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
+                    Text("远程订阅链接导入", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("支持 LibreTV-SourceList JSON 与 TVBOX 订阅 URL（内置 GitHub 镜像回退）", color = p.textMuted, fontSize = 12.sp)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlassTextField(value = subInput, onValueChange = { subInput = it }, placeholder = "https://example.com/sources.json", modifier = Modifier.weight(1f))
                         LiquidButton(primary = true, compact = true, onClick = { vm.importSubscription(subInput) }) {
@@ -402,7 +454,7 @@ private fun SettingsSectionContent(
                         }
                     }
                     HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
-                    Text("默认 XMLTV EPG 地址", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("默认 XMLTV EPG 地址（支持 .xml / .xml.gz 本地直连解析）", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlassTextField(value = epgInput, onValueChange = { epgInput = it }, placeholder = "https://epg.example.com/e.xml.gz", modifier = Modifier.weight(1f))
                         LiquidButton(compact = true, onClick = {
@@ -512,17 +564,22 @@ private fun SettingsSectionContent(
                     CleanSwitchRow("过滤成人分类", "点播搜索时隐藏成人内容", state.serverConfig.filterAdult) { v ->
                         vm.updateServerPreferences { it.copy(filterAdult = v) }
                     }
-                    CleanSwitchRow("服务端解析 M3U", "连接服务端时优先走 /api/live/playlist", state.serverConfig.useServerPlaylist) { v ->
-                        vm.updateServerPreferences { it.copy(useServerPlaylist = v) }
-                    }
-                    CleanSwitchRow("服务端代理直播流", "连接服务端时优先走 /api/live/stream", state.serverConfig.useServerLiveProxy) { v ->
-                        vm.updateServerPreferences { it.copy(useServerLiveProxy = v) }
-                    }
-                    CleanSwitchRow("服务端分片级测活", "连接服务端时优先走 /api/live/probe", state.serverConfig.useServerProbe) { v ->
-                        vm.updateServerPreferences { it.copy(useServerProbe = v) }
-                    }
-                    CleanSwitchRow("服务端代理点播流", "连接服务端时优先走 /api/proxy", state.serverConfig.useServerVodProxy) { v ->
-                        vm.updateServerPreferences { it.copy(useServerVodProxy = v) }
+                    HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
+                    Text("自定义回退代理前缀（可选）", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("直连与内置镜像均报错时自动回退（支持 {url} 占位符或直接拼接）", color = p.textMuted, fontSize = 11.5.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassTextField(
+                            value = fallbackProxyInput,
+                            onValueChange = { fallbackProxyInput = it },
+                            placeholder = "如 https://your-proxy.example.com/?url=",
+                            modifier = Modifier.weight(1f),
+                        )
+                        LiquidButton(compact = true, onClick = {
+                            vm.updateServerPreferences { it.copy(fallbackProxyUrl = fallbackProxyInput.trim()) }
+                            vm.showToast("已保存自定义回退代理")
+                        }) {
+                            Text("保存", fontSize = 12.5.sp)
+                        }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     LiquidButton(danger = true, compact = true, onClick = { vm.clearWatchHistory() }) {

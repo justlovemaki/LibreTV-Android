@@ -144,6 +144,7 @@ private fun MainRootScaffold(
                     else -> null
                 },
                 onEnded = if (!fullscreenPlayback.isLive) ({ vm.playNextEpisodeIfAvailable() }) else null,
+                onAutoFallback = { vm.tryFallbackPlaybackRoute() },
                 modifier = Modifier.fillMaxSize(),
             )
         }

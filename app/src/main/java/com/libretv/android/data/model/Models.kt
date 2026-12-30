@@ -8,10 +8,11 @@ data class ServerConnectionConfig(
     val baseUrl: String = "",
     val token: String = "",
     val expiresAt: Long = 0L,
-    val useServerPlaylist: Boolean = true,
-    val useServerLiveProxy: Boolean = true,
-    val useServerProbe: Boolean = true,
-    val useServerVodProxy: Boolean = true,
+    val useServerPlaylist: Boolean = false,
+    val useServerLiveProxy: Boolean = false, // 电视直播默认直连，绝不默认走服务端代理
+    val useServerProbe: Boolean = false,
+    val useServerVodProxy: Boolean = false,  // 点播默认直连，播放报错时自动回退代理
+    val fallbackProxyUrl: String = "",       // 可选：自定义回退代理前缀（如 https://your-proxy/?url=）
     val filterAdult: Boolean = true,
     val customEpgUrl: String = "",
     val darkTheme: Boolean = true,

@@ -47,7 +47,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -572,6 +574,7 @@ fun CinemaPosterCard(
     imageUrl: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    imageCandidates: List<String> = if (imageUrl.isNotBlank()) listOf(imageUrl) else emptyList(),
     subtitle: String? = null,
     rating: String? = null,
     topLeftBadge: String? = null,
@@ -580,6 +583,8 @@ fun CinemaPosterCard(
     val p = LocalGlassPalette.current
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
+    var candidateIdx by remember(imageCandidates) { mutableIntStateOf(0) }
+    val activeImageUrl = imageCandidates.getOrNull(candidateIdx).orEmpty()
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.055f else 1f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
@@ -614,11 +619,16 @@ fun CinemaPosterCard(
                     posterShape,
                 ),
         ) {
-            if (imageUrl.isNotBlank()) {
+            if (activeImageUrl.isNotBlank()) {
                 AsyncImage(
-                    model = imageUrl,
+                    model = activeImageUrl,
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
+                    onError = {
+                        if (candidateIdx + 1 < imageCandidates.size) {
+                            candidateIdx++
+                        }
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {

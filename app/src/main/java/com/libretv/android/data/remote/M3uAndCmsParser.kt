@@ -187,6 +187,50 @@ object M3uAndCmsParser {
 
         if (element is JsonObject) {
             name = element.str("name")
+            // 0. 兼容 LibreTV 网页端导出的 LibreTV-Settings 完整配置 JSON
+            if (name == "LibreTV-Settings" && element["data"] is JsonObject) {
+                val dataObj = element["data"]!!.jsonObject
+                val rawSettingsStr = dataObj.str("libretv-settings")
+                    ?: dataObj.entries.firstOrNull { it.key.contains("settings", true) }?.value?.let {
+                        (it as? JsonPrimitive)?.contentOrNull
+                    }
+                if (!rawSettingsStr.isNullOrBlank()) {
+                    val settingsRoot = runCatching { lenientJson.parseToJsonElement(rawSettingsStr).jsonObject }.getOrNull()
+                    val stateObj = (settingsRoot?.get("state") as? JsonObject) ?: settingsRoot
+                    if (stateObj != null) {
+                        (stateObj["customAPIs"] as? JsonArray)?.forEachIndexed { idx, el ->
+                            val o = el as? JsonObject ?: return@forEachIndexed
+                            val url = o.str("url") ?: o.str("api") ?: return@forEachIndexed
+                            if (!url.startsWith("http", true)) return@forEachIndexed
+                            vodList.add(
+                                SourceConfig(
+                                    key = o.str("key") ?: "ltv_vod_${System.currentTimeMillis()}_$idx",
+                                    name = o.str("name") ?: url,
+                                    url = url,
+                                    detail = o.str("detail"),
+                                    isAdult = o["isAdult"]?.jsonPrimitive?.contentOrNull == "true",
+                                    origin = "custom",
+                                )
+                            )
+                        }
+                        (stateObj["customLiveSources"] as? JsonArray)?.forEachIndexed { idx, el ->
+                            val o = el as? JsonObject ?: return@forEachIndexed
+                            val url = o.str("url") ?: return@forEachIndexed
+                            if (!url.startsWith("http", true)) return@forEachIndexed
+                            liveList.add(
+                                LiveSourceConfig(
+                                    key = o.str("key") ?: "ltv_live_${System.currentTimeMillis()}_$idx",
+                                    name = o.str("name") ?: url,
+                                    url = url,
+                                    epg = o.str("epg"),
+                                    origin = "custom",
+                                )
+                            )
+                        }
+                    }
+                }
+                return SourceListPayload(name = "LibreTV 网页配置导入", sources = vodList, liveSources = liveList)
+            }
             // 1. LibreTV-SourceList 格式
             (element["sources"] as? JsonArray)?.forEachIndexed { idx, el ->
                 val o = el as? JsonObject ?: return@forEachIndexed

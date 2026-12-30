@@ -185,6 +185,7 @@ fun VodScreen(
                     CinemaPosterCard(
                         title = item.name,
                         imageUrl = vm.resolveImageUrl(item.pic),
+                        imageCandidates = vm.resolveImageCandidates(item.pic),
                         subtitle = sub.ifBlank { null },
                         topLeftBadge = item.sourceName.ifBlank { null },
                         bottomRightBadge = item.remarks,
@@ -235,6 +236,7 @@ private fun VodDetailScreen(
                         onPrev = if (state.currentEpisodeIndex > 0) ({ vm.playVodEpisode(state.currentEpisodeIndex - 1) }) else null,
                         onNext = if (state.currentEpisodeIndex + 1 < episodes.size) ({ vm.playVodEpisode(state.currentEpisodeIndex + 1) }) else null,
                         onEnded = { vm.playNextEpisodeIfAvailable() },
+                        onAutoFallback = { vm.tryFallbackPlaybackRoute() },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -347,6 +349,7 @@ private fun VodDetailScreen(
                         onPrev = if (state.currentEpisodeIndex > 0) ({ vm.playVodEpisode(state.currentEpisodeIndex - 1) }) else null,
                         onNext = if (state.currentEpisodeIndex + 1 < episodes.size) ({ vm.playVodEpisode(state.currentEpisodeIndex + 1) }) else null,
                         onEnded = { vm.playNextEpisodeIfAvailable() },
+                        onAutoFallback = { vm.tryFallbackPlaybackRoute() },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }

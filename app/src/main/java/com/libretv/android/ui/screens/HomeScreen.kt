@@ -244,6 +244,7 @@ private fun PortraitHomeLayout(
                 CinemaPosterCard(
                     title = item.title,
                     imageUrl = vm.resolveImageUrl(item.cover),
+                    imageCandidates = vm.resolveImageCandidates(item.cover),
                     rating = item.rating,
                     onClick = { vm.searchFromRecommendation(item.title) },
                 )
@@ -519,6 +520,7 @@ private fun LandscapeAndTvHomeLayout(
                             CinemaPosterCard(
                                 title = item.title,
                                 imageUrl = vm.resolveImageUrl(item.cover),
+                                imageCandidates = vm.resolveImageCandidates(item.cover),
                                 rating = item.rating,
                                 onClick = { vm.searchFromRecommendation(item.title) },
                                 modifier = Modifier.width(posterWidth),
@@ -536,6 +538,7 @@ private fun LandscapeAndTvHomeLayout(
                                 CinemaPosterCard(
                                     title = item.title,
                                     imageUrl = vm.resolveImageUrl(item.cover),
+                                    imageCandidates = vm.resolveImageCandidates(item.cover),
                                     rating = item.rating,
                                     onClick = { vm.searchFromRecommendation(item.title) },
                                     modifier = Modifier.width(posterWidth),

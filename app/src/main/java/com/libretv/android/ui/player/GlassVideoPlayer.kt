@@ -92,6 +92,7 @@ fun GlassVideoPlayer(
     onPrev: (() -> Unit)? = null,
     onNext: (() -> Unit)? = null,
     onEnded: (() -> Unit)? = null,
+    onAutoFallback: (() -> Boolean)? = null,
     onCloseFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -161,6 +162,11 @@ fun GlassVideoPlayer(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (onAutoFallback?.invoke() == true) {
+                    isBuffering = true
+                    errorMessage = null
+                    return
+                }
                 isBuffering = false
                 errorMessage = "播放出错：${error.errorCodeName}（${error.localizedMessage ?: "流地址不可达"}）"
             }

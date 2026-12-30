@@ -279,6 +279,7 @@ private fun LivePlayerStage(
                 onToggleFullscreen = { vm.setPlayerFullscreen(!livePlayback.isFullscreen) },
                 onPrev = { vm.switchChannelRelative(-1) },
                 onNext = { vm.switchChannelRelative(1) },
+                onAutoFallback = { vm.tryFallbackPlaybackRoute() },
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -295,7 +296,7 @@ private fun LivePlayerStage(
                     Icon(Icons.Rounded.LiveTv, contentDescription = null, tint = p.accent, modifier = Modifier.size(38.dp))
                     Text("选择频道即刻播放", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = if (state.serverVerified && state.serverConfig.useServerLiveProxy) "LibreTV 代理加速已就绪" else "直连播放模式",
+                        text = "直播直连播放 · 内置多源镜像回退",
                         color = p.textMuted,
                         fontSize = 11.5.sp,
                     )
