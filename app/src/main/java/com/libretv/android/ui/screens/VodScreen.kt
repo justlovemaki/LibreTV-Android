@@ -30,12 +30,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -225,6 +227,10 @@ private fun VodDetailScreen(
     val item = state.selectedVodItem ?: return
     val detail = state.currentVodDetail
     val episodes = detail?.normalizedEpisodes().orEmpty()
+    val orderedEpisodes = remember(episodes, state.episodeDescending) {
+        val indexed = episodes.mapIndexed { idx, ep -> idx to ep }
+        if (state.episodeDescending) indexed.reversed() else indexed
+    }
     val vodPlayback = state.playback?.takeIf { !it.isLive }
 
     if (metrics.isLandscapeOrWide) {
@@ -250,8 +256,8 @@ private fun VodDetailScreen(
                         playback = vodPlayback,
                         engine = vm.playbackEngine,
                         onToggleFullscreen = { vm.setPlayerFullscreen(!vodPlayback.isFullscreen) },
-                        onPrev = if (state.currentEpisodeIndex > 0) ({ vm.playVodEpisode(state.currentEpisodeIndex - 1) }) else null,
-                        onNext = if (state.currentEpisodeIndex + 1 < episodes.size) ({ vm.playVodEpisode(state.currentEpisodeIndex + 1) }) else null,
+                        onPrev = if (vm.hasAdjacentEpisode(forward = false)) ({ vm.playAdjacentEpisode(forward = false) }) else null,
+                        onNext = if (vm.hasAdjacentEpisode(forward = true)) ({ vm.playAdjacentEpisode(forward = true) }) else null,
                         onSwitchRoute = { vm.cyclePlaybackRoute() },
                         onSwitchSource = if (state.vodSourceVariants.size > 1) ({ vm.cycleNextVodSource() }) else null,
                         onSelectFastestSource = if (state.vodSourceVariants.size > 1) ({ vm.selectFastestVodSource() }) else null,
@@ -322,29 +328,44 @@ private fun VodDetailScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else if (sideTab == "episodes") {
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 72.dp),
+                        Column(
                             modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            itemsIndexed(episodes) { idx, ep ->
-                                LiquidGlassBox(
-                                    shape = RoundedCornerShape(10.dp),
-                                    selected = idx == state.currentEpisodeIndex,
-                                    onClick = { vm.playVodEpisode(idx) },
-                                    focusScale = 1.05f,
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 9.dp),
-                                ) {
-                                    Text(
-                                        text = ep.name ?: "第${idx + 1}集",
-                                        color = p.textPrimary,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (idx == state.currentEpisodeIndex) FontWeight.Bold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.align(Alignment.Center),
-                                    )
+                            if (episodes.size > 1) {
+                                EpisodeSortAndDirectionBar(
+                                    showTitle = false,
+                                    episodeCount = episodes.size,
+                                    descending = state.episodeDescending,
+                                    playOrderReverse = state.playOrderReverse,
+                                    onToggleDescending = vm::toggleEpisodeDescending,
+                                    onToggleDirection = vm::togglePlayOrderReverse,
+                                )
+                            }
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(minSize = 72.dp),
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                itemsIndexed(orderedEpisodes, key = { _, pair -> "lep_${pair.first}" }) { _, (origIdx, ep) ->
+                                    LiquidGlassBox(
+                                        shape = RoundedCornerShape(10.dp),
+                                        selected = origIdx == state.currentEpisodeIndex,
+                                        onClick = { vm.playVodEpisode(origIdx) },
+                                        focusScale = 1.05f,
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 9.dp),
+                                    ) {
+                                        Text(
+                                            text = ep.name ?: "第${origIdx + 1}集",
+                                            color = p.textPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (origIdx == state.currentEpisodeIndex) FontWeight.Bold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.align(Alignment.Center),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -384,8 +405,8 @@ private fun VodDetailScreen(
                         playback = vodPlayback,
                         engine = vm.playbackEngine,
                         onToggleFullscreen = { vm.setPlayerFullscreen(!vodPlayback.isFullscreen) },
-                        onPrev = if (state.currentEpisodeIndex > 0) ({ vm.playVodEpisode(state.currentEpisodeIndex - 1) }) else null,
-                        onNext = if (state.currentEpisodeIndex + 1 < episodes.size) ({ vm.playVodEpisode(state.currentEpisodeIndex + 1) }) else null,
+                        onPrev = if (vm.hasAdjacentEpisode(forward = false)) ({ vm.playAdjacentEpisode(forward = false) }) else null,
+                        onNext = if (vm.hasAdjacentEpisode(forward = true)) ({ vm.playAdjacentEpisode(forward = true) }) else null,
                         onSwitchRoute = { vm.cyclePlaybackRoute() },
                         onSwitchSource = if (state.vodSourceVariants.size > 1) ({ vm.cycleNextVodSource() }) else null,
                         onSelectFastestSource = if (state.vodSourceVariants.size > 1) ({ vm.selectFastestVodSource() }) else null,
@@ -463,23 +484,33 @@ private fun VodDetailScreen(
                 if (state.vodDetailError != null) {
                     Text(state.vodDetailError ?: "加载失败", color = p.danger, fontSize = 13.sp)
                 } else {
-                    Text("选集 (${episodes.size})", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    episodes.chunked(4).forEachIndexed { rIdx, row ->
+                    if (episodes.size > 1) {
+                        EpisodeSortAndDirectionBar(
+                            showTitle = true,
+                            episodeCount = episodes.size,
+                            descending = state.episodeDescending,
+                            playOrderReverse = state.playOrderReverse,
+                            onToggleDescending = vm::toggleEpisodeDescending,
+                            onToggleDirection = vm::togglePlayOrderReverse,
+                        )
+                    } else {
+                        Text("选集 (${episodes.size})", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                    orderedEpisodes.chunked(4).forEach { row ->
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEachIndexed { cIdx, ep ->
-                                val idx = rIdx * 4 + cIdx
+                            row.forEach { (origIdx, ep) ->
                                 LiquidGlassBox(
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(11.dp),
-                                    selected = idx == state.currentEpisodeIndex,
-                                    onClick = { vm.playVodEpisode(idx) },
+                                    selected = origIdx == state.currentEpisodeIndex,
+                                    onClick = { vm.playVodEpisode(origIdx) },
                                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
                                 ) {
                                     Text(
-                                        text = ep.name ?: "第${idx + 1}集",
+                                        text = ep.name ?: "第${origIdx + 1}集",
                                         color = p.textPrimary,
                                         fontSize = 12.sp,
-                                        fontWeight = if (idx == state.currentEpisodeIndex) FontWeight.Bold else FontWeight.Normal,
+                                        fontWeight = if (origIdx == state.currentEpisodeIndex) FontWeight.Bold else FontWeight.Normal,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.align(Alignment.Center),
@@ -826,4 +857,86 @@ private fun speedBadgeColor(
     outcome.latencyMs <= 600 -> p.success
     outcome.latencyMs <= 1400 -> p.warning
     else -> p.textSecondary
+}
+
+/** 选集正序/倒序与连播方向（向右播 / 向左播）统一控制栏（竖屏/横屏共用，等高 30.dp 胶囊） */
+@Composable
+private fun EpisodeSortAndDirectionBar(
+    showTitle: Boolean,
+    episodeCount: Int,
+    descending: Boolean,
+    playOrderReverse: Boolean,
+    onToggleDescending: () -> Unit,
+    onToggleDirection: () -> Unit,
+) {
+    val p = LocalGlassPalette.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        if (showTitle) {
+            Text(
+                text = "选集 ($episodeCount)",
+                color = p.textPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Row(
+            modifier = if (showTitle) Modifier else Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            LiquidGlassBox(
+                modifier = (if (showTitle) Modifier else Modifier.weight(1f)).height(30.dp),
+                shape = RoundedCornerShape(999.dp),
+                selected = descending,
+                subtle = !descending,
+                onClick = onToggleDescending,
+                contentPadding = PaddingValues(horizontal = 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(Icons.Rounded.SwapVert, contentDescription = "切换排序", tint = if (descending) p.accent else p.textSecondary, modifier = Modifier.size(13.dp))
+                    Text(
+                        text = if (descending) "倒序" else "正序",
+                        color = p.textPrimary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+            LiquidGlassBox(
+                modifier = (if (showTitle) Modifier else Modifier.weight(1f)).height(30.dp),
+                shape = RoundedCornerShape(999.dp),
+                selected = playOrderReverse,
+                subtle = !playOrderReverse,
+                onClick = onToggleDirection,
+                contentPadding = PaddingValues(horizontal = 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        if (playOrderReverse) Icons.AutoMirrored.Rounded.ArrowBack else Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = "连播方向",
+                        tint = if (playOrderReverse) p.accent else p.textSecondary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = if (playOrderReverse) "向左连播" else "向右连播",
+                        color = p.textPrimary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        }
+    }
 }

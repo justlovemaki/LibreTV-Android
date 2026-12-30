@@ -106,6 +106,8 @@ data class MainUiState(
     val vodDetailError: String? = null,
     val currentVodDetail: VideoDetail? = null,
     val currentEpisodeIndex: Int = -1,
+    val episodeDescending: Boolean = false,   // 选集列表展示顺序：false=正序, true=倒序
+    val playOrderReverse: Boolean = false,    // 连播方向：false=向右(+1), true=向左(-1)
 
     // Active Player
     val playback: ActivePlayback? = null,
@@ -1295,14 +1297,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun playNextEpisodeIfAvailable(): Boolean {
-        val detail = _uiState.value.currentVodDetail ?: return false
-        val next = _uiState.value.currentEpisodeIndex + 1
-        if (next < detail.normalizedEpisodes().size) {
-            playVodEpisode(next, fullscreen = _uiState.value.playback?.isFullscreen == true, startPositionMs = 0L)
+    fun toggleEpisodeDescending() {
+        _uiState.update { it.copy(episodeDescending = !it.episodeDescending) }
+    }
+
+    fun togglePlayOrderReverse() {
+        val next = !_uiState.value.playOrderReverse
+        _uiState.update { it.copy(playOrderReverse = next) }
+        showToast(if (next) "连播方向：向左播放 (←)" else "连播方向：向右播放 (→)")
+    }
+
+    /** 根据当前展示排序（正序/倒序）与视觉连播方向（向左/向右）计算真实分集索引步长 */
+    private fun resolvedEpisodeStep(st: MainUiState, forward: Boolean): Int {
+        val visualDir = if (st.playOrderReverse) -1 else 1 // 向左=-1, 向右=+1
+        val baseDelta = if (st.episodeDescending) -visualDir else visualDir
+        return if (forward) baseDelta else -baseDelta
+    }
+
+    fun hasAdjacentEpisode(forward: Boolean): Boolean {
+        val st = _uiState.value
+        val total = st.currentVodDetail?.normalizedEpisodes()?.size ?: return false
+        val step = resolvedEpisodeStep(st, forward)
+        return (st.currentEpisodeIndex + step) in 0 until total
+    }
+
+    fun playAdjacentEpisode(forward: Boolean, fullscreen: Boolean = _uiState.value.playback?.isFullscreen == true): Boolean {
+        val st = _uiState.value
+        val total = st.currentVodDetail?.normalizedEpisodes()?.size ?: return false
+        val step = resolvedEpisodeStep(st, forward)
+        val target = st.currentEpisodeIndex + step
+        if (target in 0 until total) {
+            playVodEpisode(target, fullscreen = fullscreen, startPositionMs = 0L)
             return true
         }
         return false
+    }
+
+    fun playNextEpisodeIfAvailable(): Boolean {
+        return playAdjacentEpisode(forward = true, fullscreen = _uiState.value.playback?.isFullscreen == true)
     }
 
     fun tryFallbackPlaybackRoute(): Boolean {

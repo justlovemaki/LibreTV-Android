@@ -139,7 +139,6 @@ private fun MainRootScaffold(
     val fullscreenPlayback = state.playback?.takeIf { it.isFullscreen }
     if (fullscreenPlayback != null) {
         BackHandler { vm.setPlayerFullscreen(false) }
-        val episodes = state.currentVodDetail?.normalizedEpisodes().orEmpty()
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
             GlassVideoPlayer(
                 playback = fullscreenPlayback,
@@ -148,12 +147,12 @@ private fun MainRootScaffold(
                 onCloseFullscreen = { vm.setPlayerFullscreen(false) },
                 onPrev = when {
                     fullscreenPlayback.isLive -> ({ vm.switchChannelRelative(-1) })
-                    state.currentEpisodeIndex > 0 -> ({ vm.playVodEpisode(state.currentEpisodeIndex - 1, fullscreen = true) })
+                    vm.hasAdjacentEpisode(forward = false) -> ({ vm.playAdjacentEpisode(forward = false, fullscreen = true) })
                     else -> null
                 },
                 onNext = when {
                     fullscreenPlayback.isLive -> ({ vm.switchChannelRelative(1) })
-                    state.currentEpisodeIndex + 1 < episodes.size -> ({ vm.playVodEpisode(state.currentEpisodeIndex + 1, fullscreen = true) })
+                    vm.hasAdjacentEpisode(forward = true) -> ({ vm.playAdjacentEpisode(forward = true, fullscreen = true) })
                     else -> null
                 },
                 onSwitchRoute = { vm.cyclePlaybackRoute() },
