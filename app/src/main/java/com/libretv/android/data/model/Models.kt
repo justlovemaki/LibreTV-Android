@@ -238,19 +238,29 @@ data class VodSourceSpeedOutcome(
     val detail: VideoDetail? = null,
     val error: String? = null,
 ) {
-    /** 综合排序值（越小越快）：先比可用性，再综合延迟与实测吞吐量 */
+    /**
+     * 综合排序值（越小越快）：
+     * 视频流以「实测下载带宽 kbps」为第一权重，首包延迟仅作温和加权折减，
+     * 彻底避免低延迟但仅几十 KB/s 的龟速源排到高速源前面。
+     */
     fun rankScore(): Long {
         if (!ok) return Long.MAX_VALUE
-        val speedBonus = (kbps ?: 0).coerceAtMost(8000) / 8 // 最高减 1000ms 等效分
-        return (latencyMs.toLong() - speedBonus).coerceAtLeast(1L)
+        val speed = kbps?.takeIf { it > 0 }
+        if (speed != null) {
+            val latencyFactor = 1.0 + (latencyMs.coerceIn(0, 8000) / 4000.0)
+            val effectiveKbps = (speed / latencyFactor).toLong().coerceAtLeast(1L)
+            return -effectiveKbps
+        }
+        return latencyMs.toLong().coerceAtLeast(1L)
     }
 
     fun formatBadge(): String {
         if (!ok) return "不可用"
         val speedStr = kbps?.takeIf { it > 0 }?.let { kb ->
-            if (kb >= 1024) String.format("%.1fM/s", kb / 1024f) else "${kb}K/s"
+            if (kb >= 1000) String.format("%.1fM/s", kb / 1024f) else "${kb}K/s"
         }
-        return if (speedStr != null) "${latencyMs}ms · $speedStr" else "${latencyMs}ms"
+        val latStr = if (latencyMs >= 1000) String.format("%.1fs", latencyMs / 1000f) else "${latencyMs}ms"
+        return if (speedStr != null) "$speedStr · $latStr" else latStr
     }
 }
 

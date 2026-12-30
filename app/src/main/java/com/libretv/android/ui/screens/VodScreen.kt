@@ -603,21 +603,14 @@ private fun SourceVariantSection(
             }
         }
 
-        val cardWidth = if (compact) 112.dp else 120.dp
+        val cardWidth = if (compact) 118.dp else 132.dp
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(sortedVariants, key = { _, v -> "sv_${v.sourceKey}_${v.vodId}" }) { _, variant ->
                 val vKey = "${variant.sourceKey}_${variant.vodId}"
                 val isCurrent = variant.sourceKey == selected.sourceKey && variant.vodId == selected.vodId
                 val outcome = speedOutcomes[vKey]
                 val isFastest = bestKey != null && bestKey == vKey
-
-                val speedColor = when {
-                    outcome == null -> p.textMuted
-                    !outcome.ok -> p.danger
-                    outcome.latencyMs <= 600 -> p.success
-                    outcome.latencyMs <= 1400 -> p.warning
-                    else -> p.textSecondary
-                }
+                val speedColor = speedBadgeColor(outcome, p)
 
                 LiquidGlassBox(
                     modifier = Modifier.width(cardWidth).animateItem(),
@@ -751,13 +744,7 @@ private fun LandscapeSourceListPanel(
                 val isCurrent = variant.sourceKey == selected.sourceKey && variant.vodId == selected.vodId
                 val outcome = speedOutcomes[vKey]
                 val isFastest = bestKey != null && bestKey == vKey
-                val speedColor = when {
-                    outcome == null -> p.textMuted
-                    !outcome.ok -> p.danger
-                    outcome.latencyMs <= 600 -> p.success
-                    outcome.latencyMs <= 1400 -> p.warning
-                    else -> p.textSecondary
-                }
+                val speedColor = speedBadgeColor(outcome, p)
 
                 LiquidGlassBox(
                     modifier = Modifier.fillMaxWidth().animateItem(),
@@ -822,4 +809,21 @@ private fun sortVodVariants(
             },
         )
     )
+}
+
+/** 根据真实下载带宽（优先）与延迟分级着色：高速绿、中速黄、慢速/失效红 */
+private fun speedBadgeColor(
+    outcome: VodSourceSpeedOutcome?,
+    p: com.libretv.android.ui.theme.GlassPalette,
+): Color = when {
+    outcome == null -> p.textMuted
+    !outcome.ok -> p.danger
+    outcome.kbps != null -> when {
+        outcome.kbps >= 800 -> p.success
+        outcome.kbps >= 250 -> p.warning
+        else -> p.danger
+    }
+    outcome.latencyMs <= 600 -> p.success
+    outcome.latencyMs <= 1400 -> p.warning
+    else -> p.textSecondary
 }

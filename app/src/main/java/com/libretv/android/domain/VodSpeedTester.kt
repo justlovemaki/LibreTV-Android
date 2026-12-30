@@ -33,7 +33,8 @@ class VodSpeedTester(
     companion object {
         private const val PROBE_UA =
             "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-        private const val MAX_SAMPLE_BYTES = 64 * 1024 // 64KB 轻量采样，不抢占当前播放带宽
+        private const val MAX_SAMPLE_BYTES = 256 * 1024 // 256KB 精准采样（限时 2.2s），真实反映视频拉流带宽
+        private const val MAX_SAMPLE_TIME_MS = 2_200L
         private const val MAX_CONCURRENCY = 4
         private const val CACHE_TTL_MS = 5 * 60 * 1000L // 测速结果内存缓存 5 分钟
         private const val MAX_CACHE_ENTRIES = 160
@@ -266,7 +267,8 @@ class VodSpeedTester(
                         detail = detail,
                     )
                 } else {
-                    val kbps = sampleBodyKbps(res.body?.byteStream(), startNs)
+                    // 纯响应体下载计时（不含 TCP/TLS 建连），反映真实流媒体持续吞吐
+                    val kbps = sampleBodyKbps(res.body?.byteStream())
                     VodSourceSpeedOutcome(
                         variantKey = variantKey,
                         sourceName = sourceName,
@@ -288,12 +290,11 @@ class VodSpeedTester(
         }
     }
 
-    /** 若首条目是二级子清单(.m3u8)，跟进一层后采样首分片 64KB 测速；失败返回 -1 */
+    /** 若首条目是二级子清单(.m3u8)，跟进一层后采样首分片 256KB 实测下载速率；失败返回 -1 */
     private fun measureSegmentThroughput(targetUrl: String, depth: Int = 0): Int {
         return runCatching {
             val isSubM3u8 = targetUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
             val req = buildMediaRequest(targetUrl, withRange = !isSubM3u8)
-            val startNs = System.nanoTime()
             probeClient.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@runCatching -1
                 val resolvedUrl = res.request.url.toString()
@@ -302,23 +303,25 @@ class VodSpeedTester(
                     val segUrl = extractFirstPlaylistEntry(subText, resolvedUrl) ?: return@runCatching 0
                     return@runCatching measureSegmentThroughput(segUrl, depth + 1)
                 }
-                sampleBodyKbps(res.body?.byteStream(), startNs) ?: 0
+                sampleBodyKbps(res.body?.byteStream()) ?: 0
             }
         }.getOrDefault(-1)
     }
 
-    private fun sampleBodyKbps(stream: java.io.InputStream?, startNs: Long): Int? {
+    private fun sampleBodyKbps(stream: java.io.InputStream?): Int? {
         if (stream == null) return null
-        val buf = ByteArray(8192)
+        val buf = ByteArray(16384)
         var total = 0
+        val startNs = System.nanoTime()
         while (total < MAX_SAMPLE_BYTES) {
             val read = stream.read(buf, 0, minOf(buf.size, MAX_SAMPLE_BYTES - total))
             if (read <= 0) break
             total += read
+            val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+            if (elapsedMs >= MAX_SAMPLE_TIME_MS && total >= 16384) break
         }
         val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
         if (total <= 0) return null
-        // KB/s = (bytes / 1024) / (ms / 1000) = bytes * 1000 / (1024 * ms)
         return ((total.toLong() * 1000L) / (1024L * elapsedMs)).toInt().coerceAtLeast(1)
     }
 
