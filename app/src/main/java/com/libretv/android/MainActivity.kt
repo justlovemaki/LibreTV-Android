@@ -174,12 +174,15 @@ private fun MainRootScaffold(
         return
     }
 
-    // 统一系统返回手势/返回键导航：详情页退回搜索列表，非首页 Tab 先返回「发现」
+    // 统一系统返回手势/返回键导航：严格遵循「从哪来回哪去」
     BackHandler(enabled = state.currentTab == MainDestination.VOD && state.selectedVodItem != null) {
         vm.closeVodDetail()
     }
-    BackHandler(enabled = state.currentTab != MainDestination.HOME && !(state.currentTab == MainDestination.VOD && state.selectedVodItem != null)) {
-        vm.selectTab(MainDestination.HOME)
+    BackHandler(
+        enabled = (state.hasTabBackStack || state.currentTab != MainDestination.HOME) &&
+            !(state.currentTab == MainDestination.VOD && state.selectedVodItem != null),
+    ) {
+        vm.navigateBackTab()
     }
 
     val ambientPoster = if (state.currentTab == MainDestination.HOME) {

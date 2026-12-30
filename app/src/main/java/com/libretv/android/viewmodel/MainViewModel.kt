@@ -109,8 +109,9 @@ data class MainUiState(
     val episodeDescending: Boolean = false,   // 选集列表展示顺序：false=正序, true=倒序
     val playOrderReverse: Boolean = false,    // 连播方向：false=向右(+1), true=向左(-1)
 
-    // Active Player
+    // Active Player & Navigation
     val playback: ActivePlayback? = null,
+    val hasTabBackStack: Boolean = false,
     val toastMessage: String? = null,
 )
 
@@ -235,6 +236,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var vodAltDiscoveryJob: Job? = null
     private var initialLoaded = false
     private val triedVodVariantIds = LinkedHashSet<String>()
+    private val tabBackStack = ArrayDeque<MainDestination>()
+    private var vodDetailReturnTab: MainDestination? = null
 
     init {
         viewModelScope.launch {
@@ -266,11 +269,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return if (dow == Calendar.SUNDAY) 7 else dow - 1
     }
 
-    fun selectTab(tab: MainDestination) {
-        // 再次点击当前「点播」Tab 时自动从详情页回到搜索列表（符合常见 App 交互直觉）
-        if (tab == MainDestination.VOD && _uiState.value.currentTab == MainDestination.VOD && _uiState.value.selectedVodItem != null) {
+    fun selectTab(tab: MainDestination, recordHistory: Boolean = true) {
+        val currentTab = _uiState.value.currentTab
+        // 再次点击当前「点播」Tab 时自动从详情页回到搜索列表
+        if (tab == MainDestination.VOD && currentTab == MainDestination.VOD && _uiState.value.selectedVodItem != null) {
+            vodDetailReturnTab = null
             closeVodDetail()
             return
+        }
+        if (recordHistory && tab != currentTab) {
+            if (tab == MainDestination.HOME) {
+                tabBackStack.clear()
+            } else {
+                if (tabBackStack.lastOrNull() != currentTab) {
+                    tabBackStack.addLast(currentTab)
+                    while (tabBackStack.size > 12) tabBackStack.removeFirst()
+                }
+            }
         }
         val currentPb = _uiState.value.playback
         // 离开正在播放的模块时主动停止播放，防止切回后幽灵续播或后台漏音
@@ -281,7 +296,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 stopPlayback()
             }
         }
-        _uiState.update { it.copy(currentTab = tab) }
+        _uiState.update {
+            it.copy(
+                currentTab = tab,
+                hasTabBackStack = tabBackStack.isNotEmpty(),
+            )
+        }
         if (tab == MainDestination.IPTV && _uiState.value.channels.isEmpty() && !_uiState.value.liveLoading) {
             val first = allLiveSources.value.firstOrNull()
             if (first != null) {
@@ -290,10 +310,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** 从首页/其他入口点击「搜索」按钮：始终进入点播搜索页（关闭残留的影片详情页） */
+    /** 按系统返回键回到上一个来源页（从哪来回哪去） */
+    fun navigateBackTab(): Boolean {
+        val prev = if (tabBackStack.isNotEmpty()) tabBackStack.removeLast() else null
+        if (prev != null) {
+            selectTab(prev, recordHistory = false)
+            return true
+        }
+        if (_uiState.value.currentTab != MainDestination.HOME) {
+            selectTab(MainDestination.HOME, recordHistory = false)
+            return true
+        }
+        return false
+    }
+
+    /** 从首页/其他入口点击「搜索」按钮：始终进入点播搜索页（关闭残留的影片详情页，保留来源页便于返回） */
     fun openVodSearch() {
+        val origin = _uiState.value.currentTab
+        vodDetailReturnTab = null
         closeVodDetail()
-        selectTab(MainDestination.VOD)
+        if (origin != MainDestination.VOD) {
+            selectTab(MainDestination.VOD, recordHistory = true)
+        }
+    }
+
+    /** 从「继续观看」直接续播：记住来源页（如首页），点返回或手势返回时直接回到原页面 */
+    fun openVodFromHistory(item: WatchHistoryItem) {
+        val origin = _uiState.value.currentTab
+        vodDetailReturnTab = if (origin != MainDestination.VOD) origin else null
+        selectTab(MainDestination.VOD, recordHistory = false)
+        openVodDetail(
+            item = SearchResultItem(
+                sourceKey = item.sourceKey,
+                sourceName = item.sourceName,
+                sourceUrl = item.sourceUrl,
+                vodId = item.vodId,
+                name = item.title,
+                pic = item.cover,
+            ),
+            resumeEpisode = item.episodeIndex,
+            resumePositionMs = item.positionMs,
+        )
     }
 
     fun clearToast() {
@@ -541,10 +598,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun searchFromRecommendation(title: String) {
+        val origin = _uiState.value.currentTab
+        vodDetailReturnTab = null
         stopPlayback()
+        if (origin != MainDestination.VOD && tabBackStack.lastOrNull() != origin) {
+            tabBackStack.addLast(origin)
+            while (tabBackStack.size > 12) tabBackStack.removeFirst()
+        }
         _uiState.update {
             it.copy(
                 currentTab = MainDestination.VOD,
+                hasTabBackStack = tabBackStack.isNotEmpty(),
                 vodSearchQuery = title,
                 selectedVodItem = null,
                 vodSourceVariants = emptyList(),
@@ -798,6 +862,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openVodGroup(group: VodGroup) {
         triedVodVariantIds.clear()
+        vodDetailReturnTab = null
         openVodDetail(
             item = group.primary,
             variants = group.variants,
@@ -1171,8 +1236,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.playback?.isLive == false) {
             stopPlayback()
         }
+        val returnTab = vodDetailReturnTab
+        vodDetailReturnTab = null
         _uiState.update {
             it.copy(
+                currentTab = returnTab ?: it.currentTab,
+                hasTabBackStack = tabBackStack.isNotEmpty(),
                 selectedVodItem = null,
                 vodSourceVariants = emptyList(),
                 vodSpeedOutcomes = emptyMap(),

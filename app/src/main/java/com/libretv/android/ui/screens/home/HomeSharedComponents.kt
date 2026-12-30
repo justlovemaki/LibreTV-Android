@@ -48,7 +48,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.libretv.android.data.model.SearchResultItem
 import com.libretv.android.data.model.WatchHistoryItem
 import com.libretv.android.ui.MainDestination
 import com.libretv.android.ui.theme.GlassPillTab
@@ -358,19 +357,7 @@ internal fun RecommendErrorCard(vm: MainViewModel, state: MainUiState) {
 }
 
 internal fun resumeFromHistory(vm: MainViewModel, item: WatchHistoryItem) {
-    vm.selectTab(MainDestination.VOD)
-    vm.openVodDetail(
-        SearchResultItem(
-            sourceKey = item.sourceKey,
-            sourceName = item.sourceName,
-            sourceUrl = item.sourceUrl,
-            vodId = item.vodId,
-            name = item.title,
-            pic = item.cover,
-        ),
-        resumeEpisode = item.episodeIndex,
-        resumePositionMs = item.positionMs,
-    )
+    vm.openVodFromHistory(item)
 }
 
 internal fun formatHistoryProgress(item: WatchHistoryItem): String {
