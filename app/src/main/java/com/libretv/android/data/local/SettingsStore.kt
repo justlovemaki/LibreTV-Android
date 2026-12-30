@@ -44,12 +44,6 @@ class SettingsStore(private val context: Context) {
                 url = "https://cdn.jsdmirror.com/gh/iptv-org/iptv@gh-pages/index.m3u",
                 origin = "default",
             ),
-            LiveSourceConfig(
-                key = "builtin_rivens7",
-                name = "Rivens7 直播源",
-                url = "https://cdn.jsdmirror.com/gh/Rivens7/Livelist@main/IPTV.m3u",
-                origin = "default",
-            ),
         )
     }
 
