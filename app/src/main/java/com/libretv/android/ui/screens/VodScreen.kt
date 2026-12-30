@@ -351,7 +351,9 @@ private fun VodDetailScreen(
         BatchDownloadDialog(
             filmTitle = detail?.videoInfo?.title ?: item.name,
             episodes = episodes,
+            currentEpisodeIndex = state.currentEpisodeIndex,
             existingUrls = downloadTasks.map { it.rawUrl }.toSet(),
+            onOpenDownloads = { vm.openSettingsSection("DOWNLOADS") },
             onConfirm = { vm.downloadVodEpisodes(it) },
             onDismiss = { showBatchDownload = false },
         )
@@ -468,20 +470,6 @@ private fun VodDetailScreen(
                                     modifier = Modifier.size(17.dp),
                                 )
                             }
-                            GlassIconButton(
-                                size = 36.dp,
-                                subtle = true,
-                                onClick = {
-                                    if (episodes.size > 1) showBatchDownload = true else vm.downloadCurrentVodEpisode()
-                                },
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Download,
-                                    contentDescription = "离线缓存",
-                                    tint = p.textPrimary,
-                                    modifier = Modifier.size(17.dp),
-                                )
-                            }
                         }
                         if (hasMultiSources) {
                             LiquidButton(
@@ -550,7 +538,7 @@ private fun VodDetailScreen(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            if (episodes.size > 1) {
+                            if (episodes.isNotEmpty()) {
                                 EpisodeSortAndDirectionBar(
                                     showTitle = false,
                                     episodeCount = episodes.size,
@@ -558,6 +546,7 @@ private fun VodDetailScreen(
                                     playOrderReverse = state.playOrderReverse,
                                     onToggleDescending = vm::toggleEpisodeDescending,
                                     onToggleDirection = vm::togglePlayOrderReverse,
+                                    onOpenDownload = { showBatchDownload = true },
                                 )
                             }
                             LazyVerticalGrid(
@@ -690,37 +679,6 @@ private fun VodDetailScreen(
                     }
                 }
 
-                if (episodes.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        LiquidButton(
-                            compact = true,
-                            onClick = { vm.downloadCurrentVodEpisode() },
-                        ) {
-                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Text("缓存本集", fontSize = 12.sp)
-                        }
-                        if (episodes.size > 1) {
-                            LiquidButton(
-                                compact = true,
-                                onClick = { showBatchDownload = true },
-                            ) {
-                                Text("批量缓存", fontSize = 12.sp)
-                            }
-                        }
-                        LiquidButton(
-                            compact = true,
-                            onClick = { vm.openSettingsSection("DOWNLOADS") },
-                        ) {
-                            Icon(Icons.Rounded.DownloadForOffline, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Text("下载管理", fontSize = 12.sp)
-                        }
-                    }
-                }
-
                 if (state.vodSourceVariants.size > 1) {
                     SourceVariantSection(
                         variants = state.vodSourceVariants,
@@ -738,18 +696,15 @@ private fun VodDetailScreen(
                 if (state.vodDetailError != null) {
                     Text(state.vodDetailError ?: "加载失败", color = p.danger, fontSize = 13.sp)
                 } else {
-                    if (episodes.size > 1) {
-                        EpisodeSortAndDirectionBar(
-                            showTitle = true,
-                            episodeCount = episodes.size,
-                            descending = state.episodeDescending,
-                            playOrderReverse = state.playOrderReverse,
-                            onToggleDescending = vm::toggleEpisodeDescending,
-                            onToggleDirection = vm::togglePlayOrderReverse,
-                        )
-                    } else {
-                        Text("选集 (${episodes.size})", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    }
+                    EpisodeSortAndDirectionBar(
+                        showTitle = true,
+                        episodeCount = episodes.size,
+                        descending = state.episodeDescending,
+                        playOrderReverse = state.playOrderReverse,
+                        onToggleDescending = vm::toggleEpisodeDescending,
+                        onToggleDirection = vm::togglePlayOrderReverse,
+                        onOpenDownload = if (episodes.isNotEmpty()) ({ showBatchDownload = true }) else null,
+                    )
                     orderedEpisodes.chunked(4).forEach { row ->
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { (origIdx, ep) ->
@@ -1127,7 +1082,7 @@ private fun speedBadgeColor(
     else -> p.textSecondary
 }
 
-/** 选集正序/倒序与连播方向（向右播 / 向左播）统一控制栏（竖屏/横屏共用，等高 30.dp 胶囊） */
+/** 选集正序/倒序、连播方向与收起式缓存入口统一控制栏（竖屏/横屏共用，等高 30.dp） */
 @Composable
 private fun EpisodeSortAndDirectionBar(
     showTitle: Boolean,
@@ -1136,6 +1091,7 @@ private fun EpisodeSortAndDirectionBar(
     playOrderReverse: Boolean,
     onToggleDescending: () -> Unit,
     onToggleDirection: () -> Unit,
+    onOpenDownload: (() -> Unit)? = null,
 ) {
     val p = LocalGlassPalette.current
     Row(
@@ -1156,53 +1112,66 @@ private fun EpisodeSortAndDirectionBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            LiquidGlassBox(
-                modifier = (if (showTitle) Modifier else Modifier.weight(1f)).height(30.dp),
-                shape = RoundedCornerShape(999.dp),
-                selected = descending,
-                subtle = !descending,
-                onClick = onToggleDescending,
-                contentPadding = PaddingValues(horizontal = 10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+            if (episodeCount > 1) {
+                LiquidGlassBox(
+                    modifier = (if (showTitle) Modifier else Modifier.weight(1f)).height(30.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    selected = descending,
+                    subtle = !descending,
+                    onClick = onToggleDescending,
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                 ) {
-                    Icon(Icons.Rounded.SwapVert, contentDescription = "切换排序", tint = if (descending) p.accent else p.textSecondary, modifier = Modifier.size(13.dp))
-                    Text(
-                        text = if (descending) "倒序" else "正序",
-                        color = p.textPrimary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Rounded.SwapVert, contentDescription = "切换排序", tint = if (descending) p.accent else p.textSecondary, modifier = Modifier.size(13.dp))
+                        Text(
+                            text = if (descending) "倒序" else "正序",
+                            color = p.textPrimary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 }
-            }
-            LiquidGlassBox(
-                modifier = (if (showTitle) Modifier else Modifier.weight(1f)).height(30.dp),
-                shape = RoundedCornerShape(999.dp),
-                selected = playOrderReverse,
-                subtle = !playOrderReverse,
-                onClick = onToggleDirection,
-                contentPadding = PaddingValues(horizontal = 10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                LiquidGlassBox(
+                    modifier = (if (showTitle) Modifier else Modifier.weight(1f)).height(30.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    selected = playOrderReverse,
+                    subtle = !playOrderReverse,
+                    onClick = onToggleDirection,
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                 ) {
-                    Icon(
-                        if (playOrderReverse) Icons.AutoMirrored.Rounded.ArrowBack else Icons.AutoMirrored.Rounded.ArrowForward,
-                        contentDescription = "连播方向",
-                        tint = if (playOrderReverse) p.accent else p.textSecondary,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Text(
-                        text = if (playOrderReverse) "向左连播" else "向右连播",
-                        color = p.textPrimary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            if (playOrderReverse) Icons.AutoMirrored.Rounded.ArrowBack else Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = "连播方向",
+                            tint = if (playOrderReverse) p.accent else p.textSecondary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = if (playOrderReverse) "向左连播" else "向右连播",
+                            color = p.textPrimary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            } else if (!showTitle) {
+                Spacer(modifier = Modifier.weight(1f))
+            }
+            if (onOpenDownload != null) {
+                GlassIconButton(
+                    size = 30.dp,
+                    subtle = true,
+                    onClick = onOpenDownload,
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = "离线缓存", tint = p.textSecondary, modifier = Modifier.size(15.dp))
                 }
             }
         }

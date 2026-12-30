@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
@@ -49,12 +48,12 @@ import com.libretv.android.data.model.EpisodeItem
 import com.libretv.android.ui.theme.GlassIconButton
 import com.libretv.android.ui.theme.GlassModalDialog
 import com.libretv.android.ui.theme.GlassPillTab
+import com.libretv.android.ui.theme.GlassSegmentedControl
 import com.libretv.android.ui.theme.LiquidButton
 import com.libretv.android.ui.theme.LiquidGlassBox
 import com.libretv.android.ui.theme.LocalGlassPalette
 import com.libretv.android.viewmodel.MainViewModel
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DownloadManagerSection(vm: MainViewModel) {
     val tasks by vm.downloadTasks.collectAsState()
@@ -73,51 +72,51 @@ internal fun DownloadManagerSection(vm: MainViewModel) {
         }
     }
 
+    val filterOptions = remember(tasks.size, doneCount) {
+        listOf(
+            "all" to "全部 (${tasks.size})",
+            "active" to "进行中 (${tasks.size - doneCount})",
+            "done" to "已完成 ($doneCount)",
+        )
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("离线缓存与下载管理", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text(
-                text = "已缓存 ${formatBytes(totalBytes)} · $doneCount 集已完成 · $activeCount 个进行中",
-                color = p.textMuted,
-                fontSize = 12.sp,
-            )
-        }
-
-        if (activeCount > 0 || doneCount > 0) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (activeCount > 0) {
-                    LiquidButton(compact = true, onClick = { vm.pauseAllDownloads() }) {
-                        Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Text("全部暂停", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                    }
-                }
-                if (doneCount > 0) {
-                    LiquidButton(danger = true, compact = true, onClick = { vm.clearCompletedDownloads() }) {
-                        Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Text("清空已完成", fontSize = 12.sp, maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-        }
-
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        // 第一行：左标题与容量统计，右紧凑图标操作（永不折行挤压）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item {
-                GlassPillTab(label = "全部 (${tasks.size})", selected = filter == "all", onClick = { filter = "all" })
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("下载管理", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "已缓存 ${formatBytes(totalBytes)} · $doneCount 完成 · $activeCount 进行中",
+                    color = p.textMuted,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            item {
-                GlassPillTab(label = "进行中 (${tasks.size - doneCount})", selected = filter == "active", onClick = { filter = "active" })
+            if (activeCount > 0) {
+                GlassIconButton(size = 36.dp, subtle = true, onClick = { vm.pauseAllDownloads() }) {
+                    Icon(Icons.Rounded.Pause, contentDescription = "全部暂停", tint = p.textPrimary, modifier = Modifier.size(17.dp))
+                }
             }
-            item {
-                GlassPillTab(label = "已完成 ($doneCount)", selected = filter == "done", onClick = { filter = "done" })
+            if (doneCount > 0) {
+                GlassIconButton(size = 36.dp, subtle = true, onClick = { vm.clearCompletedDownloads() }) {
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = "清空已完成", tint = p.danger, modifier = Modifier.size(17.dp))
+                }
             }
         }
+
+        // 第二行：全宽三等分玻璃分段器（对称整齐，任意屏宽下文案完整清晰）
+        GlassSegmentedControl(
+            options = filterOptions,
+            selectedKey = filter,
+            onSelect = { filter = it },
+            modifier = Modifier.fillMaxWidth(),
+            fillWidth = true,
+        )
 
         HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
 
@@ -250,16 +249,15 @@ private fun DownloadTaskCard(
                     )
                 }
 
-                // 平级独立按钮区（遥控器与触控零冲突）
+                // 平级独立圆形图标按钮（统一 34dp 对齐，给左侧片名留足空间）
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     when (task.status) {
                         DownloadStatus.COMPLETED -> {
-                            LiquidButton(primary = true, compact = true, onClick = onPlay) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("离线播", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            GlassIconButton(size = 34.dp, selected = true, onClick = onPlay) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = "离线播放", tint = p.accent, modifier = Modifier.size(18.dp))
                             }
                         }
                         DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> {
@@ -332,21 +330,28 @@ private fun DownloadTaskCard(
     }
 }
 
-/** 多集批量离线缓存选择弹窗 */
+/** 离线缓存选择弹窗（支持默认选中当前集、多集批量缓存与一键跳转下载管理） */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BatchDownloadDialog(
     filmTitle: String,
     episodes: List<EpisodeItem>,
+    currentEpisodeIndex: Int = -1,
     existingUrls: Set<String>,
+    onOpenDownloads: () -> Unit,
     onConfirm: (List<Int>) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val p = LocalGlassPalette.current
-    var selectedIndices by remember(episodes) { mutableStateOf(emptySet<Int>()) }
+    var selectedIndices by remember(episodes, currentEpisodeIndex) {
+        val init = if (currentEpisodeIndex in episodes.indices && !existingUrls.contains(episodes[currentEpisodeIndex].url)) {
+            setOf(currentEpisodeIndex)
+        } else emptySet()
+        mutableStateOf(init)
+    }
 
     GlassModalDialog(
-        title = "批量离线缓存 · $filmTitle",
+        title = "离线缓存 · $filmTitle",
         onDismiss = onDismiss,
     ) {
         Row(
@@ -359,14 +364,14 @@ fun BatchDownloadDialog(
                 color = p.textSecondary,
                 fontSize = 12.sp,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 LiquidButton(compact = true, onClick = {
                     selectedIndices = episodes.indices.filterNot { existingUrls.contains(episodes[it].url) }.toSet()
                 }) {
-                    Text("全选未缓存", fontSize = 11.5.sp)
+                    Text("全选未缓存", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
                 }
                 LiquidButton(compact = true, onClick = { selectedIndices = emptySet() }) {
-                    Text("清空", fontSize = 11.5.sp)
+                    Text("清空", fontSize = 11.5.sp, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -392,17 +397,32 @@ fun BatchDownloadDialog(
             }
         }
 
-        LiquidButton(
-            primary = true,
-            enabled = selectedIndices.isNotEmpty(),
-            onClick = {
-                onConfirm(selectedIndices.sorted())
-                onDismiss()
-            },
+        Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-            Text("开始缓存 (${selectedIndices.size} 集)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            LiquidButton(
+                compact = true,
+                onClick = {
+                    onDismiss()
+                    onOpenDownloads()
+                },
+            ) {
+                Text("下载管理", fontSize = 12.sp, maxLines = 1, softWrap = false)
+            }
+            LiquidButton(
+                primary = true,
+                compact = true,
+                enabled = selectedIndices.isNotEmpty(),
+                onClick = {
+                    onConfirm(selectedIndices.sorted())
+                    onDismiss()
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                Text("开始缓存 (${selectedIndices.size}集)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            }
         }
     }
 }
