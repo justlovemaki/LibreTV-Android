@@ -55,12 +55,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.libretv.android.data.model.DoubanCategories
 import com.libretv.android.data.model.VodFavoriteItem
 import com.libretv.android.data.model.WatchHistoryItem
 import com.libretv.android.ui.theme.GlassConfirmDialog
@@ -81,8 +84,6 @@ internal val HOT_LIST_TABS = listOf(
     "douban_show_global" to "国外综艺",
     "baidu_teleplay" to "百度热播",
 )
-
-internal val DOUBAN_TAGS = listOf("热门", "最新", "豆瓣高分", "华语", "欧美", "日本", "韩国", "动画", "科幻", "悬疑")
 
 internal val WEEKDAYS = listOf(
     1 to "周一",
@@ -110,14 +111,17 @@ internal fun SubCategoryStrip(vm: MainViewModel, state: MainUiState) {
             }
         }
         "douban" -> LazyRow(contentPadding = stripPad, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            item {
+            item(key = "douban_type_toggle") {
                 GlassPillTab(
                     label = if (state.doubanType == "movie") "电影 ▾" else "剧集 ▾",
                     selected = true,
                     onClick = { vm.setDoubanFilter(type = if (state.doubanType == "movie") "tv" else "movie") },
                 )
             }
-            items(DOUBAN_TAGS) { tag ->
+            items(
+                items = DoubanCategories.tagsFor(state.doubanType),
+                key = { tag -> "${state.doubanType}_$tag" },
+            ) { tag ->
                 GlassPillTab(label = tag, selected = state.doubanTag == tag, onClick = { vm.setDoubanFilter(tag = tag) })
             }
         }
@@ -195,7 +199,15 @@ internal fun FloatingStickyFilterOverlay(
         modifier = modifier,
     ) {
         LiquidGlassBox(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            awaitPointerEvent(PointerEventPass.Final)
+                        }
+                    }
+                },
             shape = RoundedCornerShape(18.dp),
             strong = true,
             contentPadding = PaddingValues(

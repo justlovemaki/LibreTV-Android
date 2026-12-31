@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.libretv.android.data.config.AppEndpoints
 import com.libretv.android.data.model.DownloadTask
 import com.libretv.android.data.model.LastLivePlayback
 import com.libretv.android.data.model.LiveSourceConfig
@@ -32,6 +33,7 @@ class SettingsStore(private val context: Context) {
     companion object {
         private val KEY_SERVER_CONFIG = stringPreferencesKey("server_config")
         private val KEY_CUSTOM_VOD_SOURCES = stringPreferencesKey("custom_vod_sources")
+        private val KEY_VOD_SOURCE_ORDER = stringPreferencesKey("vod_source_order")
         private val KEY_DISABLED_VOD_KEYS = stringPreferencesKey("disabled_vod_keys")
         private val KEY_CUSTOM_LIVE_SOURCES = stringPreferencesKey("custom_live_sources")
         private val KEY_FAVORITE_CHANNELS = stringPreferencesKey("favorite_channels")
@@ -48,99 +50,17 @@ class SettingsStore(private val context: Context) {
         const val LOCAL_M3U_SCHEME = "localfile://"
         private const val LOCAL_M3U_DIR = "local_m3u"
 
-        val BUILTIN_DEFAULT_VOD_SOURCES = listOf(
-            SourceConfig(
-                key = "builtin_vod_xigua",
-                name = "西瓜",
-                url = "https://caiji.xgzyapi.com/api.php/provide/vod",
-                isAdult = false,
-                origin = "default",
-            ),
-            SourceConfig(
-                key = "builtin_vod_liangzi",
-                name = "量子",
-                url = "https://cj.lziapi.com/api.php/provide/vod",
-                isAdult = false,
-                origin = "default",
-            ),
-            SourceConfig(
-                key = "builtin_vod_uku",
-                name = "U酷",
-                url = "https://api.ukuapi88.com/api.php/provide/vod",
-                isAdult = false,
-                origin = "default",
-            ),
-            SourceConfig(
-                key = "builtin_vod_dytt",
-                name = "电影天堂",
-                url = "https://caiji.dyttzyapi.com/api.php/provide/vod",
-                isAdult = false,
-                origin = "default",
-            ),
-            SourceConfig(
-                key = "builtin_vod_feifan",
-                name = "非凡",
-                url = "https://api.ffzyapi.com/api.php/provide/vod",
-                isAdult = false,
-                origin = "default",
-            ),
-            SourceConfig(
-                key = "builtin_vod_ruyi",
-                name = "如意",
-                url = "https://cj.rycjapi.com/api.php/provide/vod",
-                isAdult = false,
-                origin = "default",
-            ),
-            SourceConfig(
-                key = "builtin_vod_baofeng",
-                name = "暴风",
-                url = "https://bfzyapi.com/api.php/provide/vod",
-                isAdult = false,
-                origin = "default",
-            ),
-            SourceConfig(
-                key = "builtin_vod_modu",
-                name = "魔都",
-                url = "https://www.mdzyapi.com/api.php/provide/vod",
-                isAdult = false,
-                origin = "default",
-            ),
-            SourceConfig(
-                key = "builtin_vod_jinying",
-                name = "金庸",
-                url = "https://jinyingzy.com/api.php/provide/vod",
-                isAdult = false,
-                origin = "default",
-            ),
-            SourceConfig(
-                key = "builtin_vod_haohua",
-                name = "豪华",
-                url = "https://hhzyapi.com/api.php/provide/vod",
-                isAdult = false,
-                origin = "default",
-            ),
-        )
+        val BUILTIN_DEFAULT_VOD_SOURCES: List<SourceConfig> = AppEndpoints.BUILTIN_VOD_SOURCES
+
+        fun normalizeVodUrl(url: String): String = url.trim().trimEnd('/').lowercase()
 
         private val BUILTIN_VOD_URL_SET: Set<String> =
-            BUILTIN_DEFAULT_VOD_SOURCES.map { it.url.trimEnd('/').lowercase() }.toSet()
+            BUILTIN_DEFAULT_VOD_SOURCES.map { normalizeVodUrl(it.url) }.toSet()
 
         fun isBuiltinVodUrl(url: String): Boolean =
-            BUILTIN_VOD_URL_SET.contains(url.trim().trimEnd('/').lowercase())
+            BUILTIN_VOD_URL_SET.contains(normalizeVodUrl(url))
 
-        val BUILTIN_DEFAULT_LIVE_SOURCES = listOf(
-            LiveSourceConfig(
-                key = "builtin_guovin",
-                name = "Guovin (主力)",
-                url = "https://cdn.jsdmirror.com/gh/Guovin/iptv-api@gd/output/result.m3u",
-                origin = "default",
-            ),
-            LiveSourceConfig(
-                key = "builtin_iptv_org",
-                name = "iptv-org (国际)",
-                url = "https://cdn.jsdmirror.com/gh/iptv-org/iptv@gh-pages/index.m3u",
-                origin = "default",
-            ),
-        )
+        val BUILTIN_DEFAULT_LIVE_SOURCES: List<LiveSourceConfig> = AppEndpoints.BUILTIN_LIVE_SOURCES
     }
 
     val serverConfigFlow: Flow<ServerConnectionConfig> = context.dataStore.data.map { prefs ->
@@ -152,6 +72,13 @@ class SettingsStore(private val context: Context) {
     val customVodSourcesFlow: Flow<List<SourceConfig>> = context.dataStore.data.map { prefs ->
         prefs[KEY_CUSTOM_VOD_SOURCES]?.let { raw ->
             runCatching { json.decodeFromString<List<SourceConfig>>(raw) }.getOrNull()
+        } ?: emptyList()
+    }
+
+    /** 全部点播源（含内置与自定义混排）的持久化顺序（存标准化 URL） */
+    val vodSourceOrderFlow: Flow<List<String>> = context.dataStore.data.map { prefs ->
+        prefs[KEY_VOD_SOURCE_ORDER]?.let { raw ->
+            runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
         } ?: emptyList()
     }
 
@@ -223,6 +150,42 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveCustomVodSources(sources: List<SourceConfig>) {
         context.dataStore.edit { it[KEY_CUSTOM_VOD_SOURCES] = json.encodeToString(sources) }
+    }
+
+    suspend fun saveVodSourceOrder(orderUrls: List<String>) {
+        val cleaned = orderUrls.map { normalizeVodUrl(it) }.filter { it.isNotEmpty() }.distinct()
+        context.dataStore.edit { it[KEY_VOD_SOURCE_ORDER] = json.encodeToString(cleaned) }
+    }
+
+    /** 在 DataStore 事务内原子调整点播源顺序，避免快速连点上移/下移丢步 */
+    suspend fun reorderVodSource(
+        currentAllUrls: List<String>,
+        targetUrl: String,
+        transform: (MutableList<String>, Int) -> Unit,
+    ): Boolean {
+        var changed = false
+        context.dataStore.edit { prefs ->
+            val saved = prefs[KEY_VOD_SOURCE_ORDER]?.let { raw ->
+                runCatching { json.decodeFromString<List<String>>(raw) }.getOrNull()
+            }.orEmpty()
+            val allNorm = currentAllUrls.map { normalizeVodUrl(it) }.filter { it.isNotEmpty() }.distinct()
+            val merged = if (saved.isEmpty()) {
+                allNorm.toMutableList()
+            } else {
+                val rankMap = saved.withIndex().associate { it.value to it.index }
+                allNorm.sortedBy { rankMap[it] ?: Int.MAX_VALUE }.toMutableList()
+            }
+            val idx = merged.indexOf(normalizeVodUrl(targetUrl))
+            if (idx >= 0) {
+                val before = merged.toList()
+                transform(merged, idx)
+                if (merged != before) {
+                    prefs[KEY_VOD_SOURCE_ORDER] = json.encodeToString(merged)
+                    changed = true
+                }
+            }
+        }
+        return changed
     }
 
     suspend fun saveDisabledVodKeys(keys: Set<String>) {

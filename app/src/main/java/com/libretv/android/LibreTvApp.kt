@@ -4,6 +4,7 @@ import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import com.libretv.android.cast.MultiProtocolCastManager
+import com.libretv.android.data.config.AppEndpoints
 import com.libretv.android.data.local.SettingsStore
 import com.libretv.android.data.remote.LibreTvApiClient
 import com.libretv.android.domain.ConfigSyncManager
@@ -48,7 +49,7 @@ class LibreTvApp : Application(), ImageLoaderFactory {
                 val builder = req.newBuilder()
                     .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36")
                 if (host.contains("doubanio.com") || host.contains("douban.com")) {
-                    builder.header("Referer", "https://movie.douban.com/")
+                    builder.header("Referer", AppEndpoints.Douban.REFERER_WEB)
                 }
                 chain.proceed(builder.build())
             }

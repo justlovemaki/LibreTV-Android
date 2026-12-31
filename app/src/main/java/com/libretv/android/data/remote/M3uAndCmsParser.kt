@@ -1,5 +1,6 @@
 package com.libretv.android.data.remote
 
+import android.util.Base64
 import com.libretv.android.data.model.EpisodeItem
 import com.libretv.android.data.model.ImportedConfigBundle
 import com.libretv.android.data.model.LiveChannel
@@ -178,15 +179,119 @@ object M3uAndCmsParser {
         )
     }
 
-    /** 客户端独立解析 LibreTV-Settings v2.0.0（完整对称还原）、LibreTV-SourceList JSON 或 TVBOX 配置 JSON */
+    /**
+     * 从原始响应字节提取配置 JSON 文本：
+     * - 兼容 TVBox 常见的「图片隐写 + `**` + Base64」格式（如 BMP/PNG/JPG 后拼接 `**<Base64>`），
+     *   直接按字节定位 `**` 避免二进制图片头经 UTF-8 转换损坏；
+     * - 普通明文 JSON 或纯 Base64 文本同样自动识别。
+     */
+    fun extractSubscriptionJsonText(rawBytes: ByteArray): String {
+        if (rawBytes.isEmpty()) return ""
+        val decodedFromMarker = tryDecodeAfterDoubleStar(rawBytes)
+        if (decodedFromMarker != null) return decodedFromMarker
+        val utf8 = rawBytes.toString(Charsets.UTF_8).trimStart('\uFEFF').trim()
+        return decodeTvboxStringIfNeeded(utf8)
+    }
+
+    private fun tryDecodeAfterDoubleStar(bytes: ByteArray): String? {
+        // 先判断开头是否已经是明文 JSON（跳过 UTF-8 BOM 与空白），若是则无需走隐写解码
+        var head = 0
+        if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+            head = 3
+        }
+        while (head < bytes.size && (bytes[head] == ' '.code.toByte() || bytes[head] == '\t'.code.toByte() || bytes[head] == '\r'.code.toByte() || bytes[head] == '\n'.code.toByte())) {
+            head++
+        }
+        if (head < bytes.size && (bytes[head] == '{'.code.toByte() || bytes[head] == '['.code.toByte())) {
+            return null
+        }
+        // 查找 `**` (0x2A, 0x2A) 分隔符，提取其后的 Base64 文本解码
+        val star = '*'.code.toByte()
+        var idx = 0
+        while (idx < bytes.size - 2) {
+            if (bytes[idx] == star && bytes[idx + 1] == star) {
+                val tail = String(bytes, idx + 2, bytes.size - (idx + 2), Charsets.ISO_8859_1)
+                    .replace(Regex("\\s+"), "")
+                val decoded = tryDecodeBase64Json(tail)
+                if (decoded != null) return decoded
+            }
+            idx++
+        }
+        return null
+    }
+
+    private fun decodeTvboxStringIfNeeded(rawText: String): String {
+        val trimmed = rawText.trimStart('\uFEFF').trim()
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) return trimmed
+        val starIdx = trimmed.indexOf("**")
+        if (starIdx >= 0) {
+            val tail = trimmed.substring(starIdx + 2).replace(Regex("\\s+"), "")
+            tryDecodeBase64Json(tail)?.let { return it }
+        }
+        // 兼容整段直接为 Base64 编码的 JSON
+        if (trimmed.length >= 16 && !trimmed.contains('<')) {
+            tryDecodeBase64Json(trimmed.replace(Regex("\\s+"), ""))?.let { return it }
+        }
+        return trimmed
+    }
+
+    private fun tryDecodeBase64Json(b64: String): String? {
+        if (b64.length < 12) return null
+        val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: return null
+        val text = bytes.toString(Charsets.UTF_8).trimStart('\uFEFF').trim()
+        return if (text.startsWith("{") || text.startsWith("[") || text.contains("\"sites\"") || text.contains("\"lives\"")) {
+            text
+        } else null
+    }
+
+    /** 保留字符串字面量内的 `http://` / `https://`，仅剔除 JSON 字符串外部的 `//` 单行注释与 `/* ... */` 块注释 */
+    private fun stripJsonComments(input: String): String {
+        val out = StringBuilder(input.length)
+        var i = 0
+        var inString = false
+        var escaped = false
+        val n = input.length
+        while (i < n) {
+            val c = input[i]
+            if (inString) {
+                out.append(c)
+                if (escaped) {
+                    escaped = false
+                } else if (c == '\\') {
+                    escaped = true
+                } else if (c == '"') {
+                    inString = false
+                }
+                i++
+                continue
+            }
+            if (c == '"') {
+                inString = true
+                out.append(c)
+                i++
+            } else if (c == '/' && i + 1 < n && input[i + 1] == '/') {
+                i += 2
+                while (i < n && input[i] != '\n' && input[i] != '\r') i++
+            } else if (c == '/' && i + 1 < n && input[i + 1] == '*') {
+                i += 2
+                while (i + 1 < n && !(input[i] == '*' && input[i + 1] == '/')) i++
+                i = (i + 2).coerceAtMost(n)
+            } else {
+                out.append(c)
+                i++
+            }
+        }
+        return out.toString()
+    }
+
+    /** 客户端独立解析 LibreTV-Settings v2.0.0（完整对称还原）、LibreTV-SourceList JSON 或 TVBOX 配置 JSON（含图片隐写 Base64） */
     fun parseSubscriptionJson(rawText: String): ImportedConfigBundle {
-        // 清理常见单行注释，提高对 TVBOX 配置文件的兼容性
-        val cleaned = rawText.lines()
-            .filterNot { it.trimStart().startsWith("//") }
-            .joinToString("\n")
+        val decoded = decodeTvboxStringIfNeeded(rawText)
+        val cleaned = stripJsonComments(decoded).trim()
         val element = lenientJson.parseToJsonElement(cleaned)
         val vodList = mutableListOf<SourceConfig>()
         val liveList = mutableListOf<LiveSourceConfig>()
+        var skippedSpiderCount = 0
         var name: String? = null
 
         if (element is JsonObject) {
@@ -326,27 +431,32 @@ object M3uAndCmsParser {
             (element["sites"] as? JsonArray)?.forEachIndexed { idx, el ->
                 val o = el as? JsonObject ?: return@forEachIndexed
                 val typeNum = o["type"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
-                val api = o.str("api") ?: return@forEachIndexed
-                if (typeNum == 1 && api.startsWith("http", true)) {
+                val rawApi = o.str("api") ?: return@forEachIndexed
+                if (typeNum == 1 && rawApi.startsWith("http", true)) {
+                    val cleanApi = cleanCmsApiUrl(rawApi)
                     vodList.add(
                         SourceConfig(
                             key = "tvbox_vod_${System.currentTimeMillis()}_$idx",
-                            name = o.str("name") ?: o.str("key") ?: api,
-                            url = api,
+                            name = o.str("name") ?: o.str("key") ?: cleanApi,
+                            url = cleanApi,
                             origin = "subscription",
                         )
                     )
+                } else if (typeNum == 3 || rawApi.startsWith("csp_", true)) {
+                    skippedSpiderCount++
                 }
             }
             (element["lives"] as? JsonArray)?.forEachIndexed { idx, el ->
                 val o = el as? JsonObject ?: return@forEachIndexed
-                val url = o.str("url") ?: return@forEachIndexed
-                if (url.startsWith("http", true) && (url.contains(".m3u", true) || o.str("name")?.contains("m3u", true) == true)) {
+                val directUrl = o.str("url")
+                if (directUrl != null && directUrl.startsWith("http", true) &&
+                    (directUrl.contains(".m3u", true) || o.str("name")?.contains("m3u", true) == true)
+                ) {
                     liveList.add(
                         LiveSourceConfig(
                             key = "tvbox_live_${System.currentTimeMillis()}_$idx",
                             name = o.str("name") ?: "TVBOX 直播源 ${idx + 1}",
-                            url = url,
+                            url = directUrl,
                             epg = o.str("epg"),
                             origin = "subscription",
                         )
@@ -370,7 +480,27 @@ object M3uAndCmsParser {
             }
         }
 
-        return ImportedConfigBundle(name = name, sources = vodList, liveSources = liveList)
+        return ImportedConfigBundle(
+            name = name,
+            sources = vodList,
+            liveSources = liveList,
+            skippedSpiderCount = skippedSpiderCount,
+        )
+    }
+
+    /** 清理 TVBox 采集站 URL 尾部自带的 `?ac=list` / `&ac=list` 等冗余参数，避免与后续 `ac=videolist` 冲突 */
+    private fun cleanCmsApiUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        val qIdx = trimmed.indexOf('?')
+        if (qIdx < 0) return trimmed.trimEnd('/')
+        val base = trimmed.substring(0, qIdx).trimEnd('/')
+        val keptParams = trimmed.substring(qIdx + 1)
+            .split('&')
+            .filter { part ->
+                val key = part.substringBefore('=').lowercase()
+                part.isNotBlank() && key != "ac" && key != "at"
+            }
+        return if (keptParams.isEmpty()) base else "$base?${keptParams.joinToString("&")}"
     }
 
     private fun JsonObject.str(key: String): String? {

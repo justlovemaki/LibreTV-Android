@@ -36,6 +36,8 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.NetworkCheck
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -566,21 +569,33 @@ internal fun SettingsSectionContent(
                         Text("没有符合筛选条件的点播源。", color = p.textMuted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
                     }
                 } else {
-                    items(filteredVodSources, key = { src -> "vod_${src.key}" }) { src ->
+                    val canStepReorder = vodStatusFilter == "all" && vodFilterQuery.isBlank() && allVodSources.size > 1
+                    val globalIndexByKey = allVodSources.withIndex().associate { it.value.key to it.index }
+                    items(
+                        filteredVodSources,
+                        key = { src -> "vod_${src.key}_${SettingsStore.normalizeVodUrl(src.url)}" },
+                    ) { src ->
+                        val globalIdx = globalIndexByKey[src.key] ?: 0
                         val enabled = !disabledVodKeys.contains(src.key)
                         val isBuiltin = src.origin == "default" || SettingsStore.isBuiltinVodUrl(src.url)
                         val health = state.vodSourceHealth[src.key]
                         val probingThis = state.vodProbingSourceKeys.contains(src.key)
                         val editable = src.origin != "server" && src.origin != "default"
-                        Column {
+                        Column(modifier = Modifier.animateItem()) {
                             VodSourceManageRow(
                                 source = src,
+                                orderIndex = globalIdx,
+                                totalCount = allVodSources.size,
+                                canStepReorder = canStepReorder,
                                 enabled = enabled,
                                 isBuiltin = isBuiltin,
                                 editable = editable,
                                 health = health,
                                 isProbing = probingThis,
                                 onToggleEnabled = { vm.toggleVodSourceEnabled(src.key) },
+                                onMoveUp = { vm.moveVodSource(src.url, -1) },
+                                onMoveDown = { vm.moveVodSource(src.url, 1) },
+                                onMoveToTop = { vm.moveVodSourceToTop(src.url, src.name) },
                                 onProbeSingle = { vm.probeSingleVodSource(src) },
                                 onToggleAdult = { vm.toggleVodSourceAdult(src.url) },
                                 onEdit = { onOpenEditVod(src) },
@@ -629,7 +644,7 @@ internal fun SettingsSectionContent(
                         }
                         HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
                         Text("自定义回退代理前缀（可选）", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text("仅在直连失败时兜底，作用于封面图、豆瓣推荐、远程订阅/M3U、直播与点播流（支持 {url} 占位符或直接拼接）", color = p.textMuted, fontSize = 11.5.sp)
+                        Text("仅在直连失败时兜底，作用于封面图、热榜/豆瓣/新番、远程订阅/M3U、直播与点播流（支持 {url} 占位符或直接拼接）", color = p.textMuted, fontSize = 11.5.sp)
                         SettingInputActionRow(
                             value = fallbackProxyInput,
                             onValueChange = { fallbackProxyInput = it },
@@ -736,12 +751,18 @@ private fun SettingInputActionRow(
 @Composable
 private fun VodSourceManageRow(
     source: SourceConfig,
+    orderIndex: Int,
+    totalCount: Int,
+    canStepReorder: Boolean,
     enabled: Boolean,
     isBuiltin: Boolean,
     editable: Boolean,
     health: VodSourceHealthOutcome?,
     isProbing: Boolean,
     onToggleEnabled: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onMoveToTop: () -> Unit,
     onProbeSingle: () -> Unit,
     onToggleAdult: () -> Unit,
     onEdit: () -> Unit,
@@ -749,6 +770,9 @@ private fun VodSourceManageRow(
 ) {
     val p = LocalGlassPalette.current
     val originText = if (isBuiltin) "内置" else originLabel(source.origin)
+    val canMoveUp = canStepReorder && orderIndex > 0
+    val canMoveDown = canStepReorder && orderIndex < totalCount - 1
+    val canMoveTop = totalCount > 1 && orderIndex > 0
 
     Column(
         modifier = Modifier
@@ -756,7 +780,7 @@ private fun VodSourceManageRow(
             .padding(vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // 第一行：勾选框 + 名称 + URL
+        // 第一行：勾选框 + 名称/顺位 + URL + 右侧排序操作（上移 / 下移 / 置顶）
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -774,6 +798,14 @@ private fun VodSourceManageRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    Text(
+                        text = "#${orderIndex + 1}",
+                        color = p.textMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
                     Text(
                         text = source.name,
                         color = if (enabled) p.textPrimary else p.textMuted,
@@ -805,6 +837,42 @@ private fun VodSourceManageRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (totalCount > 1) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (canStepReorder) {
+                        if (canMoveUp) {
+                            GlassIconButton(size = 28.dp, subtle = true, onClick = onMoveUp) {
+                                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "上移", tint = p.textSecondary, modifier = Modifier.size(16.dp))
+                            }
+                        } else {
+                            Box(modifier = Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null, tint = p.textMuted.copy(alpha = 0.28f), modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        if (canMoveDown) {
+                            GlassIconButton(size = 28.dp, subtle = true, onClick = onMoveDown) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "下移", tint = p.textSecondary, modifier = Modifier.size(16.dp))
+                            }
+                        } else {
+                            Box(modifier = Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = p.textMuted.copy(alpha = 0.28f), modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                    if (canMoveTop) {
+                        GlassIconButton(size = 28.dp, subtle = true, onClick = onMoveToTop) {
+                            Icon(Icons.Rounded.VerticalAlignTop, contentDescription = "置顶", tint = p.accent, modifier = Modifier.size(14.dp))
+                        }
+                    } else if (canStepReorder) {
+                        Box(modifier = Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.VerticalAlignTop, contentDescription = null, tint = p.textMuted.copy(alpha = 0.28f), modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
             }
         }
 

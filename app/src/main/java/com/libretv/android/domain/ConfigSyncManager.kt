@@ -37,12 +37,18 @@ class ConfigSyncManager(
         val addedFavs: Int,
         val addedHistory: Int,
         val restoredPrefs: Boolean,
+        val skippedSpiders: Int = 0,
     ) {
         fun toUserMessage(): String = buildString {
+            if (addedVod == 0 && addedLive == 0 && addedFavs == 0 && addedHistory == 0 && !restoredPrefs && skippedSpiders > 0) {
+                append("未导入可用源：该 TVBox 配置含 $skippedSpiders 个 JAR 爬虫源（type=3），暂不支持执行 spider.jar")
+                return@buildString
+            }
             append("导入成功：新增 $addedVod 个点播源，$addedLive 个直播源")
             if (addedFavs > 0) append("，$addedFavs 个频道收藏")
             if (addedHistory > 0) append("，$addedHistory 条历史")
             if (restoredPrefs) append("，已同步偏好设置")
+            if (skippedSpiders > 0) append("（已跳过 $skippedSpiders 个 TVBox JAR 爬虫源）")
         }
     }
 
@@ -182,6 +188,7 @@ class ConfigSyncManager(
             addedFavs = addedFavs,
             addedHistory = addedHistory,
             restoredPrefs = restoredPrefs,
+            skippedSpiders = bundle.skippedSpiderCount,
         )
     }
 

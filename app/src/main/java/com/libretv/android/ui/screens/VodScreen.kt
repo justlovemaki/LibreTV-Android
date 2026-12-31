@@ -490,7 +490,9 @@ private fun VodSourceFilterBar(
     val activeKey = selectedSourceKey?.takeIf { key -> enabledSources.any { it.key == key } }
     val orderedSources = remember(enabledSources, hasResults, searchedScopeKey, hitCounts) {
         if (hasResults && searchedScopeKey == null) {
-            enabledSources.sortedByDescending { hitCounts[it.key] ?: 0 }
+            // 严格保持用户设置的点播源顺序，仅将无结果的源后置
+            val (withHits, withoutHits) = enabledSources.partition { (hitCounts[it.key] ?: 0) > 0 }
+            withHits + withoutHits
         } else {
             enabledSources
         }
@@ -513,7 +515,10 @@ private fun VodSourceFilterBar(
                 onClick = { onSelect(null) },
             )
         }
-        itemsIndexed(orderedSources, key = { _, src -> "vod_src_${src.key}" }) { _, src ->
+        itemsIndexed(
+            orderedSources,
+            key = { _, src -> "vod_src_${src.key}_${src.url.trim().trimEnd('/').lowercase()}" },
+        ) { _, src ->
             val hits = hitCounts[src.key] ?: 0
             val showCount = hasResults && (searchedScopeKey == null || searchedScopeKey == src.key) && hits > 0
             val label = if (showCount) "${src.name} ($hits)" else src.name

@@ -71,6 +71,28 @@ data class AuthLoginResponse(
 
 // ==================== Home Recommendations ====================
 
+/**
+ * 豆瓣电影 / 剧集各自有效的分类标签体系（实测对应 movie.douban.com/j/search_tags）：
+ * - 电影与剧集的标签集完全不同，切类型时需同步切换标签列表并校准当前 tag；
+ * - 电影下题材类标签（科幻/悬疑/动作/喜剧/爱情等）在 sort=recommend 下返回空数组，需改用 sort=rank。
+ */
+object DoubanCategories {
+    val MOVIE_TAGS: List<String> = listOf(
+        "热门", "最新", "豆瓣高分", "冷门佳片", "华语", "欧美", "日本", "韩国", "动画", "科幻", "悬疑", "动作", "喜剧", "爱情"
+    )
+    val TV_TAGS: List<String> = listOf(
+        "热门", "国产剧", "美剧", "英剧", "韩剧", "日剧", "港剧", "日本动画", "综艺", "纪录片"
+    )
+    val MOVIE_RANK_FIRST_TAGS: Set<String> = setOf("科幻", "悬疑", "动作", "喜剧", "爱情", "恐怖", "治愈")
+
+    fun tagsFor(type: String): List<String> = if (type == "tv") TV_TAGS else MOVIE_TAGS
+
+    fun normalizeTag(type: String, tag: String): String {
+        val valid = tagsFor(type)
+        return if (tag in valid) tag else valid.first()
+    }
+}
+
 @Serializable
 data class RecommendItem(
     val id: String = "",
@@ -223,6 +245,7 @@ data class ImportedConfigBundle(
     val filterAdult: Boolean? = null,
     val recommendSource: String? = null,
     val watchHistory: List<WatchHistoryItem> = emptyList(),
+    val skippedSpiderCount: Int = 0,
 )
 
 /** 跨源聚合后的点播影片卡片（同名不同源折叠为一个条目，详情页可一键换源） */

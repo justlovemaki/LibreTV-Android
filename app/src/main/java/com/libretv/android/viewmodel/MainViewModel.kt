@@ -9,6 +9,7 @@ import com.libretv.android.cast.CastProtocol
 import com.libretv.android.cast.CastUiState
 import com.libretv.android.data.local.SettingsStore
 import com.libretv.android.data.model.BangumiCalendarDay
+import com.libretv.android.data.model.DoubanCategories
 import com.libretv.android.data.model.DownloadStatus
 import com.libretv.android.data.model.DownloadTask
 import com.libretv.android.data.model.LastLivePlayback
@@ -198,6 +199,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val customVodSources: StateFlow<List<SourceConfig>> = store.customVodSourcesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val vodSourceOrder: StateFlow<List<String>> = store.vodSourceOrderFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     val disabledVodKeys: StateFlow<Set<String>> = store.disabledVodKeysFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
@@ -238,21 +242,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val searchHistory: StateFlow<List<String>> = store.searchHistoryFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val allVodSources: StateFlow<List<SourceConfig>> = customVodSources
-        .map { custom ->
-            val seen = LinkedHashSet<String>()
-            buildList {
-                custom.forEach { s ->
-                    val norm = s.url.trimEnd('/')
-                    if (norm.isNotEmpty() && seen.add(norm)) add(s)
-                }
-                SettingsStore.BUILTIN_DEFAULT_VOD_SOURCES.forEach { s ->
-                    val norm = s.url.trimEnd('/')
-                    if (norm.isNotEmpty() && seen.add(norm)) add(s)
-                }
+    val allVodSources: StateFlow<List<SourceConfig>> = combine(
+        customVodSources,
+        vodSourceOrder,
+    ) { custom, order ->
+        val seenUrls = LinkedHashSet<String>()
+        val seenKeys = HashSet<String>()
+        fun ensureUniqueKey(s: SourceConfig, normUrl: String): SourceConfig {
+            val baseKey = s.key.trim().ifEmpty { "vod_${normUrl.hashCode().toUInt().toString(16)}" }
+            if (seenKeys.add(baseKey)) {
+                return if (baseKey == s.key) s else s.copy(key = baseKey)
+            }
+            var candidate = "${baseKey}_${normUrl.hashCode().toUInt().toString(16)}"
+            var suffix = 2
+            while (!seenKeys.add(candidate)) {
+                candidate = "${baseKey}_${suffix++}"
+            }
+            return s.copy(key = candidate)
+        }
+        val merged = buildList {
+            custom.forEach { s ->
+                val norm = SettingsStore.normalizeVodUrl(s.url)
+                if (norm.isNotEmpty() && seenUrls.add(norm)) add(ensureUniqueKey(s, norm))
+            }
+            SettingsStore.BUILTIN_DEFAULT_VOD_SOURCES.forEach { s ->
+                val norm = SettingsStore.normalizeVodUrl(s.url)
+                if (norm.isNotEmpty() && seenUrls.add(norm)) add(ensureUniqueKey(s, norm))
             }
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsStore.BUILTIN_DEFAULT_VOD_SOURCES)
+        if (order.isEmpty()) {
+            merged
+        } else {
+            val rankMap = order.withIndex().associate { it.value to it.index }
+            merged.sortedBy { rankMap[SettingsStore.normalizeVodUrl(it.url)] ?: Int.MAX_VALUE }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, SettingsStore.BUILTIN_DEFAULT_VOD_SOURCES)
 
     val allLiveSources: StateFlow<List<LiveSourceConfig>> = customLiveSources
         .map { custom ->
@@ -334,6 +358,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
+    private var recommendJob: Job? = null
+    private var recommendMoreJob: Job? = null
+    private var recommendRequestSeq: Long = 0L
+    private var recommendMoreSeq: Long = 0L
     private var probeJob: Job? = null
     private var vodSourceProbeJob: Job? = null
     private var vodSearchJob: Job? = null
@@ -663,7 +691,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setDoubanFilter(type: String = _uiState.value.doubanType, tag: String = _uiState.value.doubanTag) {
-        _uiState.update { it.copy(doubanType = type, doubanTag = tag) }
+        val normalizedTag = DoubanCategories.normalizeTag(type, tag)
+        _uiState.update { it.copy(doubanType = type, doubanTag = normalizedTag) }
         loadRecommendations()
     }
 
@@ -678,26 +707,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadRecommendations() {
+        recommendJob?.cancel()
+        recommendMoreJob?.cancel()
+        val requestSeq = ++recommendRequestSeq
         val st = _uiState.value
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    recommendLoading = true,
-                    recommendLoadingMore = false,
-                    recommendCanLoadMore = false,
-                    recommendError = null,
-                )
-            }
-            when (st.recommendSource) {
+        val reqSource = st.recommendSource
+        val reqDoubanType = st.doubanType
+        val reqDoubanTag = DoubanCategories.normalizeTag(reqDoubanType, st.doubanTag)
+        val reqHotListId = st.hotListId
+        _uiState.update {
+            it.copy(
+                doubanTag = if (reqSource == "douban") reqDoubanTag else it.doubanTag,
+                recommendLoading = true,
+                recommendLoadingMore = false,
+                recommendCanLoadMore = false,
+                recommendError = null,
+            )
+        }
+        recommendJob = viewModelScope.launch {
+            fun isRequestStillCurrent(): Boolean = requestSeq == recommendRequestSeq
+            when (reqSource) {
                 "douban" -> {
                     apiClient.getDoubanRecommend(
                         config = st.serverConfig,
                         serverVerified = false,
-                        type = st.doubanType,
-                        tag = st.doubanTag,
+                        type = reqDoubanType,
+                        tag = reqDoubanTag,
                         pageStart = 0,
                         pageSize = 30,
                     ).onSuccess { items ->
+                        if (!isRequestStillCurrent()) return@onSuccess
                         _uiState.update {
                             it.copy(
                                 recommendLoading = false,
@@ -706,28 +745,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         }
                     }.onFailure { err ->
+                        if (!isRequestStillCurrent()) return@onFailure
                         _uiState.update { it.copy(recommendLoading = false, recommendError = err.message) }
                     }
                 }
                 "bangumi" -> {
                     apiClient.getBangumiCalendar(st.serverConfig, false)
                         .onSuccess { days ->
-                            val items = days.find { it.weekday == st.bangumiWeekday }?.items
+                            if (!isRequestStillCurrent()) return@onSuccess
+                            val curWeekday = _uiState.value.bangumiWeekday
+                            val items = days.find { it.weekday == curWeekday }?.items
                                 ?: days.firstOrNull()?.items.orEmpty()
                             _uiState.update {
                                 it.copy(recommendLoading = false, bangumiDays = days, recommendItems = items)
                             }
                         }
                         .onFailure { err ->
+                            if (!isRequestStillCurrent()) return@onFailure
                             _uiState.update { it.copy(recommendLoading = false, recommendError = err.message) }
                         }
                 }
                 else -> {
-                    apiClient.getHotList(st.serverConfig, false, st.hotListId)
+                    apiClient.getHotList(st.serverConfig, false, reqHotListId)
                         .onSuccess { items ->
+                            if (!isRequestStillCurrent()) return@onSuccess
                             _uiState.update { it.copy(recommendLoading = false, recommendItems = items) }
                         }
                         .onFailure { err ->
+                            if (!isRequestStillCurrent()) return@onFailure
                             _uiState.update { it.copy(recommendLoading = false, recommendError = err.message) }
                         }
                 }
@@ -739,18 +784,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun loadMoreRecommendations() {
         val st = _uiState.value
         if (st.recommendSource != "douban" || st.recommendLoading || st.recommendLoadingMore || !st.recommendCanLoadMore) return
+        val baseSeq = recommendRequestSeq
+        val moreSeq = ++recommendMoreSeq
+        val reqDoubanType = st.doubanType
+        val reqDoubanTag = DoubanCategories.normalizeTag(reqDoubanType, st.doubanTag)
         val nextStart = st.recommendItems.size
-        viewModelScope.launch {
-            _uiState.update { it.copy(recommendLoadingMore = true) }
+        recommendMoreJob?.cancel()
+        _uiState.update { it.copy(recommendLoadingMore = true) }
+        recommendMoreJob = viewModelScope.launch {
             apiClient.getDoubanRecommend(
                 config = st.serverConfig,
                 serverVerified = false,
-                type = st.doubanType,
-                tag = st.doubanTag,
+                type = reqDoubanType,
+                tag = reqDoubanTag,
                 pageStart = nextStart,
                 pageSize = 30,
             ).onSuccess { more ->
-                val seen = st.recommendItems.map { it.id }.toHashSet()
+                if (baseSeq != recommendRequestSeq || moreSeq != recommendMoreSeq) return@onSuccess
+                val cur = _uiState.value
+                val seen = cur.recommendItems.map { it.id }.toHashSet()
                 val appended = more.filter { seen.add(it.id) }
                 _uiState.update {
                     it.copy(
@@ -760,6 +812,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }.onFailure { err ->
+                if (baseSeq != recommendRequestSeq || moreSeq != recommendMoreSeq) return@onFailure
                 _uiState.update { it.copy(recommendLoadingMore = false) }
                 showToast("加载更多失败：${err.message}")
             }
@@ -2012,6 +2065,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 origin = "custom",
             )
             store.saveCustomVodSources(listOf(added) + cur)
+            val existingOrder = vodSourceOrder.value
+            if (existingOrder.isNotEmpty()) {
+                val norm = SettingsStore.normalizeVodUrl(u)
+                store.saveVodSourceOrder(listOf(norm) + existingOrder.filterNot { it == norm })
+            }
             showToast("已添加本地点播源：$n")
         }
     }
@@ -2030,7 +2088,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else src
             }
             store.saveCustomVodSources(updated)
+            val oldNorm = SettingsStore.normalizeVodUrl(originalUrl)
+            val newNorm = SettingsStore.normalizeVodUrl(u)
+            val existingOrder = vodSourceOrder.value
+            if (oldNorm != newNorm && existingOrder.isNotEmpty()) {
+                store.saveVodSourceOrder(existingOrder.map { if (it == oldNorm) newNorm else it })
+            }
             showToast("已更新点播源：$n")
+        }
+    }
+
+    /** 调整点播源顺序（delta = -1 上移，+1 下移），同时支持内置源与自定义源混排并持久化 */
+    fun moveVodSource(url: String, delta: Int) {
+        val snapshotUrls = allVodSources.value.map { it.url }
+        viewModelScope.launch {
+            store.reorderVodSource(snapshotUrls, url) { list, idx ->
+                val target = idx + delta
+                if (target in list.indices) {
+                    val item = list.removeAt(idx)
+                    list.add(target, item)
+                }
+            }
+        }
+    }
+
+    /** 将指定点播源置顶 */
+    fun moveVodSourceToTop(url: String, name: String) {
+        val snapshotUrls = allVodSources.value.map { it.url }
+        viewModelScope.launch {
+            val moved = store.reorderVodSource(snapshotUrls, url) { list, idx ->
+                if (idx > 0) {
+                    val item = list.removeAt(idx)
+                    list.add(0, item)
+                }
+            }
+            if (moved) showToast("已置顶「$name」")
         }
     }
 

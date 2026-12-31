@@ -61,6 +61,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -370,13 +372,25 @@ private fun MainRootScaffold(
                     onEnterPip = onEnterPip,
                 )
                 if (showPortraitDock) {
-                    FloatingLiquidDock(
-                        current = state.currentTab,
-                        onSelect = vm::selectTab,
+                    // 仅通过 pointerInput 拦截兄弟节点 hit-test（阻断穿透到底层），不主动 consume 以免干扰子按钮 clickable
+                    Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                    )
+                            .fillMaxWidth()
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent(PointerEventPass.Final)
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                    ) {
+                        FloatingLiquidDock(
+                            current = state.currentTab,
+                            onSelect = vm::selectTab,
+                        )
+                    }
                 }
             }
         }
@@ -563,11 +577,10 @@ private fun FloatingLiquidDock(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
         strong = true,
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             MainDestination.entries.forEach { dest ->
@@ -582,30 +595,30 @@ private fun FloatingLiquidDock(
                 )
                 Row(
                     modifier = Modifier
+                        .weight(1f)
                         .clip(CircleShape)
                         .background(bg)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                         ) { onSelect(dest) }
-                        .padding(horizontal = if (selected) 16.dp else 14.dp, vertical = 9.dp),
+                        .padding(horizontal = 6.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
                         dest.icon(),
                         contentDescription = dest.label,
                         tint = fg,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(18.dp),
                     )
-                    if (selected) {
-                        Text(
-                            text = dest.label,
-                            color = fg,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
+                    Text(
+                        text = dest.label,
+                        color = fg,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                    )
                 }
             }
         }
