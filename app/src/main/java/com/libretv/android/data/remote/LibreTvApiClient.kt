@@ -7,6 +7,7 @@ import com.libretv.android.data.model.BangumiCalendarDay
 import com.libretv.android.data.model.BangumiCalendarResponse
 import com.libretv.android.data.model.BangumiRawDay
 import com.libretv.android.data.model.DoubanCategories
+import com.libretv.android.data.model.EpisodeItem
 import com.libretv.android.data.model.ImportedConfigBundle
 import com.libretv.android.data.model.LiveEpgResponse
 import com.libretv.android.data.model.LivePlaylistResponse
@@ -25,6 +26,8 @@ import com.libretv.android.data.model.SourcePayload
 import com.libretv.android.data.model.VideoDetail
 import com.libretv.android.data.model.VodSourceHealthOutcome
 import com.libretv.android.domain.VodAggregator
+import com.libretv.android.tvbox.ResolvedPlayMedia
+import com.libretv.android.tvbox.TvBoxSpiderManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -65,6 +68,9 @@ import java.util.concurrent.TimeUnit
  * - 点播播放：默认直连，出错时由播放器自动切换到内置/自定义/服务端回退代理。
  */
 class LibreTvApiClient {
+
+    @Volatile
+    var tvBoxSpiderManager: TvBoxSpiderManager? = null
 
     val json = Json {
         ignoreUnknownKeys = true
@@ -929,6 +935,11 @@ class LibreTvApiClient {
         source: SourceConfig,
         config: ServerConnectionConfig,
     ): VodSourceHealthOutcome = withContext(Dispatchers.IO) {
+        if (source.isSpider) {
+            val mgr = tvBoxSpiderManager
+                ?: return@withContext VodSourceHealthOutcome(source.key, ok = false, ms = 0, error = "爬虫引擎未就绪")
+            return@withContext mgr.probeSource(source)
+        }
         val cleanUrl = source.url.trim().trimEnd('/')
         if (!cleanUrl.startsWith("http://", true) && !cleanUrl.startsWith("https://", true)) {
             return@withContext VodSourceHealthOutcome(source.key, ok = false, ms = 0, error = "无效的源地址")
@@ -1037,15 +1048,21 @@ class LibreTvApiClient {
 
         return channelFlow {
             val allResults = mutableListOf<SearchResultItem>()
+            val spiderSemaphore = Semaphore(4)
             coroutineScope {
                 filteredSources.take(50).map { src ->
                     async(Dispatchers.IO) {
                         val start = System.currentTimeMillis()
                         val items = runCatching {
-                            val sep = if (src.url.contains('?')) '&' else '?'
-                            val target = "${src.url.trimEnd('/')}${sep}ac=videolist&wd=${enc(keyword)}&pg=1"
-                            val raw = fetchTextWithFallback(target, config, mapOf("Accept" to "application/json"))
-                            val parsed = M3uAndCmsParser.parseCmsSearchList(raw, src)
+                            val parsed = if (src.isSpider) {
+                                val mgr = tvBoxSpiderManager ?: error("爬虫引擎未就绪")
+                                spiderSemaphore.withPermit { mgr.search(src, keyword) }
+                            } else {
+                                val sep = if (src.url.contains('?')) '&' else '?'
+                                val target = "${src.url.trimEnd('/')}${sep}ac=videolist&wd=${enc(keyword)}&pg=1"
+                                val raw = fetchTextWithFallback(target, config, mapOf("Accept" to "application/json"))
+                                M3uAndCmsParser.parseCmsSearchList(raw, src)
+                            }
                             val relevant = VodAggregator.filterRelevant(parsed, keyword)
                             if (config.filterAdult) {
                                 relevant.filterNot { item ->
@@ -1074,6 +1091,10 @@ class LibreTvApiClient {
         config: ServerConnectionConfig,
         serverVerified: Boolean,
     ): Result<VideoDetail> = withContext(Dispatchers.IO) {
+        if (source.isSpider) {
+            val mgr = tvBoxSpiderManager ?: return@withContext Result.failure(IllegalStateException("爬虫引擎未就绪"))
+            return@withContext runCatching { mgr.getDetail(source, vodId) }
+        }
         runCatching {
             val sep = if (source.url.contains('?')) '&' else '?'
             val target = "${source.url.trimEnd('/')}${sep}ac=videolist&ids=${enc(vodId)}"
@@ -1099,6 +1120,25 @@ class LibreTvApiClient {
                 }
             }
             throw direct.exceptionOrNull() ?: IllegalStateException("获取影片详情失败")
+        }
+    }
+
+    /** 解析单个分集的实际可播地址与自定义请求头（普通 CMS 直接返回，TVBox type=3 调用 playerContent） */
+    suspend fun resolveVodEpisodePlay(
+        source: SourceConfig,
+        episode: EpisodeItem,
+    ): Result<ResolvedPlayMedia> = withContext(Dispatchers.IO) {
+        if (!source.isSpider) {
+            return@withContext Result.success(ResolvedPlayMedia(url = episode.url))
+        }
+        val mgr = tvBoxSpiderManager ?: return@withContext Result.failure(IllegalStateException("爬虫引擎未就绪"))
+        runCatching {
+            mgr.resolvePlayUrl(
+                source = source,
+                flag = episode.flag.orEmpty(),
+                epId = episode.url,
+                altTargets = episode.altTargets,
+            )
         }
     }
 
@@ -1157,6 +1197,27 @@ class LibreTvApiClient {
         throw lastErr ?: IllegalStateException("请求失败")
     }
 
+    /** 根据 TVBox 订阅原始 URL 智能推断易读分组名（如「肥猫」「饭太硬」「王二小」） */
+    private fun inferTvBoxGroupName(rawUrl: String, bundleName: String?): String {
+        val lower = rawUrl.lowercase()
+        return when {
+            rawUrl.contains("饭太硬") || lower.contains("fty") || lower.contains("sss604efuw") -> "饭太硬"
+            rawUrl.contains("肥猫") || lower.contains("feimao") -> "肥猫"
+            rawUrl.contains("王二小") || lower.contains("wangerxiao") || lower.contains("wex") -> "王二小"
+            rawUrl.contains("盒子迷") || lower.contains("hezimi") -> "盒子迷"
+            rawUrl.contains("摸鱼") || lower.contains("moyu") -> "摸鱼儿"
+            lower.contains("xhztv") -> "小盒子"
+            lower.contains("liucn") -> "liucn"
+            !bundleName.isNullOrBlank() && bundleName != "LibreTV 网页配置导入" -> bundleName.trim().take(12)
+            else -> {
+                val hostMatch = Regex("""^https?://([^/?#:]+)""", RegexOption.IGNORE_CASE).find(rawUrl.trim())
+                val rawHost = hostMatch?.groupValues?.getOrNull(1)?.removePrefix("www.")?.removePrefix("new.")?.removePrefix("tvbox.").orEmpty()
+                val shortHost = rawHost.substringBeforeLast('.').takeIf { it.isNotBlank() } ?: rawHost
+                shortHost.take(12).ifBlank { "TVBox" }
+            }
+        }
+    }
+
     suspend fun importSubscription(
         subUrl: String,
         config: ServerConnectionConfig,
@@ -1192,7 +1253,11 @@ class LibreTvApiClient {
                     if (attempt.isSuccess) {
                         val bundle = attempt.getOrThrow()
                         if (bundle.sources.isNotEmpty() || bundle.liveSources.isNotEmpty()) {
-                            return@withContext Result.success(bundle)
+                            val inferredGroup = inferTvBoxGroupName(subUrl, bundle.name)
+                            val taggedSources = bundle.sources.map { s ->
+                                if (s.isSpider && s.groupName.isNullOrBlank()) s.copy(groupName = inferredGroup) else s
+                            }
+                            return@withContext Result.success(bundle.copy(sources = taggedSources))
                         }
                         if (bundle.skippedSpiderCount > 0) {
                             spiderOnlyBundle = bundle

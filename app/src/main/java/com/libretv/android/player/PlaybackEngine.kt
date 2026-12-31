@@ -77,6 +77,7 @@ class PlaybackEngine(
     private val scope: CoroutineScope,
     private val onAutoFallback: () -> Boolean,
     private val onAutoSwitchVodSource: () -> Boolean,
+    private val onVodPlaybackReady: () -> Unit = {},
     private val onVodEnded: () -> Unit,
     private val onVodOutroSkip: () -> Boolean = { false },
     private val onVodProgressPersist: (positionMs: Long, durationMs: Long) -> Unit,
@@ -111,7 +112,10 @@ class PlaybackEngine(
             Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
     }
 
-    /** 媒体专用 OkHttpClient：强制 HTTP/1.1 + 提高单域名并发上限支持多线程预缓冲 + 自动补齐 Referer/Accept */
+    @Volatile
+    private var activeHeaders: Map<String, String> = emptyMap()
+
+    /** 媒体专用 OkHttpClient：强制 HTTP/1.1 + 提高单域名并发上限支持多线程预缓冲 + 自动补齐/透传自定义请求头 */
     private val mediaHttpClient: OkHttpClient = baseOkHttpClient.newBuilder()
         .protocols(listOf(Protocol.HTTP_1_1))
         .dispatcher(Dispatcher().apply {
@@ -127,11 +131,21 @@ class PlaybackEngine(
         .followSslRedirects(true)
         .addInterceptor { chain ->
             val orig = chain.request()
+            val custom = activeHeaders
+            val hasCustomUa = custom.keys.any { it.equals("User-Agent", ignoreCase = true) }
+            val hasCustomReferer = custom.keys.any { it.equals("Referer", ignoreCase = true) }
             val rb = orig.newBuilder()
-                .header("User-Agent", MEDIA_UA)
                 .header("Accept", "*/*")
                 .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-            if (orig.header("Referer") == null) {
+            if (!hasCustomUa) {
+                rb.header("User-Agent", MEDIA_UA)
+            }
+            custom.forEach { (k, v) ->
+                if (k.isNotBlank() && v.isNotBlank()) {
+                    rb.header(k, v)
+                }
+            }
+            if (!hasCustomReferer && orig.header("Referer") == null) {
                 val u = orig.url
                 val portPart = if ((u.scheme == "http" && u.port == 80) || (u.scheme == "https" && u.port == 443)) "" else ":${u.port}"
                 rb.header("Referer", "${u.scheme}://${u.host}$portPart/")
@@ -267,8 +281,12 @@ class PlaybackEngine(
                 Player.STATE_READY -> {
                     cancelStallWatchdog()
                     reconnectJob?.cancel()
+                    val firstReady = !hasRenderedReady
                     hasRenderedReady = true
                     vodIoRetries = 0
+                    if (firstReady && !activeIsLive) {
+                        onVodPlaybackReady()
+                    }
                     val dur = exoPlayer.duration.coerceAtLeast(0L)
                     val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                     val buf = exoPlayer.bufferedPosition.coerceAtLeast(pos)
@@ -444,8 +462,9 @@ class PlaybackEngine(
         isLive: Boolean,
         startPositionMs: Long = 0L,
         forceReload: Boolean = false,
+        headers: Map<String, String> = emptyMap(),
     ) {
-        if (!forceReload && playableUrl == activeUrl && playableUrl.isNotBlank() && _state.value.errorMessage == null) {
+        if (!forceReload && playableUrl == activeUrl && headers == activeHeaders && playableUrl.isNotBlank() && _state.value.errorMessage == null) {
             return
         }
         if (!activeIsLive && activeUrl.isNotBlank()) {
@@ -457,6 +476,8 @@ class PlaybackEngine(
         segmentPrefetcher.liveMode = isLive
 
         activeUrl = playableUrl
+        activeHeaders = headers
+        compatHttpDataSourceFactory.setDefaultRequestProperties(headers)
         activeIsLive = isLive
         hasRenderedReady = false
         vodIoRetries = 0

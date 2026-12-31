@@ -2,6 +2,7 @@ package com.libretv.android.ui.screens.settings
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -55,6 +56,7 @@ import coil.compose.AsyncImage
 import com.libretv.android.data.model.DownloadStatus
 import com.libretv.android.data.model.DownloadTask
 import com.libretv.android.data.model.EpisodeItem
+import com.libretv.android.domain.EpisodeLabelFormatter
 import com.libretv.android.ui.theme.GlassIconButton
 import com.libretv.android.ui.theme.GlassModalDialog
 import com.libretv.android.ui.theme.GlassSegmentedControl
@@ -245,9 +247,13 @@ private fun DownloadTaskCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val displayEp = remember(task.episodeName, task.title) {
+                        if (task.episodeName.isBlank()) ""
+                        else EpisodeLabelFormatter.formatSingle(task.episodeName, 0, task.title)
+                    }
                     Text(
                         text = listOf(
-                            task.episodeName,
+                            displayEp,
                             task.sourceName.takeIf { it.isNotBlank() },
                             if (task.isHls) "HLS" else null,
                         ).filterNotNull().joinToString(" · "),
@@ -358,6 +364,9 @@ fun BatchDownloadDialog(
         val indexed = episodes.mapIndexed { idx, ep -> idx to ep }
         if (descending) indexed.reversed() else indexed
     }
+    val shortLabels = remember(episodes, filmTitle) {
+        EpisodeLabelFormatter.formatLabels(episodes, filmTitle)
+    }
     var selectedIndices by remember(episodes, currentEpisodeIndex) {
         val init = if (currentEpisodeIndex in episodes.indices && !existingUrls.contains(episodes[currentEpisodeIndex].url)) {
             setOf(currentEpisodeIndex)
@@ -426,8 +435,8 @@ fun BatchDownloadDialog(
                 val alreadyIn = existingUrls.contains(ep.url)
                 val checked = selectedIndices.contains(origIdx)
                 val isPlayingEp = origIdx == currentEpisodeIndex
-                val rawName = ep.name?.takeIf { it.isNotBlank() } ?: "第${origIdx + 1}集"
-                val label = if (alreadyIn) "$rawName ✓" else rawName
+                val shortName = shortLabels.getOrElse(origIdx) { ep.name?.takeIf { it.isNotBlank() } ?: "第${origIdx + 1}集" }
+                val label = if (alreadyIn) "$shortName ✓" else shortName
 
                 if (alreadyIn) {
                     Box(
@@ -455,12 +464,12 @@ fun BatchDownloadDialog(
                     val tileShape = RoundedCornerShape(11.dp)
                     val tileBg = when {
                         checkedAndFocused -> p.selectedFocusSurface
-                        checked -> if (p.isDark) Color(0xFFF8FAFC) else p.accent
+                        checked -> p.accent
                         else -> p.glassSurface
                     }
                     val tileFg = when {
                         checkedAndFocused -> p.selectedFocusOnSurface
-                        checked -> if (p.isDark) Color(0xFF07090F) else Color.White
+                        checked -> p.onAccent
                         isPlayingEp -> p.accent
                         else -> p.textPrimary
                     }
@@ -487,7 +496,17 @@ fun BatchDownloadDialog(
                             fontSize = 12.sp,
                             fontWeight = if (checked || isPlayingEp) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            overflow = if (checked) TextOverflow.Clip else TextOverflow.Ellipsis,
+                            modifier = if (checked) {
+                                Modifier.basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    initialDelayMillis = 600,
+                                    repeatDelayMillis = 1200,
+                                    velocity = 36.dp,
+                                )
+                            } else {
+                                Modifier
+                            },
                         )
                     }
                 }

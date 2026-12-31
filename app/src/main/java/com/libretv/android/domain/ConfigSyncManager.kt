@@ -106,7 +106,7 @@ class ConfigSyncManager(
                 existingVod.add(
                     s.copy(
                         key = s.key.ifBlank { "imp_vod_${System.currentTimeMillis()}_$idx" },
-                        origin = if (s.origin == "custom") "custom" else defaultOrigin,
+                        origin = if (s.origin == "custom" || s.origin == "tvbox") s.origin else defaultOrigin,
                     )
                 )
                 addedVod++

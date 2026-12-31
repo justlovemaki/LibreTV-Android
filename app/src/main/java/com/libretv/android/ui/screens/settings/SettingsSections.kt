@@ -114,7 +114,9 @@ internal fun SettingsSectionContent(
     var vodStatusFilter by remember { mutableStateOf("all") } // "all" | "enabled" | "disabled" | "failed"
     var showJsonImportDialog by remember { mutableStateOf(false) }
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
+    var showClearCookiesConfirm by remember { mutableStateOf(false) }
     var showRemoveFailedConfirm by remember { mutableStateOf(false) }
+    var pendingRemoveGroup by remember { mutableStateOf<Pair<String, List<SourceConfig>>?>(null) }
 
     // 系统文件选择器：支持选择 .json / .txt（LibreTV 导出配置 / SourceList / TVBOX）以及 .m3u / .m3u8 本地直播列表
     val openFileLauncher = rememberLauncherForActivityResult(
@@ -166,6 +168,16 @@ internal fun SettingsSectionContent(
         )
     }
 
+    if (showClearCookiesConfirm) {
+        GlassConfirmDialog(
+            title = "清理网盘 Cookie / 授权",
+            message = "将清除夸克、UC、百度、阿里等 TVBox 网盘爬虫已保存的登录态与 Cookie，并重置爬虫会话（不会影响点播源、收藏和历史）。下次播放网盘片源需重新扫码授权。",
+            confirmText = "确认清理",
+            onConfirm = { vm.clearCloudDriveCookies() },
+            onDismiss = { showClearCookiesConfirm = false },
+        )
+    }
+
     val failedRemovableCount = remember(allVodSources, state.vodSourceHealth) {
         allVodSources.count { src -> src.origin != "server" && src.origin != "default" && state.vodSourceHealth[src.key]?.ok == false }
     }
@@ -176,6 +188,19 @@ internal fun SettingsSectionContent(
             confirmText = "确认删除",
             onConfirm = { vm.removeFailedVodSources() },
             onDismiss = { showRemoveFailedConfirm = false },
+        )
+    }
+
+    pendingRemoveGroup?.let { (groupLabel, groupSources) ->
+        GlassConfirmDialog(
+            title = "删除「$groupLabel」点播源",
+            message = "确定一次性删除「$groupLabel」分组下的全部 ${groupSources.size} 个 TVBox 点播源吗？",
+            confirmText = "确认删除",
+            onConfirm = {
+                vm.removeVodSourceGroup(groupSources, groupLabel)
+                vodStatusFilter = "all"
+            },
+            onDismiss = { pendingRemoveGroup = null },
         )
     }
 
@@ -363,23 +388,48 @@ internal fun SettingsSectionContent(
             SettingsSection.VOD -> {
                 val enabledCount = allVodSources.count { !disabledVodKeys.contains(it.key) }
                 val builtinCount = allVodSources.count { it.origin == "default" || SettingsStore.isBuiltinVodUrl(it.url) }
+                val tvboxSources = allVodSources.filter { it.isSpider }
+                val tvboxGroups = LinkedHashMap<String, MutableList<SourceConfig>>().apply {
+                    tvboxSources.forEach { src ->
+                        getOrPut(src.resolvedTvBoxGroup()) { mutableListOf() }.add(src)
+                    }
+                }.entries.map { it.key to it.value.toList() }
                 val disabledCount = allVodSources.size - enabledCount
                 val failedTotal = allVodSources.count { state.vodSourceHealth[it.key]?.ok == false }
+
+                // 当前选中的 TVBox 分组（若已被删空则自动回退到全部）
+                val activeTvBoxGroup: Pair<String, List<SourceConfig>>? = when {
+                    vodStatusFilter == "tvbox" && tvboxSources.isNotEmpty() -> "TVBox 全部" to tvboxSources
+                    vodStatusFilter.startsWith("tvbox_group:") -> {
+                        val gName = vodStatusFilter.removePrefix("tvbox_group:")
+                        tvboxGroups.find { it.first == gName }
+                    }
+                    else -> null
+                }
+                val effectiveFilter = if (
+                    (vodStatusFilter == "tvbox" && tvboxSources.isEmpty()) ||
+                    (vodStatusFilter.startsWith("tvbox_group:") && activeTvBoxGroup == null)
+                ) "all" else vodStatusFilter
+
                 val trimmedQuery = vodFilterQuery.trim()
                 val filteredVodSources = allVodSources.filter { src ->
                     val enabled = !disabledVodKeys.contains(src.key)
                     val isBuiltin = src.origin == "default" || SettingsStore.isBuiltinVodUrl(src.url)
                     val isFailed = state.vodSourceHealth[src.key]?.ok == false
-                    val statusOk = when (vodStatusFilter) {
-                        "builtin" -> isBuiltin
-                        "enabled" -> enabled
-                        "disabled" -> !enabled
-                        "failed" -> isFailed
+                    val statusOk = when {
+                        effectiveFilter == "builtin" -> isBuiltin
+                        effectiveFilter == "tvbox" -> src.isSpider
+                        effectiveFilter.startsWith("tvbox_group:") ->
+                            src.isSpider && src.resolvedTvBoxGroup() == effectiveFilter.removePrefix("tvbox_group:")
+                        effectiveFilter == "enabled" -> enabled
+                        effectiveFilter == "disabled" -> !enabled
+                        effectiveFilter == "failed" -> isFailed
                         else -> true
                     }
                     val queryOk = trimmedQuery.isEmpty() ||
                         src.name.contains(trimmedQuery, ignoreCase = true) ||
-                        src.url.contains(trimmedQuery, ignoreCase = true)
+                        src.url.contains(trimmedQuery, ignoreCase = true) ||
+                        (src.isSpider && src.resolvedTvBoxGroup().contains(trimmedQuery, ignoreCase = true))
                     statusOk && queryOk
                 }
 
@@ -434,12 +484,11 @@ internal fun SettingsSectionContent(
                             }
                         }
 
-                        // 第二行（紧贴顶栏下方）：左测活/停用摘要 + 右对齐「全部启用 / 清理失效」批量按钮
+                        // 第二行（紧贴顶栏下方）：测活/停用摘要与批量操作按钮（摘要文本独立占行不截断）
                         if (state.vodSourceProbeProgress.isNotBlank() || disabledCount > 0 || failedRemovableCount > 0) {
-                            Row(
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
                                     text = state.vodSourceProbeProgress.ifBlank { "已停用 $disabledCount 个源" },
@@ -447,9 +496,8 @@ internal fun SettingsSectionContent(
                                     fontSize = 11.5.sp,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
                                 )
-                                if (!state.vodSourceProbing) {
+                                if (!state.vodSourceProbing && (disabledCount > 0 || failedRemovableCount > 0)) {
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -457,7 +505,7 @@ internal fun SettingsSectionContent(
                                         if (disabledCount > 0) {
                                             LiquidButton(
                                                 compact = true,
-                                                height = 30.dp,
+                                                height = 28.dp,
                                                 horizontalPadding = 10.dp,
                                                 onClick = { vm.enableAllVodSources() },
                                             ) {
@@ -468,7 +516,7 @@ internal fun SettingsSectionContent(
                                             LiquidButton(
                                                 danger = true,
                                                 compact = true,
-                                                height = 30.dp,
+                                                height = 28.dp,
                                                 horizontalPadding = 10.dp,
                                                 onClick = { showRemoveFailedConfirm = true },
                                             ) {
@@ -508,7 +556,7 @@ internal fun SettingsSectionContent(
                             )
                         }
 
-                        // 第四行（紧贴列表上方）：状态/来源筛选胶囊（全部 / 内置 / 已启用 / 已停用 / 失效）
+                        // 第四行（紧贴列表上方）：状态/来源筛选胶囊（全部 / 内置 / TVBox / 各TVBox分组 / 已启用 / 已停用 / 失效）
                         if (allVodSources.isNotEmpty()) {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
@@ -517,7 +565,7 @@ internal fun SettingsSectionContent(
                                 item(key = "vf_all") {
                                     GlassPillTab(
                                         label = "全部 (${allVodSources.size})",
-                                        selected = vodStatusFilter == "all",
+                                        selected = effectiveFilter == "all",
                                         onClick = { vodStatusFilter = "all" },
                                     )
                                 }
@@ -525,15 +573,34 @@ internal fun SettingsSectionContent(
                                     item(key = "vf_builtin") {
                                         GlassPillTab(
                                             label = "内置 ($builtinCount)",
-                                            selected = vodStatusFilter == "builtin",
+                                            selected = effectiveFilter == "builtin",
                                             onClick = { vodStatusFilter = "builtin" },
                                         )
+                                    }
+                                }
+                                if (tvboxSources.isNotEmpty()) {
+                                    item(key = "vf_tvbox") {
+                                        GlassPillTab(
+                                            label = "TVBox (${tvboxSources.size})",
+                                            selected = effectiveFilter == "tvbox",
+                                            onClick = { vodStatusFilter = "tvbox" },
+                                        )
+                                    }
+                                    tvboxGroups.forEach { (gName, gList) ->
+                                        val filterKey = "tvbox_group:$gName"
+                                        item(key = "vf_tb_$gName") {
+                                            GlassPillTab(
+                                                label = "$gName (${gList.size})",
+                                                selected = effectiveFilter == filterKey,
+                                                onClick = { vodStatusFilter = filterKey },
+                                            )
+                                        }
                                     }
                                 }
                                 item(key = "vf_en") {
                                     GlassPillTab(
                                         label = "已启用 ($enabledCount)",
-                                        selected = vodStatusFilter == "enabled",
+                                        selected = effectiveFilter == "enabled",
                                         onClick = { vodStatusFilter = "enabled" },
                                     )
                                 }
@@ -541,7 +608,7 @@ internal fun SettingsSectionContent(
                                     item(key = "vf_dis") {
                                         GlassPillTab(
                                             label = "已停用 ($disabledCount)",
-                                            selected = vodStatusFilter == "disabled",
+                                            selected = effectiveFilter == "disabled",
                                             onClick = { vodStatusFilter = "disabled" },
                                         )
                                     }
@@ -550,9 +617,113 @@ internal fun SettingsSectionContent(
                                     item(key = "vf_fail") {
                                         GlassPillTab(
                                             label = "失效 ($failedTotal)",
-                                            selected = vodStatusFilter == "failed",
+                                            selected = effectiveFilter == "failed",
                                             onClick = { vodStatusFilter = "failed" },
                                         )
+                                    }
+                                }
+                            }
+                        }
+
+                        // 选中 TVBox 或任意 TVBox 分组（如肥猫 / 饭太硬）时，展示紧凑双行分组统一管理条（文案绝不被挤压）
+                        if (activeTvBoxGroup != null) {
+                            val (gLabel, gSources) = activeTvBoxGroup
+                            val gEnabled = gSources.count { !disabledVodKeys.contains(it.key) }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(p.warning.copy(alpha = 0.10f))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = "$gLabel · 已启用 $gEnabled / ${gSources.size}",
+                                        color = p.textPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "TVBox 分组",
+                                        color = p.warning,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                LazyRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (gEnabled < gSources.size) {
+                                        item(key = "tvb_en_all") {
+                                            LiquidButton(
+                                                compact = true,
+                                                height = 28.dp,
+                                                horizontalPadding = 10.dp,
+                                                onClick = { vm.setVodSourceGroupEnabled(gSources, true, gLabel) },
+                                            ) {
+                                                Text("全启用", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                            }
+                                        }
+                                    }
+                                    if (gEnabled > 0) {
+                                        item(key = "tvb_dis_all") {
+                                            LiquidButton(
+                                                compact = true,
+                                                height = 28.dp,
+                                                horizontalPadding = 10.dp,
+                                                onClick = { vm.setVodSourceGroupEnabled(gSources, false, gLabel) },
+                                            ) {
+                                                Text("全停用", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                            }
+                                        }
+                                    }
+                                    if (!state.vodSourceProbing) {
+                                        item(key = "tvb_probe_grp") {
+                                            LiquidButton(
+                                                compact = true,
+                                                height = 28.dp,
+                                                horizontalPadding = 10.dp,
+                                                onClick = {
+                                                    vm.toggleVodSourceHealthProbe(
+                                                        autoDisableFailed = true,
+                                                        targetSources = gSources,
+                                                        groupLabel = gLabel,
+                                                    )
+                                                },
+                                            ) {
+                                                Text("测活本组", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                            }
+                                        }
+                                    }
+                                    item(key = "tvb_clear_ck") {
+                                        LiquidButton(
+                                            compact = true,
+                                            height = 28.dp,
+                                            horizontalPadding = 10.dp,
+                                            onClick = { showClearCookiesConfirm = true },
+                                        ) {
+                                            Text("清Cookie", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                    item(key = "tvb_del_grp") {
+                                        LiquidButton(
+                                            danger = true,
+                                            compact = true,
+                                            height = 28.dp,
+                                            horizontalPadding = 10.dp,
+                                            onClick = { pendingRemoveGroup = gLabel to gSources },
+                                        ) {
+                                            Text("删除组", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                        }
                                     }
                                 }
                             }
@@ -569,7 +740,7 @@ internal fun SettingsSectionContent(
                         Text("没有符合筛选条件的点播源。", color = p.textMuted, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
                     }
                 } else {
-                    val canStepReorder = vodStatusFilter == "all" && vodFilterQuery.isBlank() && allVodSources.size > 1
+                    val canStepReorder = effectiveFilter == "all" && vodFilterQuery.isBlank() && allVodSources.size > 1
                     val globalIndexByKey = allVodSources.withIndex().associate { it.value.key to it.index }
                     items(
                         filteredVodSources,
@@ -656,15 +827,28 @@ internal fun SettingsSectionContent(
                             },
                         )
                         HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
-                        LiquidButton(
-                            danger = true,
-                            compact = true,
-                            height = 40.dp,
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = { showClearHistoryConfirm = true },
-                        ) {
-                            Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text("清空本地观看历史", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("网盘授权与本地数据", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text("清理夸克 / UC / 百度 / 阿里等 TVBox 网盘爬虫保存的 Cookie，方便切换账号或解决授权过期。", color = p.textMuted, fontSize = 11.5.sp)
+                            LiquidButton(
+                                compact = true,
+                                height = 40.dp,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { showClearCookiesConfirm = true },
+                            ) {
+                                Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text("清理网盘 Cookie / 授权", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                            }
+                            LiquidButton(
+                                danger = true,
+                                compact = true,
+                                height = 40.dp,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { showClearHistoryConfirm = true },
+                            ) {
+                                Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text("清空本地观看历史", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
@@ -815,6 +999,34 @@ private fun VodSourceManageRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (isBuiltin) {
+                        Text(
+                            text = "内置",
+                            color = p.accent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(p.accent.copy(alpha = 0.15f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    } else if (source.isSpider) {
+                        val tvbGroup = source.resolvedTvBoxGroup()
+                        Text(
+                            text = tvbGroup,
+                            color = p.warning,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(p.warning.copy(alpha = 0.16f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
                     if (source.isAdult && !editable) {
                         Text(
                             text = "18+",
@@ -830,8 +1042,14 @@ private fun VodSourceManageRow(
                         )
                     }
                 }
+                val subtitleText = if (source.isSpider) {
+                    val apiLabel = source.spiderApi ?: source.url.removePrefix("tvbox://")
+                    "TVBox · $apiLabel"
+                } else {
+                    "$originText · ${source.url}"
+                }
                 Text(
-                    text = "$originText · ${source.url}",
+                    text = subtitleText,
                     color = p.textMuted,
                     fontSize = 11.sp,
                     maxLines = 1,
@@ -876,7 +1094,7 @@ private fun VodSourceManageRow(
             }
         }
 
-        // 第二行：左侧测活状态 + 内置标识，右侧「单源测活 / 常规·18+ / 编辑 / 删除」操作条
+        // 第二行：左侧专注展示完整测活状态/耗时，右侧「单源测活 / 常规·18+ / 编辑 / 删除」操作条
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -889,20 +1107,6 @@ private fun VodSourceManageRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (isBuiltin) {
-                    Text(
-                        text = "内置",
-                        color = p.accent,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(p.accent.copy(alpha = 0.15f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
                 when {
                     isProbing -> {
                         Row(
@@ -970,8 +1174,10 @@ private fun VodSourceManageRow(
                         active = source.isAdult,
                         onClick = onToggleAdult,
                     )
-                    GlassIconButton(size = 30.dp, subtle = true, onClick = onEdit) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = p.textSecondary, modifier = Modifier.size(14.dp))
+                    if (!source.isSpider) {
+                        GlassIconButton(size = 30.dp, subtle = true, onClick = onEdit) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = p.textSecondary, modifier = Modifier.size(14.dp))
+                        }
                     }
                     GlassIconButton(size = 30.dp, subtle = true, onClick = onDelete) {
                         Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = p.danger, modifier = Modifier.size(14.dp))
@@ -1079,6 +1285,7 @@ private fun CompactTagToggle(
 
 private fun originLabel(origin: String): String = when (origin) {
     "subscription" -> "订阅"
+    "tvbox" -> "TVBox"
     "default" -> "内置"
     else -> "本地"
 }

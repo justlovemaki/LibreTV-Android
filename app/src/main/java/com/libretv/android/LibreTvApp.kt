@@ -10,6 +10,7 @@ import com.libretv.android.data.remote.LibreTvApiClient
 import com.libretv.android.domain.ConfigSyncManager
 import com.libretv.android.domain.VodSpeedTester
 import com.libretv.android.download.VideoDownloadManager
+import com.libretv.android.tvbox.TvBoxSpiderManager
 
 class LibreTvApp : Application(), ImageLoaderFactory {
 
@@ -31,9 +32,22 @@ class LibreTvApp : Application(), ImageLoaderFactory {
     lateinit var downloadManager: VideoDownloadManager
         private set
 
+    lateinit var tvBoxSpiderManager: TvBoxSpiderManager
+        private set
+
+    /** 主窗口当前是否持有焦点（当 TVBox 爬虫弹出网盘扫码二维码 Dialog 或用户切去夸克/阿里 App 扫码时为 false） */
+    @Volatile
+    var isMainWindowFocused: Boolean = true
+
     override fun onCreate() {
         super.onCreate()
         apiClient = LibreTvApiClient()
+        tvBoxSpiderManager = TvBoxSpiderManager(
+            context = this,
+            baseHttpClient = apiClient.okHttpClient,
+            isMainWindowFocused = { isMainWindowFocused },
+        )
+        apiClient.tvBoxSpiderManager = tvBoxSpiderManager
         settingsStore = SettingsStore(this)
         configSyncManager = ConfigSyncManager(settingsStore)
         vodSpeedTester = VodSpeedTester(apiClient)

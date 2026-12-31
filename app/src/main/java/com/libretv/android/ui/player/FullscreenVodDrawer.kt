@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,8 +52,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.libretv.android.data.model.EpisodeItem
+import com.libretv.android.data.model.PlayRouteGroup
 import com.libretv.android.data.model.SearchResultItem
 import com.libretv.android.data.model.VodSourceSpeedOutcome
+import com.libretv.android.domain.EpisodeLabelFormatter
+import com.libretv.android.ui.theme.EpisodeTileButton
 import com.libretv.android.ui.theme.GlassPillTab
 import com.libretv.android.ui.theme.GlassSegmentedControl
 import com.libretv.android.ui.theme.LiquidGlassBox
@@ -69,6 +74,9 @@ fun FullscreenVodDrawer(
     episodes: List<EpisodeItem>,
     currentEpisodeIndex: Int,
     onSelectEpisode: (Int) -> Unit,
+    playRoutes: List<PlayRouteGroup> = emptyList(),
+    selectedRouteIndex: Int = 0,
+    onSelectRoute: ((Int) -> Unit)? = null,
     variants: List<SearchResultItem>,
     currentVariantKey: String?,
     speedOutcomes: Map<String, VodSourceSpeedOutcome>,
@@ -241,8 +249,38 @@ fun FullscreenVodDrawer(
                                 }
                             }
                         } else {
-                            if (totalPages > 1) {
+                            if (playRoutes.size > 1 && onSelectRoute != null) {
+                                val routeRowState = rememberLazyListState()
+                                LaunchedEffect(visible, selectedRouteIndex, playRoutes.size) {
+                                    if (visible && selectedRouteIndex in playRoutes.indices) {
+                                        routeRowState.animateScrollToItem(selectedRouteIndex)
+                                    }
+                                }
                                 LazyRow(
+                                    state = routeRowState,
+                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    itemsIndexed(playRoutes, key = { idx, r -> "osd_rt_${idx}_${r.flag}" }) { idx, route ->
+                                        val label = route.flag.ifBlank { "线路${idx + 1}" }
+                                        GlassPillTab(
+                                            label = "$label(${route.episodes.size})",
+                                            selected = idx == selectedRouteIndex,
+                                            compact = true,
+                                            onClick = { onSelectRoute(idx) },
+                                        )
+                                    }
+                                }
+                            }
+                            if (totalPages > 1) {
+                                val pageRowState = rememberLazyListState()
+                                LaunchedEffect(visible, selectedPage) {
+                                    if (visible && selectedPage in 0 until totalPages) {
+                                        pageRowState.animateScrollToItem(selectedPage)
+                                    }
+                                }
+                                LazyRow(
+                                    state = pageRowState,
                                     contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
@@ -252,10 +290,35 @@ fun FullscreenVodDrawer(
                                         GlassPillTab(
                                             label = "$start-$end",
                                             selected = selectedPage == pageIdx,
+                                            compact = true,
                                             onClick = { selectedPage = pageIdx },
                                         )
                                     }
                                 }
+                            }
+
+                            val shortLabels = remember(episodes) {
+                                EpisodeLabelFormatter.formatLabels(episodes)
+                            }
+                            val curRawName = episodes.getOrNull(currentEpisodeIndex)?.name?.trim().orEmpty()
+                            val curShort = shortLabels.getOrNull(currentEpisodeIndex).orEmpty()
+                            if (curRawName.isNotBlank() && curRawName != curShort && curRawName.length > 10) {
+                                Text(
+                                    text = "$curShort · $curRawName",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Clip,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp)
+                                        .basicMarquee(
+                                            iterations = Int.MAX_VALUE,
+                                            initialDelayMillis = 800,
+                                            repeatDelayMillis = 1400,
+                                            velocity = 34.dp,
+                                        ),
+                                )
                             }
 
                             val startIdx = (selectedPage * OSD_EPISODE_PAGE_SIZE).coerceAtMost(episodes.size)
@@ -274,27 +337,19 @@ fun FullscreenVodDrawer(
                                 itemsIndexed(pageSlice, key = { _, pair -> "vod_osd_ep_${pair.first}" }) { slicePos, (origIdx, ep) ->
                                     val isCurrent = origIdx == currentEpisodeIndex
                                     val shouldAnchor = isCurrent || (currentEpisodeIndex !in startIdx until endIdx && slicePos == 0)
-                                    LiquidGlassBox(
-                                        modifier = if (shouldAnchor) Modifier.focusRequester(currentFocusRequester) else Modifier,
-                                        shape = RoundedCornerShape(10.dp),
+                                    val shortText = shortLabels.getOrElse(origIdx) { ep.name ?: "第${origIdx + 1}集" }
+                                    EpisodeTileButton(
+                                        label = shortText,
                                         selected = isCurrent,
+                                        darkSurface = true,
                                         onClick = {
                                             onSelectEpisode(origIdx)
                                             onDismiss()
                                         },
-                                        focusScale = 1.05f,
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                                    ) {
-                                        Text(
-                                            text = ep.name ?: "第${origIdx + 1}集",
-                                            color = Color.White,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.align(Alignment.Center),
-                                        )
-                                    }
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(if (shouldAnchor) Modifier.focusRequester(currentFocusRequester) else Modifier),
+                                    )
                                 }
                             }
                         }

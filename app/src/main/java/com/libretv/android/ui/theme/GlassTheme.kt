@@ -8,6 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -39,6 +40,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -407,6 +409,109 @@ fun LiquidGlassBox(
     Box(modifier = finalMod.padding(contentPadding), content = content)
 }
 
+/**
+ * 选集专用高对比度玻璃按钮（手机/平板/TV 通用）：
+ * - 未选中：通透磨砂玻璃；
+ * - 已选中：主题高亮底色 + 播放小图标 + 加粗高对比度文字 + 溢出跑马灯，一眼辨识当前集；
+ * - TV 遥控器聚焦：外发光高亮焦点框 + 轻微放大。
+ */
+@Composable
+fun EpisodeTileButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    darkSurface: Boolean = false,
+) {
+    val p = LocalGlassPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.05f else 1f,
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = 460f),
+        label = "epTileScale",
+    )
+    val selectedAndFocused = selected && isFocused
+    val shape = RoundedCornerShape(if (compact) 8.dp else 10.dp)
+    val bg by animateColorAsState(
+        targetValue = when {
+            selectedAndFocused -> p.selectedFocusSurface
+            selected -> p.accent
+            darkSurface -> Color(0x1EFFFFFF)
+            else -> p.glassSurface
+        },
+        label = "epTileBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = when {
+            selectedAndFocused -> p.selectedFocusOnSurface
+            selected -> p.onAccent
+            darkSurface -> Color.White
+            else -> p.textPrimary
+        },
+        label = "epTileFg",
+    )
+    val shadowColor = when {
+        selectedAndFocused -> p.selectedFocusRing.copy(alpha = 0.50f)
+        isFocused -> p.focusRing.copy(alpha = 0.45f)
+        selected -> p.accent.copy(alpha = 0.45f)
+        else -> if (p.isDark || darkSurface) Color(0x55000000) else Color(0x1A0F172A)
+    }
+    val focusBorderColor = if (selectedAndFocused) p.selectedFocusRing else p.focusRing
+
+    Row(
+        modifier = modifier
+            .scale(scale)
+            .glassOuterShadow(
+                shape = shape,
+                blurRadius = if (selected || isFocused) 7.dp else 4.dp,
+                offsetY = if (selected || isFocused) 0.dp else 2.dp,
+                color = shadowColor,
+            )
+            .clip(shape)
+            .background(bg)
+            .then(
+                if (isFocused) Modifier.border(BorderStroke(if (selectedAndFocused) 2.dp else 1.8.dp, focusBorderColor), shape)
+                else Modifier
+            )
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .padding(
+                horizontal = if (compact) 5.dp else 6.dp,
+                vertical = if (compact) 6.dp else 9.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+    ) {
+        if (selected) {
+            Icon(
+                Icons.Rounded.PlayArrow,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(if (compact) 12.dp else 13.dp),
+            )
+        }
+        Text(
+            text = label,
+            color = fg,
+            fontSize = if (compact) 11.5.sp else 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = if (selected) TextOverflow.Clip else TextOverflow.Ellipsis,
+            modifier = if (selected) {
+                Modifier.basicMarquee(
+                    iterations = Int.MAX_VALUE,
+                    initialDelayMillis = 600,
+                    repeatDelayMillis = 1200,
+                    velocity = 36.dp,
+                )
+            } else {
+                Modifier
+            },
+        )
+    }
+}
+
 /** 轻量胶囊筛选标签（无边框，纯外缘柔和阴影） */
 @Composable
 fun GlassPillTab(
@@ -414,6 +519,7 @@ fun GlassPillTab(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
 ) {
     val p = LocalGlassPalette.current
@@ -457,7 +563,7 @@ fun GlassPillTab(
     Row(
         modifier = modifier
             .scale(scale)
-            .height(34.dp)
+            .height(if (compact) 26.dp else 34.dp)
             .glassOuterShadow(
                 shape = shape,
                 blurRadius = blurRadius,
@@ -471,9 +577,9 @@ fun GlassPillTab(
                 else Modifier
             )
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = if (compact) 10.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp),
     ) {
         if (leading != null) {
             CompositionLocalProvider(LocalContentColor provides fg) { leading() }
@@ -481,7 +587,7 @@ fun GlassPillTab(
         Text(
             text = label,
             color = fg,
-            fontSize = 13.sp,
+            fontSize = if (compact) 11.5.sp else 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
@@ -498,13 +604,15 @@ fun GlassSegmentedControl(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
     fillWidth: Boolean = false,
+    height: Dp = 36.dp,
 ) {
     val p = LocalGlassPalette.current
+    val isCompact = height < 34.dp
     LiquidGlassBox(
-        modifier = modifier.height(36.dp),
+        modifier = modifier.height(height),
         shape = RoundedCornerShape(999.dp),
         subtle = true,
-        contentPadding = PaddingValues(3.dp),
+        contentPadding = PaddingValues(if (isCompact) 2.dp else 3.dp),
     ) {
         Row(
             modifier = if (fillWidth) Modifier.fillMaxSize() else Modifier.fillMaxHeight(),

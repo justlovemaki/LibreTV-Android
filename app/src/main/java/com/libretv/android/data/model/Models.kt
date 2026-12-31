@@ -30,8 +30,34 @@ data class SourceConfig(
     val url: String = "",
     val detail: String? = null,
     val isAdult: Boolean = false,
-    val origin: String = "custom", // "server" | "subscription" | "custom"
-)
+    val origin: String = "custom", // "server" | "subscription" | "default" | "tvbox" | "custom"
+    val type: Int = 1,             // 1 = Apple CMS V10 HTTP, 3 = TVBox CatVod JAR 爬虫
+    val spider: String? = null,    // TVBox spider.jar URL（可含 ;md5;xxx）
+    val spiderApi: String? = null, // TVBox 爬虫类名（如 csp_Czzy）
+    val ext: String? = null,       // TVBox 站点 ext 参数（纯文本或 JSON）
+    val groupName: String? = null, // TVBox 所属订阅分组名（如「肥猫」「饭太硬」「王二小」）
+) {
+    val isSpider: Boolean get() = type == 3 && !spider.isNullOrBlank()
+
+    /** 兼容已有未记录 groupName 的历史 TVBox 源，按 spider 特征自动归组 */
+    fun resolvedTvBoxGroup(): String {
+        val explicit = groupName?.trim()?.takeIf { it.isNotEmpty() }
+        if (explicit != null) return explicit
+        val sp = spider.orEmpty().lowercase()
+        return when {
+            sp.contains("meitudata") || sp.contains("fty") || sp.contains("sss604efuw") -> "饭太硬"
+            sp.contains("gelonghui") || sp.contains("feimao") -> "肥猫"
+            sp.contains("moji.com") || sp.contains("wex") || sp.contains("wangerxiao") -> "王二小"
+            sp.contains("lanzou") || sp.contains("qaiu") || sp.contains("hezimi") -> "盒子迷"
+            else -> {
+                val host = runCatching {
+                    java.net.URI(sp.substringBefore(';')).host?.removePrefix("www.")
+                }.getOrNull()
+                host?.takeIf { it.isNotBlank() }?.take(14) ?: "TVBox"
+            }
+        }
+    }
+}
 
 @Serializable
 data class LiveSourceConfig(
@@ -202,9 +228,23 @@ data class VideoInfo(
 )
 
 @Serializable
+data class PlayRouteTarget(
+    val flag: String = "",
+    val url: String = "",
+)
+
+@Serializable
 data class EpisodeItem(
     val url: String = "",
     val name: String? = null,
+    val flag: String? = null,      // TVBox 主播放线路名（供 playerContent(flag, id) 使用）
+    val altTargets: List<PlayRouteTarget> = emptyList(), // 同一集在其它线路下的备用 (flag, id)
+)
+
+@Serializable
+data class PlayRouteGroup(
+    val flag: String = "",
+    val episodes: List<EpisodeItem> = emptyList(),
 )
 
 @Serializable
@@ -212,11 +252,29 @@ data class VideoDetail(
     val episodes: List<String> = emptyList(),
     val episodeItems: List<EpisodeItem>? = null,
     val videoInfo: VideoInfo = VideoInfo(),
+    val routes: List<PlayRouteGroup> = emptyList(),
+    val selectedRouteIndex: Int = 0,
 ) {
     fun normalizedEpisodes(): List<EpisodeItem> {
+        val routeEps = routes.getOrNull(selectedRouteIndex)?.episodes
+        if (!routeEps.isNullOrEmpty()) {
+            return routeEps.mapIndexed { idx, ep ->
+                EpisodeItem(
+                    url = ep.url,
+                    name = ep.name?.takeIf { it.isNotBlank() } ?: "第${idx + 1}集",
+                    flag = ep.flag ?: routes.getOrNull(selectedRouteIndex)?.flag,
+                    altTargets = ep.altTargets,
+                )
+            }
+        }
         if (!episodeItems.isNullOrEmpty()) {
             return episodeItems.mapIndexed { idx, ep ->
-                EpisodeItem(url = ep.url, name = ep.name?.takeIf { it.isNotBlank() } ?: "第${idx + 1}集")
+                EpisodeItem(
+                    url = ep.url,
+                    name = ep.name?.takeIf { it.isNotBlank() } ?: "第${idx + 1}集",
+                    flag = ep.flag,
+                    altTargets = ep.altTargets,
+                )
             }
         }
         return episodes.mapIndexed { idx, url ->
@@ -303,6 +361,7 @@ data class WatchHistoryItem(
     val cover: String? = null,
     val episodeIndex: Int = 0,
     val episodeName: String = "",
+    val routeFlag: String? = null,
     val positionMs: Long = 0L,
     val updatedAt: Long = System.currentTimeMillis(),
 )

@@ -15,10 +15,10 @@ android {
         targetSdk = 35
         versionCode = (findProperty("versionCode") as String?)?.toIntOrNull()
             ?: System.getenv("APP_VERSION_CODE")?.toIntOrNull()
-            ?: 1
+            ?: 2
         versionName = (findProperty("versionName") as String?)?.takeIf { it.isNotBlank() }
             ?: System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
-            ?: "1.0.0"
+            ?: "1.1.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -108,6 +108,7 @@ dependencies {
 
     // Networking, JSON, Image Loading, Persistence, QR Code
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.code.gson:gson:2.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.coil-kt:coil-compose:2.7.0")

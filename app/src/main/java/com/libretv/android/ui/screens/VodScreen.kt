@@ -1,6 +1,7 @@
 package com.libretv.android.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,9 +77,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.libretv.android.data.model.DownloadStatus
+import com.libretv.android.data.model.PlayRouteGroup
 import com.libretv.android.data.model.SearchResultItem
 import com.libretv.android.data.model.SourceConfig
 import com.libretv.android.data.model.VodSourceSpeedOutcome
+import com.libretv.android.domain.EpisodeLabelFormatter
 import com.libretv.android.domain.VodAggregator
 import com.libretv.android.ui.AdaptiveMetrics
 import com.libretv.android.ui.player.GlassVideoPlayer
@@ -86,6 +89,7 @@ import com.libretv.android.ui.screens.settings.BatchDownloadDialog
 import com.libretv.android.ui.screens.vod.SearchResultSuggestionStrip
 import com.libretv.android.ui.screens.vod.TvBoxSearchHub
 import com.libretv.android.ui.theme.CinemaPosterCard
+import com.libretv.android.ui.theme.EpisodeTileButton
 import com.libretv.android.ui.theme.GlassIconButton
 import com.libretv.android.ui.theme.GlassModalDialog
 import com.libretv.android.ui.theme.GlassPillTab
@@ -546,20 +550,32 @@ private fun VodDetailScreen(
     val vodFavorites by vm.vodFavorites.collectAsState()
     val vodSkipIntros by vm.vodSkipIntros.collectAsState()
     val vodSkipOutros by vm.vodSkipOutros.collectAsState()
+    val danmakuItems by vm.danmakuItems.collectAsState()
     val p = LocalGlassPalette.current
     val item = state.selectedVodItem ?: return
     val detail = state.currentVodDetail
+    val playRoutes = detail?.routes.orEmpty()
+    val selectedRouteIndex = detail?.selectedRouteIndex ?: 0
     val episodes = detail?.normalizedEpisodes().orEmpty()
+    val filmTitle = detail?.videoInfo?.title?.takeIf { it.isNotBlank() } ?: item.name
+    val episodeShortLabels = remember(episodes, filmTitle) {
+        EpisodeLabelFormatter.formatLabels(episodes, filmTitle)
+    }
+    val currentEpRawName = episodes.getOrNull(state.currentEpisodeIndex)?.name?.trim().orEmpty()
+    val currentEpShortName = episodeShortLabels.getOrNull(state.currentEpisodeIndex).orEmpty()
+    val showFullEpBanner = currentEpRawName.isNotBlank() &&
+        currentEpRawName != currentEpShortName &&
+        currentEpRawName.length > 10
     val orderedEpisodes = remember(episodes, state.episodeDescending) {
         val indexed = episodes.mapIndexed { idx, ep -> idx to ep }
         if (state.episodeDescending) indexed.reversed() else indexed
     }
     val totalEpRanges = ((orderedEpisodes.size + EPISODE_RANGE_SIZE - 1) / EPISODE_RANGE_SIZE).coerceAtLeast(1)
-    var selectedEpRange by remember(item.vodId, state.episodeDescending, totalEpRanges) {
+    var selectedEpRange by remember(item.vodId, selectedRouteIndex, state.episodeDescending, totalEpRanges) {
         val posInOrdered = orderedEpisodes.indexOfFirst { it.first == state.currentEpisodeIndex }.coerceAtLeast(0)
         mutableIntStateOf((posInOrdered / EPISODE_RANGE_SIZE).coerceIn(0, totalEpRanges - 1))
     }
-    LaunchedEffect(state.currentEpisodeIndex, state.episodeDescending) {
+    LaunchedEffect(state.currentEpisodeIndex, state.episodeDescending, selectedRouteIndex) {
         val posInOrdered = orderedEpisodes.indexOfFirst { it.first == state.currentEpisodeIndex }
         if (posInOrdered >= 0) {
             selectedEpRange = (posInOrdered / EPISODE_RANGE_SIZE).coerceIn(0, totalEpRanges - 1)
@@ -574,7 +590,6 @@ private fun VodDetailScreen(
         }
     }
 
-    val filmTitle = detail?.videoInfo?.title?.takeIf { it.isNotBlank() } ?: item.name
     val isFavorited = remember(vodFavorites, filmTitle) {
         val norm = VodAggregator.normalizeTitle(filmTitle)
         vodFavorites.any { VodAggregator.normalizeTitle(it.title) == norm }
@@ -616,7 +631,8 @@ private fun VodDetailScreen(
     }
 
     if (metrics.isLandscapeOrWide) {
-        // 横屏 / 平板 / TV 专属详情页：左 62% 极简一键全屏预览窗 + 底部常驻 TV 快捷栏 + 右 38% 选集/片源/简介侧栏
+        // 横屏 / 平板 / TV 专属详情页：左视频预览窗 + 底部快捷栏 + 右选集/片源/简介侧栏
+        val compactLandscape = metrics.isCompactHeight && !metrics.isTv
         var sideTab by remember { mutableStateOf("episodes") }
         val hasMultiSources = state.vodSourceVariants.size > 1
         val playerStageFocusRequester = remember { FocusRequester() }
@@ -632,20 +648,23 @@ private fun VodDetailScreen(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = if (metrics.isTv) 18.dp else 10.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(
+                    horizontal = if (metrics.isTv) 18.dp else if (compactLandscape) 8.dp else 10.dp,
+                    vertical = if (compactLandscape) 6.dp else 10.dp,
+                ),
+            horizontalArrangement = Arrangement.spacedBy(if (compactLandscape) 8.dp else 12.dp),
         ) {
             Column(
                 modifier = Modifier
-                    .weight(1.62f)
+                    .weight(if (compactLandscape) 1.48f else 1.62f)
                     .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 5.dp else 8.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(if (compactLandscape) 14.dp else 18.dp))
                         .background(Color.Black),
                 ) {
                     if (state.vodDetailLoading) {
@@ -662,47 +681,66 @@ private fun VodDetailScreen(
                             onSelectFastestSource = if (hasMultiSources) ({ vm.selectFastestVodSource() }) else null,
                             inlinePreviewMode = true,
                             previewFocusRequester = playerStageFocusRequester,
+                            danmakuItems = danmakuItems,
+                            danmakuEnabled = state.danmakuEnabled,
+                            danmakuLoading = state.danmakuLoading,
+                            danmakuSourceLabel = state.danmakuSourceLabel,
+                            onToggleDanmaku = { vm.toggleDanmaku() },
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }
 
-                // 播放器正下方常驻 TV 快捷操作条（遥控器 1 步直达全屏 / 播放暂停 / 下一集 / 最速源 / 返回，绝不重叠遮挡视频）
+                // 播放器正下方常驻快捷操作条（手机横屏用紧凑图标释放片名空间；TV/平板保留带文案按钮，均支持遥控器焦点）
+                val barBtnSize = if (compactLandscape) 30.dp else 36.dp
+                val barIconSize = if (compactLandscape) 15.dp else 17.dp
                 LiquidGlassBox(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(if (compactLandscape) 13.dp else 16.dp),
                     subtle = true,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                    contentPadding = PaddingValues(
+                        horizontal = if (compactLandscape) 8.dp else 10.dp,
+                        vertical = if (compactLandscape) 5.dp else 7.dp,
+                    ),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (compactLandscape) 6.dp else 8.dp),
                     ) {
-                        GlassIconButton(size = 36.dp, subtle = true, onClick = { vm.closeVodDetail() }) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = p.textPrimary, modifier = Modifier.size(17.dp))
+                        GlassIconButton(size = barBtnSize, subtle = true, onClick = { vm.closeVodDetail() }) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = p.textPrimary, modifier = Modifier.size(barIconSize))
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = detail?.videoInfo?.title ?: item.name,
                                 color = p.textPrimary,
-                                fontSize = 13.5.sp,
+                                fontSize = if (compactLandscape) 12.5.sp else 13.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            val curEpLabel = episodes.getOrNull(state.currentEpisodeIndex)?.name?.takeIf { it.isNotBlank() }
+                            val curRouteFlag = playRoutes.getOrNull(selectedRouteIndex)?.flag?.takeIf { playRoutes.size > 1 && it.isNotBlank() }
+                            val curEpLabel = currentEpShortName.ifBlank {
+                                episodes.getOrNull(state.currentEpisodeIndex)?.name?.takeIf { it.isNotBlank() }.orEmpty()
+                            }.takeIf { it.isNotBlank() }
                             Text(
-                                text = listOfNotNull(item.sourceName, curEpLabel).joinToString(" · "),
+                                text = listOfNotNull(item.sourceName, curRouteFlag, curEpLabel).joinToString(" · "),
                                 color = p.accent,
-                                fontSize = 11.sp,
+                                fontSize = if (compactLandscape) 10.5.sp else 11.sp,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                overflow = TextOverflow.Clip,
+                                modifier = Modifier.basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    initialDelayMillis = 1200,
+                                    repeatDelayMillis = 1800,
+                                    velocity = 30.dp,
+                                ),
                             )
                         }
                         if (vodPlayback != null) {
                             GlassIconButton(
-                                size = 36.dp,
+                                size = barBtnSize,
                                 subtle = true,
                                 onClick = { vm.playbackEngine.togglePlayPause() },
                             ) {
@@ -710,11 +748,11 @@ private fun VodDetailScreen(
                                     if (engineState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = if (engineState.isPlaying) "暂停" else "播放",
                                     tint = p.textPrimary,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(if (compactLandscape) 16.dp else 18.dp),
                                 )
                             }
                             GlassIconButton(
-                                size = 36.dp,
+                                size = barBtnSize,
                                 selected = isFavorited,
                                 subtle = !isFavorited,
                                 onClick = { vm.toggleCurrentVodFavorite() },
@@ -723,11 +761,11 @@ private fun VodDetailScreen(
                                     if (isFavorited) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                                     contentDescription = if (isFavorited) "取消收藏" else "追剧收藏",
                                     tint = if (isFavorited) Color(0xFFFBBF24) else p.textPrimary,
-                                    modifier = Modifier.size(17.dp),
+                                    modifier = Modifier.size(barIconSize),
                                 )
                             }
                             GlassIconButton(
-                                size = 36.dp,
+                                size = barBtnSize,
                                 selected = castState.connectedDevice != null,
                                 subtle = castState.connectedDevice == null,
                                 onClick = { vm.openCastDialog() },
@@ -736,26 +774,46 @@ private fun VodDetailScreen(
                                     if (castState.connectedDevice != null) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
                                     contentDescription = "多协议投屏",
                                     tint = if (castState.connectedDevice != null) p.accent else p.textPrimary,
-                                    modifier = Modifier.size(17.dp),
+                                    modifier = Modifier.size(barIconSize),
                                 )
                             }
                         }
                         if (hasMultiSources) {
-                            LiquidButton(
-                                compact = true,
-                                onClick = { vm.selectFastestVodSource() },
-                            ) {
-                                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = p.success, modifier = Modifier.size(15.dp))
-                                Text("最速源", fontSize = 12.sp)
+                            if (compactLandscape) {
+                                GlassIconButton(
+                                    size = barBtnSize,
+                                    subtle = true,
+                                    onClick = { vm.selectFastestVodSource() },
+                                ) {
+                                    Icon(Icons.Rounded.Bolt, contentDescription = "最速源", tint = p.success, modifier = Modifier.size(barIconSize))
+                                }
+                            } else {
+                                LiquidButton(
+                                    compact = true,
+                                    onClick = { vm.selectFastestVodSource() },
+                                ) {
+                                    Icon(Icons.Rounded.Bolt, contentDescription = null, tint = p.success, modifier = Modifier.size(15.dp))
+                                    Text("最速源", fontSize = 12.sp)
+                                }
                             }
                         }
                         if (vm.hasAdjacentEpisode(forward = true)) {
-                            LiquidButton(
-                                compact = true,
-                                onClick = { vm.playAdjacentEpisode(forward = true) },
-                            ) {
-                                Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("下一集", fontSize = 12.sp)
+                            if (compactLandscape) {
+                                GlassIconButton(
+                                    size = barBtnSize,
+                                    subtle = true,
+                                    onClick = { vm.playAdjacentEpisode(forward = true) },
+                                ) {
+                                    Icon(Icons.Rounded.SkipNext, contentDescription = "下一集", tint = p.textPrimary, modifier = Modifier.size(barIconSize))
+                                }
+                            } else {
+                                LiquidButton(
+                                    compact = true,
+                                    onClick = { vm.playAdjacentEpisode(forward = true) },
+                                ) {
+                                    Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text("下一集", fontSize = 12.sp)
+                                }
                             }
                         }
                     }
@@ -766,9 +824,9 @@ private fun VodDetailScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(if (compactLandscape) 16.dp else 20.dp),
                 subtle = true,
-                contentPadding = PaddingValues(12.dp),
+                contentPadding = PaddingValues(if (compactLandscape) 8.dp else 12.dp),
             ) {
                 val sideOptions = remember(episodes.size, state.vodSourceVariants.size) {
                     buildList {
@@ -779,13 +837,14 @@ private fun VodDetailScreen(
                 }
                 if (sideTab == "sources" && !hasMultiSources) sideTab = "episodes"
 
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 5.dp else 10.dp)) {
                     GlassSegmentedControl(
                         options = sideOptions,
                         selectedKey = sideTab,
                         onSelect = { sideTab = it },
                         modifier = Modifier.fillMaxWidth(),
                         fillWidth = true,
+                        height = if (compactLandscape) 28.dp else 36.dp,
                     )
 
                     if (state.vodDetailError != null && sideTab == "episodes") {
@@ -805,14 +864,23 @@ private fun VodDetailScreen(
                     } else if (sideTab == "episodes") {
                         Column(
                             modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 4.dp else 8.dp),
                         ) {
+                            if (playRoutes.size > 1) {
+                                PlayRouteSelectorStrip(
+                                    routes = playRoutes,
+                                    selectedIndex = selectedRouteIndex,
+                                    compact = compactLandscape,
+                                    onSelect = vm::switchVodPlayRoute,
+                                )
+                            }
                             if (episodes.isNotEmpty()) {
                                 EpisodeSortAndDirectionBar(
                                     showTitle = false,
                                     episodeCount = episodes.size,
                                     descending = state.episodeDescending,
                                     playOrderReverse = state.playOrderReverse,
+                                    compact = compactLandscape,
                                     onToggleDescending = vm::toggleEpisodeDescending,
                                     onToggleDirection = vm::togglePlayOrderReverse,
                                     onOpenDownload = { showBatchDownload = true },
@@ -823,35 +891,35 @@ private fun VodDetailScreen(
                                         totalRanges = totalEpRanges,
                                         selectedRange = selectedEpRange,
                                         descending = state.episodeDescending,
+                                        compact = compactLandscape,
                                         onSelectRange = { selectedEpRange = it },
+                                    )
+                                }
+                                if (showFullEpBanner) {
+                                    CurrentEpisodeFullNameBanner(
+                                        shortLabel = currentEpShortName,
+                                        fullName = currentEpRawName,
+                                        compact = compactLandscape,
                                     )
                                 }
                             }
                             LazyVerticalGrid(
-                                columns = GridCells.Adaptive(minSize = 72.dp),
+                                columns = GridCells.Adaptive(minSize = if (compactLandscape) 64.dp else 74.dp),
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                                contentPadding = PaddingValues(if (compactLandscape) 2.dp else 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(if (compactLandscape) 5.dp else 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(if (compactLandscape) 5.dp else 7.dp),
                             ) {
-                                itemsIndexed(visibleEpisodes, key = { _, pair -> "lep_${pair.first}" }) { _, (origIdx, ep) ->
-                                    LiquidGlassBox(
-                                        shape = RoundedCornerShape(10.dp),
-                                        selected = origIdx == state.currentEpisodeIndex,
+                                itemsIndexed(visibleEpisodes, key = { _, pair -> "lep_${selectedRouteIndex}_${pair.first}" }) { _, (origIdx, ep) ->
+                                    val isSelected = origIdx == state.currentEpisodeIndex
+                                    val shortText = episodeShortLabels.getOrElse(origIdx) { ep.name ?: "第${origIdx + 1}集" }
+                                    EpisodeTileButton(
+                                        label = shortText,
+                                        selected = isSelected,
+                                        compact = compactLandscape,
                                         onClick = { vm.playVodEpisode(origIdx) },
-                                        focusScale = 1.05f,
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 9.dp),
-                                    ) {
-                                        Text(
-                                            text = ep.name ?: "第${origIdx + 1}集",
-                                            color = p.textPrimary,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (origIdx == state.currentEpisodeIndex) FontWeight.Bold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.align(Alignment.Center),
-                                        )
-                                    }
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
                                 }
                             }
                         }
@@ -932,6 +1000,11 @@ private fun VodDetailScreen(
                         onCast = { vm.openCastDialog() },
                         isCasting = castState.connectedDevice != null,
                         onEnterPip = onEnterPip,
+                        danmakuItems = danmakuItems,
+                        danmakuEnabled = state.danmakuEnabled,
+                        danmakuLoading = state.danmakuLoading,
+                        danmakuSourceLabel = state.danmakuSourceLabel,
+                        onToggleDanmaku = { vm.toggleDanmaku() },
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -1065,6 +1138,13 @@ private fun VodDetailScreen(
                 if (state.vodDetailError != null) {
                     Text(state.vodDetailError ?: "加载失败", color = p.danger, fontSize = 13.sp)
                 } else {
+                    if (playRoutes.size > 1) {
+                        PlayRouteSelectorStrip(
+                            routes = playRoutes,
+                            selectedIndex = selectedRouteIndex,
+                            onSelect = vm::switchVodPlayRoute,
+                        )
+                    }
                     EpisodeSortAndDirectionBar(
                         showTitle = true,
                         episodeCount = episodes.size,
@@ -1083,31 +1163,156 @@ private fun VodDetailScreen(
                             onSelectRange = { selectedEpRange = it },
                         )
                     }
+                    if (showFullEpBanner) {
+                        CurrentEpisodeFullNameBanner(
+                            shortLabel = currentEpShortName,
+                            fullName = currentEpRawName,
+                        )
+                    }
                     visibleEpisodes.chunked(4).forEach { row ->
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { (origIdx, ep) ->
-                                LiquidGlassBox(
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(11.dp),
-                                    selected = origIdx == state.currentEpisodeIndex,
+                                val isSelected = origIdx == state.currentEpisodeIndex
+                                val shortText = episodeShortLabels.getOrElse(origIdx) { ep.name ?: "第${origIdx + 1}集" }
+                                EpisodeTileButton(
+                                    label = shortText,
+                                    selected = isSelected,
                                     onClick = { vm.playVodEpisode(origIdx) },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                                ) {
-                                    Text(
-                                        text = ep.name ?: "第${origIdx + 1}集",
-                                        color = p.textPrimary,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (origIdx == state.currentEpisodeIndex) FontWeight.Bold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.align(Alignment.Center),
-                                    )
-                                }
+                                    modifier = Modifier.weight(1f),
+                                )
                             }
                             repeat(4 - row.size) { Spacer(modifier = Modifier.weight(1f)) }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** 同一片源下的多线路切换条（如 玩偶的 夸克4K / UC4K / 百度4K），支持一键选定并自动滚动到当前选中线路 */
+@Composable
+private fun PlayRouteSelectorStrip(
+    routes: List<PlayRouteGroup>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    compact: Boolean = false,
+) {
+    if (routes.size <= 1) return
+    val p = LocalGlassPalette.current
+    val listState = rememberLazyListState()
+    LaunchedEffect(selectedIndex, routes.size) {
+        if (selectedIndex in routes.indices) {
+            listState.animateScrollToItem(selectedIndex)
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 6.dp),
+    ) {
+        Text(
+            text = "线路",
+            color = p.textSecondary,
+            fontSize = if (compact) 11.sp else 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+        )
+        LazyRow(
+            state = listState,
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 6.dp),
+            contentPadding = PaddingValues(vertical = if (compact) 1.dp else 2.dp),
+        ) {
+            itemsIndexed(routes, key = { idx, r -> "route_${idx}_${r.flag}" }) { idx, route ->
+                val label = route.flag.ifBlank { "线路${idx + 1}" }
+                GlassPillTab(
+                    label = "$label(${route.episodes.size})",
+                    selected = idx == selectedIndex,
+                    compact = compact,
+                    onClick = { onSelect(idx) },
+                )
+            }
+        }
+    }
+}
+
+/** 当选集原始文件名较长时，在网格上方紧凑滚动展示当前集完整文件名（含分辨率/编码信息） */
+@Composable
+private fun CurrentEpisodeFullNameBanner(
+    shortLabel: String,
+    fullName: String,
+    compact: Boolean = false,
+) {
+    val p = LocalGlassPalette.current
+    if (compact) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(
+                text = shortLabel.ifBlank { "当前" },
+                color = p.accent,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Text(
+                text = fullName,
+                color = p.textMuted,
+                fontSize = 10.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier
+                    .weight(1f)
+                    .basicMarquee(
+                        iterations = Int.MAX_VALUE,
+                        initialDelayMillis = 800,
+                        repeatDelayMillis = 1400,
+                        velocity = 34.dp,
+                    ),
+            )
+        }
+    } else {
+        LiquidGlassBox(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            subtle = true,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = shortLabel.ifBlank { "当前" },
+                    color = p.accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Text(
+                    text = fullName,
+                    color = p.textSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip,
+                    modifier = Modifier
+                        .weight(1f)
+                        .basicMarquee(
+                            iterations = Int.MAX_VALUE,
+                            initialDelayMillis = 800,
+                            repeatDelayMillis = 1400,
+                            velocity = 34.dp,
+                        ),
+                )
             }
         }
     }
@@ -1562,7 +1767,7 @@ fun VodSkipIntroOutroDialog(
     }
 }
 
-/** 超过 30 集时的紧凑区间分段条（避免 60~100 集短剧一次性组合全部按钮卡顿） */
+/** 超过 30 集时的紧凑区间分段条（自动滚到当前选中区间，避免大集数剧集卡顿） */
 @Composable
 private fun EpisodeRangeStrip(
     totalEpisodes: Int,
@@ -1570,11 +1775,19 @@ private fun EpisodeRangeStrip(
     selectedRange: Int,
     descending: Boolean,
     onSelectRange: (Int) -> Unit,
+    compact: Boolean = false,
 ) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(selectedRange, totalRanges) {
+        if (selectedRange in 0 until totalRanges) {
+            listState.animateScrollToItem(selectedRange)
+        }
+    }
     LazyRow(
+        state = listState,
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        contentPadding = PaddingValues(horizontal = 2.dp, vertical = if (compact) 1.dp else 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 6.dp),
     ) {
         items(totalRanges) { pageIdx ->
             val startPos = pageIdx * EPISODE_RANGE_SIZE + 1
@@ -1589,13 +1802,14 @@ private fun EpisodeRangeStrip(
             GlassPillTab(
                 label = label,
                 selected = selectedRange == pageIdx,
+                compact = compact,
                 onClick = { onSelectRange(pageIdx) },
             )
         }
     }
 }
 
-/** 选集正序/倒序、连播方向与收起式缓存入口统一控制栏（竖屏/横屏共用，等高 30.dp） */
+/** 选集正序/倒序、连播方向与收起式缓存入口统一控制栏（竖屏/横屏/TV 共用） */
 @Composable
 private fun EpisodeSortAndDirectionBar(
     showTitle: Boolean,
@@ -1605,8 +1819,12 @@ private fun EpisodeSortAndDirectionBar(
     onToggleDescending: () -> Unit,
     onToggleDirection: () -> Unit,
     onOpenDownload: (() -> Unit)? = null,
+    compact: Boolean = false,
 ) {
     val p = LocalGlassPalette.current
+    val ctrlHeight = if (compact) 25.dp else 30.dp
+    val ctrlFont = if (compact) 11.sp else 11.5.sp
+    val ctrlIcon = if (compact) 12.dp else 13.dp
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1623,55 +1841,64 @@ private fun EpisodeSortAndDirectionBar(
         Row(
             modifier = if (showTitle) Modifier else Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 6.dp),
         ) {
             if (episodeCount > 1) {
                 LiquidGlassBox(
-                    modifier = (if (showTitle) Modifier else Modifier.weight(1f)).height(30.dp),
+                    modifier = (if (showTitle) Modifier else Modifier.weight(1f)).height(ctrlHeight),
                     shape = RoundedCornerShape(999.dp),
                     selected = descending,
                     subtle = !descending,
                     onClick = onToggleDescending,
-                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    contentPadding = PaddingValues(horizontal = if (compact) 8.dp else 10.dp),
                 ) {
                     Row(
                         modifier = Modifier.align(Alignment.Center),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        Icon(Icons.Rounded.SwapVert, contentDescription = "切换排序", tint = if (descending) p.accent else p.textSecondary, modifier = Modifier.size(13.dp))
+                        Icon(Icons.Rounded.SwapVert, contentDescription = "切换排序", tint = if (descending) p.accent else p.textSecondary, modifier = Modifier.size(ctrlIcon))
                         Text(
                             text = if (descending) "倒序" else "正序",
                             color = p.textPrimary,
-                            fontSize = 11.5.sp,
+                            fontSize = ctrlFont,
                             fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
                 LiquidGlassBox(
-                    modifier = (if (showTitle) Modifier else Modifier.weight(1f)).height(30.dp),
+                    modifier = (if (showTitle) Modifier else Modifier.weight(1f)).height(ctrlHeight),
                     shape = RoundedCornerShape(999.dp),
                     selected = playOrderReverse,
                     subtle = !playOrderReverse,
                     onClick = onToggleDirection,
-                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    contentPadding = PaddingValues(horizontal = if (compact) 8.dp else 10.dp),
                 ) {
                     Row(
                         modifier = Modifier.align(Alignment.Center),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Icon(
                             if (playOrderReverse) Icons.AutoMirrored.Rounded.ArrowBack else Icons.AutoMirrored.Rounded.ArrowForward,
                             contentDescription = "连播方向",
                             tint = if (playOrderReverse) p.accent else p.textSecondary,
-                            modifier = Modifier.size(13.dp),
+                            modifier = Modifier.size(ctrlIcon),
                         )
                         Text(
-                            text = if (playOrderReverse) "向左连播" else "向右连播",
+                            text = when {
+                                compact && playOrderReverse -> "向左连播"
+                                compact -> "向右连播"
+                                playOrderReverse -> "向左连播"
+                                else -> "向右连播"
+                            },
                             color = p.textPrimary,
-                            fontSize = 11.5.sp,
+                            fontSize = ctrlFont,
                             fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -1680,11 +1907,11 @@ private fun EpisodeSortAndDirectionBar(
             }
             if (onOpenDownload != null) {
                 GlassIconButton(
-                    size = 30.dp,
+                    size = ctrlHeight,
                     subtle = true,
                     onClick = onOpenDownload,
                 ) {
-                    Icon(Icons.Rounded.Download, contentDescription = "离线缓存", tint = p.textSecondary, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Rounded.Download, contentDescription = "离线缓存", tint = p.textSecondary, modifier = Modifier.size(if (compact) 13.dp else 15.dp))
                 }
             }
         }

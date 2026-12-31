@@ -93,12 +93,57 @@ class MainActivity : ComponentActivity() {
 
     private var isInPipModeState by mutableStateOf(false)
     private var canAutoEnterPip: () -> Boolean = { false }
+    private var activeViewModel: MainViewModel? = null
+    private var allowUserFinish = false
+
+    private fun isCalledFromSpiderDex(): Boolean {
+        return Thread.currentThread().stackTrace.any { frame ->
+            frame.className.startsWith("com.github.catvod.")
+        }
+    }
+
+    override fun finish() {
+        if (!allowUserFinish && isCalledFromSpiderDex()) {
+            android.util.Log.w(
+                "TVBox-Shield",
+                "Blocked rogue TVBox spider finish() call:\n" +
+                    Thread.currentThread().stackTrace.take(12).joinToString("\n") { "  at $it" },
+            )
+            return
+        }
+        super.finish()
+    }
+
+    override fun finishAffinity() {
+        if (!allowUserFinish && isCalledFromSpiderDex()) {
+            android.util.Log.w("TVBox-Shield", "Blocked rogue TVBox spider finishAffinity() call")
+            return
+        }
+        super.finishAffinity()
+    }
+
+    override fun finishAndRemoveTask() {
+        if (!allowUserFinish && isCalledFromSpiderDex()) {
+            android.util.Log.w("TVBox-Shield", "Blocked rogue TVBox spider finishAndRemoveTask() call")
+            return
+        }
+        super.finishAndRemoveTask()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        (application as? LibreTvApp)?.isMainWindowFocused = hasFocus
+        if (hasFocus) {
+            activeViewModel?.onMainWindowFocused()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             val vm: MainViewModel = viewModel()
+            activeViewModel = vm
             val state by vm.uiState.collectAsState()
             val engineState by vm.playbackEngine.state.collectAsState()
             val metrics = rememberAdaptiveMetrics(forceTvMode = state.serverConfig.forceTvMode)
@@ -139,7 +184,10 @@ class MainActivity : ComponentActivity() {
                     onEnterPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !metrics.isTv) {
                         { enterPipIfSupported() }
                     } else null,
-                    onExitApp = { finish() },
+                    onExitApp = {
+                        allowUserFinish = true
+                        finish()
+                    },
                 )
             }
         }
@@ -193,6 +241,7 @@ private fun MainRootScaffold(
 ) {
     val state by vm.uiState.collectAsState()
     val castState by vm.castState.collectAsState()
+    val danmakuItems by vm.danmakuItems.collectAsState()
     val filteredChannels by vm.filteredChannels.collectAsState()
     val vodSkipIntros by vm.vodSkipIntros.collectAsState()
     val vodSkipOutros by vm.vodSkipOutros.collectAsState()
@@ -268,6 +317,9 @@ private fun MainRootScaffold(
                 osdEpisodes = if (!fullscreenPlayback.isLive) vodEpisodes else emptyList(),
                 currentEpisodeIndex = state.currentEpisodeIndex,
                 onSelectEpisode = if (!fullscreenPlayback.isLive) ({ idx -> vm.playVodEpisode(idx, fullscreen = true) }) else null,
+                osdPlayRoutes = if (!fullscreenPlayback.isLive) state.currentVodDetail?.routes.orEmpty() else emptyList(),
+                selectedPlayRouteIndex = state.currentVodDetail?.selectedRouteIndex ?: 0,
+                onSelectPlayRoute = if (!fullscreenPlayback.isLive) ({ idx -> vm.switchVodPlayRoute(idx) }) else null,
                 osdVodVariants = if (!fullscreenPlayback.isLive) state.vodSourceVariants else emptyList(),
                 currentVodVariantKey = curVarKey,
                 vodSpeedOutcomes = state.vodSpeedOutcomes,
@@ -275,6 +327,11 @@ private fun MainRootScaffold(
                 skipIntroSec = curSkipIntroSec,
                 skipOutroSec = curSkipOutroSec,
                 onOpenSkipConfig = if (!fullscreenPlayback.isLive) ({ showFullscreenSkipDialog = true }) else null,
+                danmakuItems = if (!fullscreenPlayback.isLive) danmakuItems else emptyList(),
+                danmakuEnabled = state.danmakuEnabled,
+                danmakuLoading = if (!fullscreenPlayback.isLive) state.danmakuLoading else false,
+                danmakuSourceLabel = if (!fullscreenPlayback.isLive) state.danmakuSourceLabel else null,
+                onToggleDanmaku = if (!fullscreenPlayback.isLive) ({ vm.toggleDanmaku() }) else null,
                 modifier = Modifier.fillMaxSize(),
             )
             GlassFloatingToast(
@@ -330,7 +387,9 @@ private fun MainRootScaffold(
 
     CinematicGlassCanvas(ambientImageUrl = ambientPoster) {
         if (metrics.isLandscapeOrWide) {
-            // 横屏 / 平板 / Android TV：极窄悬浮液态玻璃侧栏，TV 模式附加防 Overscan 裁切安全边距
+            // 横屏 / 平板 / Android TV：极窄悬浮液态玻璃侧栏；手机矮横屏进入点播详情页时自动隐藏侧栏释放播放与选集空间（TV 保持常驻）
+            val hidePhoneLandscapeDetailRail =
+                metrics.isCompactHeight && !metrics.isTv && state.currentTab == MainDestination.VOD && state.selectedVodItem != null
             val tvOverscanMod = if (metrics.isTv) Modifier.padding(horizontal = 14.dp, vertical = 8.dp) else Modifier
             Row(
                 modifier = Modifier
@@ -339,12 +398,14 @@ private fun MainRootScaffold(
                     .navigationBarsPadding()
                     .then(tvOverscanMod),
             ) {
-                SlimGlassRail(
-                    current = state.currentTab,
-                    onSelect = vm::selectTab,
-                    isTv = metrics.isTv,
-                    isCompactHeight = metrics.isCompactHeight,
-                )
+                if (!hidePhoneLandscapeDetailRail) {
+                    SlimGlassRail(
+                        current = state.currentTab,
+                        onSelect = vm::selectTab,
+                        isTv = metrics.isTv,
+                        isCompactHeight = metrics.isCompactHeight,
+                    )
+                }
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     DestinationContent(
                         vm = vm,

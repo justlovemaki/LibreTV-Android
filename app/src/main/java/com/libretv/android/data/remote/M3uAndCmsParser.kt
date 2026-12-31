@@ -6,6 +6,8 @@ import com.libretv.android.data.model.ImportedConfigBundle
 import com.libretv.android.data.model.LiveChannel
 import com.libretv.android.data.model.LivePlaylistResponse
 import com.libretv.android.data.model.LiveSourceConfig
+import com.libretv.android.data.model.PlayRouteGroup
+import com.libretv.android.data.model.PlayRouteTarget
 import com.libretv.android.data.model.SearchResultItem
 import com.libretv.android.data.model.SourceConfig
 import com.libretv.android.data.model.VideoDetail
@@ -121,8 +123,12 @@ object M3uAndCmsParser {
         }
     }
 
-    /** 解析 Apple CMS V10 影片详情与播放分集 */
-    fun parseCmsDetail(rawJson: String, source: SourceConfig): VideoDetail? {
+    /** 解析 Apple CMS V10 / TVBox 爬虫影片详情与播放分集 */
+    fun parseCmsDetail(
+        rawJson: String,
+        source: SourceConfig,
+        allowNonHttpEpisodes: Boolean = false,
+    ): VideoDetail? {
         val root = runCatching { lenientJson.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
         val listEl = root["list"] as? JsonArray ?: return null
         val obj = listEl.firstOrNull() as? JsonObject ?: return null
@@ -130,15 +136,7 @@ object M3uAndCmsParser {
         val playFrom = (obj.str("vod_play_from") ?: "").split("$$$")
         val playUrlGroups = (obj.str("vod_play_url") ?: "").split("$$$")
 
-        // 优先挑选 m3u8 播放线路
-        var chosenIndex = playFrom.indexOfFirst { it.contains("m3u8", ignoreCase = true) }
-        if (chosenIndex < 0) {
-            chosenIndex = playUrlGroups.indexOfFirst { it.contains(".m3u8", ignoreCase = true) }
-        }
-        if (chosenIndex < 0) chosenIndex = 0
-
-        val rawGroup = playUrlGroups.getOrNull(chosenIndex) ?: playUrlGroups.firstOrNull().orEmpty()
-        val episodeItems = rawGroup
+        fun parseGroupEntries(raw: String): List<Pair<String, String>> = raw
             .split('#')
             .mapNotNull { entry ->
                 val trimmed = entry.trim()
@@ -149,11 +147,43 @@ object M3uAndCmsParser {
                 } else {
                     "" to parts[0].trim()
                 }
-                if (!epUrl.startsWith("http://", true) && !epUrl.startsWith("https://", true)) {
+                if (epUrl.isEmpty()) return@mapNotNull null
+                if (!allowNonHttpEpisodes && !epUrl.startsWith("http://", true) && !epUrl.startsWith("https://", true)) {
                     return@mapNotNull null
                 }
-                EpisodeItem(url = epUrl, name = epName.ifEmpty { null })
+                epName to epUrl
             }
+
+        val allParsedGroups: List<Pair<String, List<Pair<String, String>>>> = playUrlGroups.mapIndexedNotNull { idx, grp ->
+            val entries = parseGroupEntries(grp)
+            if (entries.isEmpty()) return@mapIndexedNotNull null
+            val flag = playFrom.getOrNull(idx)?.trim()?.takeIf { it.isNotEmpty() } ?: "线路${idx + 1}"
+            flag to entries
+        }
+        if (allParsedGroups.isEmpty()) return null
+
+        val resolvedChosenIdx = run {
+            val byFrom = allParsedGroups.indexOfFirst { it.first.contains("m3u8", ignoreCase = true) }
+            if (byFrom >= 0) byFrom
+            else {
+                val byUrl = allParsedGroups.indexOfFirst { (_, eps) -> eps.any { it.second.contains(".m3u8", ignoreCase = true) } }
+                if (byUrl >= 0) byUrl else 0
+            }
+        }
+
+        val routeGroups = allParsedGroups.map { (grpFlag, entries) ->
+            val eps = entries.map { (epName, epUrl) ->
+                // 不再在解析层做隐蔽跨线路 altTargets 回退；所有线路均展示在 UI 中，由播放器层按「同源多线路 → 换源」显式切换（弹二维码即止）
+                EpisodeItem(
+                    url = epUrl,
+                    name = epName.ifEmpty { null },
+                    flag = grpFlag,
+                    altTargets = emptyList(),
+                )
+            }
+            PlayRouteGroup(flag = grpFlag, episodes = eps)
+        }
+        val episodeItems = routeGroups[resolvedChosenIdx].episodes
 
         if (episodeItems.isEmpty()) return null
 
@@ -176,6 +206,8 @@ object M3uAndCmsParser {
             episodes = episodeItems.map { it.url },
             episodeItems = episodeItems,
             videoInfo = info,
+            routes = routeGroups,
+            selectedRouteIndex = resolvedChosenIdx,
         )
     }
 
@@ -428,6 +460,7 @@ object M3uAndCmsParser {
                 )
             }
             // 2. TVBOX 格式 (sites / lives)
+            val topSpider = element.str("spider")
             (element["sites"] as? JsonArray)?.forEachIndexed { idx, el ->
                 val o = el as? JsonObject ?: return@forEachIndexed
                 val typeNum = o["type"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
@@ -440,10 +473,47 @@ object M3uAndCmsParser {
                             name = o.str("name") ?: o.str("key") ?: cleanApi,
                             url = cleanApi,
                             origin = "subscription",
+                            type = 1,
                         )
                     )
                 } else if (typeNum == 3 || rawApi.startsWith("csp_", true)) {
-                    skippedSpiderCount++
+                    val searchable = o["searchable"]?.jsonPrimitive?.intOrNull ?: 1
+                    val siteJar = o.str("jar") ?: topSpider
+                    val isJsOrUnsupported = rawApi.endsWith(".js", true) ||
+                        rawApi.endsWith(".py", true) ||
+                        rawApi.contains("DRPY", true) ||
+                        rawApi.contains("XYQ", true) ||
+                        rawApi.contains("Push", true) ||
+                        rawApi.contains("Local", true) ||
+                        rawApi.contains("Config", true) ||
+                        rawApi.contains("MyDrive", true) ||
+                        rawApi.contains("Live", true) ||
+                        rawApi.contains("DouDou", true)
+                    if (searchable == 0 || isJsOrUnsupported || siteJar.isNullOrBlank() || !siteJar.startsWith("http", true) || !rawApi.startsWith("csp_", true)) {
+                        skippedSpiderCount++
+                        return@forEachIndexed
+                    }
+                    val extEl = o["ext"]
+                    val extStr = when (extEl) {
+                        null -> null
+                        is JsonPrimitive -> extEl.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        else -> extEl.toString()
+                    }
+                    val siteHash = "$siteJar|$rawApi|${extStr.orEmpty()}".hashCode().toUInt().toString(16)
+                    val siteKey = o.str("key")?.replace(Regex("[^a-zA-Z0-9_-]"), "_")?.take(24)
+                        ?.takeIf { it.isNotBlank() } ?: "sp_$idx"
+                    vodList.add(
+                        SourceConfig(
+                            key = "tvbox_sp_${siteKey}_$siteHash",
+                            name = o.str("name") ?: o.str("key") ?: rawApi,
+                            url = "tvbox://$rawApi/$siteHash",
+                            origin = "tvbox",
+                            type = 3,
+                            spider = siteJar,
+                            spiderApi = rawApi,
+                            ext = extStr,
+                        )
+                    )
                 }
             }
             (element["lives"] as? JsonArray)?.forEachIndexed { idx, el ->

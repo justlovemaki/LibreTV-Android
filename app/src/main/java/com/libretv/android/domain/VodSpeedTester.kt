@@ -1,18 +1,22 @@
 package com.libretv.android.domain
 
+import com.libretv.android.data.model.PlayRouteGroup
 import com.libretv.android.data.model.SearchResultItem
 import com.libretv.android.data.model.ServerConnectionConfig
 import com.libretv.android.data.model.SourceConfig
 import com.libretv.android.data.model.VideoDetail
 import com.libretv.android.data.model.VodSourceSpeedOutcome
 import com.libretv.android.data.remote.LibreTvApiClient
+import com.libretv.android.tvbox.TvBoxAuthPendingException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
@@ -46,6 +50,13 @@ class VodSpeedTester(
     )
 
     private val speedCache = LinkedHashMap<String, CachedSpeedEntry>()
+    // TVBox 爬虫测速串行互斥：确保一旦某条线路弹出扫码窗，能 100% 精准归因并跳过该线路，不会误伤并发测速中的其他源
+    private val spiderProbeMutex = Mutex()
+
+    @Synchronized
+    fun clearCache() {
+        speedCache.clear()
+    }
 
     private fun cacheKey(variantKey: String, episodeIndex: Int): String = "${variantKey}#ep$episodeIndex"
 
@@ -167,22 +178,52 @@ class VodSpeedTester(
             )
         }
 
-        val detail = preloadedDetail ?: apiClient.getVodDetail(
-            vodId = variant.vodId,
-            source = source,
-            config = config,
-            serverVerified = serverVerified,
-        ).getOrElse { err ->
+        val spiderManager = apiClient.tvBoxSpiderManager
+        // 未授权网盘爬虫或已明确触发过扫码窗的片源直接跳过测速，绝不在后台弹二维码
+        if (source.isSpider && spiderManager != null && preloadedDetail == null && !spiderManager.canProbeSpiderSource(source)) {
             return VodSourceSpeedOutcome(
                 variantKey = key,
                 sourceName = variant.sourceName,
                 ok = false,
-                error = err.message ?: "详情不可达",
+                detail = preloadedDetail,
+                error = "需扫码授权",
             )
         }
 
-        val eps = detail.normalizedEpisodes()
-        if (eps.isEmpty()) {
+        val detail = preloadedDetail ?: run {
+            val detailResult = if (source.isSpider) {
+                spiderProbeMutex.withLock {
+                    apiClient.getVodDetail(
+                        vodId = variant.vodId,
+                        source = source,
+                        config = config,
+                        serverVerified = serverVerified,
+                    )
+                }
+            } else {
+                apiClient.getVodDetail(
+                    vodId = variant.vodId,
+                    source = source,
+                    config = config,
+                    serverVerified = serverVerified,
+                )
+            }
+            detailResult.getOrElse { err ->
+                val msg = if (err is TvBoxAuthPendingException) "需扫码授权" else (err.message ?: "详情不可达")
+                return VodSourceSpeedOutcome(
+                    variantKey = key,
+                    sourceName = variant.sourceName,
+                    ok = false,
+                    error = msg,
+                )
+            }
+        }
+
+        val routesToProbe: List<PlayRouteGroup> = detail.routes.ifEmpty {
+            val fallbackEps = detail.normalizedEpisodes()
+            if (fallbackEps.isEmpty()) emptyList() else listOf(PlayRouteGroup(flag = "默认", episodes = fallbackEps))
+        }
+        if (routesToProbe.isEmpty()) {
             return VodSourceSpeedOutcome(
                 variantKey = key,
                 sourceName = variant.sourceName,
@@ -192,15 +233,144 @@ class VodSpeedTester(
             )
         }
 
-        val targetEp = eps[episodeIndex.coerceIn(0, eps.lastIndex)]
-        val candidates = apiClient.buildVodPlayCandidates(targetEp.url, config, serverVerified)
-        val testUrl = candidates.firstOrNull()?.first ?: targetEp.url
+        // 逐条探测该片源下的线路：
+        // - 对 type=1 直链源探测全部线路选最快；
+        // - 对 type=3 爬虫源优先探测可安全测速的线路（免登直采线路或已持久化授权的网盘家族，如夸克），
+        //   直接跳过未授权网盘线路（如未登的百度/UC/阿里/115），彻底杜绝测速乱弹二维码；
+        // - 一旦触发扫码弹窗立即终止该爬虫剩余线路探测。
+        val indexedRoutes = routesToProbe.withIndex().toList()
+        val orderedRoutes = if (source.isSpider && indexedRoutes.size > 1) {
+            val anchorIdx = detail.selectedRouteIndex.coerceIn(0, indexedRoutes.lastIndex)
+            val anchorStem = spiderManager?.routeStem(indexedRoutes[anchorIdx].value.flag).orEmpty()
+            indexedRoutes.sortedWith(
+                compareBy<IndexedValue<PlayRouteGroup>>(
+                    { spiderManager?.canProbeSpiderRoute(source, it.value.flag) != true },
+                    { it.index != anchorIdx },
+                    { anchorStem.length < 2 || spiderManager?.routeStem(it.value.flag) != anchorStem },
+                    { it.index },
+                )
+            )
+        } else {
+            indexedRoutes
+        }
 
-        return probeMediaUrl(
+        var bestRouteIdx = -1
+        var bestRouteStem = ""
+        var bestOutcome: VodSourceSpeedOutcome? = null
+        var lastFailure: VodSourceSpeedOutcome? = null
+        var authSkippedCount = 0
+        val skippedCloudFamilies = LinkedHashSet<String>()
+
+        for ((routeIdx, route) in orderedRoutes) {
+            if (route.episodes.isEmpty()) continue
+            if (source.isSpider) {
+                if (spiderManager?.isWindowFocusedNow() == false) {
+                    // 屏幕当前正有扫码/授权弹窗，绝不再继续探测其他爬虫线路叠加弹窗
+                    authSkippedCount++
+                    break
+                }
+                if (spiderManager?.canProbeSpiderRoute(source, route.flag) == false) {
+                    authSkippedCount++
+                    com.libretv.android.tvbox.TvBoxSpiderManager.detectCloudDriveFamily(route.flag)
+                        ?.let { skippedCloudFamilies.add(it) }
+                    continue
+                }
+                val curStem = spiderManager?.routeStem(route.flag).orEmpty()
+                if (bestOutcome != null && bestRouteStem.length >= 2 && curStem != bestRouteStem) {
+                    // 当前爬虫已有可用线路，跳过其他不同线路族减少多余请求
+                    continue
+                }
+                android.util.Log.i(
+                    "TVBox-Probe",
+                    "probing source=${source.name} api=${source.spiderApi} flag=${route.flag} cloudSite=${com.libretv.android.tvbox.TvBoxSpiderManager.looksLikeCloudDriveSite(source)} family=${com.libretv.android.tvbox.TvBoxSpiderManager.detectCloudDriveFamily(route.flag)}",
+                )
+            }
+            val targetEp = route.episodes[episodeIndex.coerceIn(0, route.episodes.lastIndex)]
+            val resolved = if (source.isSpider) {
+                val playResult = spiderProbeMutex.withLock {
+                    if (spiderManager?.isWindowFocusedNow() == false) {
+                        Result.failure(TvBoxAuthPendingException("已有授权弹窗"))
+                    } else {
+                        apiClient.resolveVodEpisodePlay(source, targetEp)
+                    }
+                }
+                val err = playResult.exceptionOrNull()
+                if (err != null) {
+                    if (err is TvBoxAuthPendingException) {
+                        authSkippedCount++
+                        // 触发了扫码弹窗，立即停止探测该爬虫后续线路
+                        break
+                    } else {
+                        lastFailure = VodSourceSpeedOutcome(
+                            variantKey = key,
+                            sourceName = variant.sourceName,
+                            ok = false,
+                            detail = detail,
+                            error = err.message ?: "播放解析失败",
+                        )
+                    }
+                    continue
+                }
+                playResult.getOrNull() ?: continue
+            } else {
+                com.libretv.android.tvbox.ResolvedPlayMedia(url = targetEp.url, headers = emptyMap())
+            }
+
+            val candidates = apiClient.buildVodPlayCandidates(resolved.url, config, serverVerified)
+            val testUrl = candidates.firstOrNull()?.first ?: resolved.url
+            val routeOutcome = probeMediaUrl(
+                variantKey = key,
+                sourceName = variant.sourceName,
+                mediaUrl = testUrl,
+                detail = detail,
+                extraHeaders = resolved.headers,
+            )
+            if (routeOutcome.ok) {
+                if (bestOutcome == null || routeOutcome.rankScore() < bestOutcome.rankScore()) {
+                    bestOutcome = routeOutcome
+                    bestRouteIdx = routeIdx
+                    bestRouteStem = spiderManager?.routeStem(route.flag).orEmpty()
+                }
+            } else {
+                lastFailure = routeOutcome
+            }
+        }
+
+        if (bestOutcome != null && bestRouteIdx in routesToProbe.indices) {
+            val winRoute = routesToProbe[bestRouteIdx]
+            val bestDetail = if (detail.routes.isNotEmpty() && bestRouteIdx in detail.routes.indices) {
+                detail.copy(
+                    selectedRouteIndex = bestRouteIdx,
+                    episodes = winRoute.episodes.map { it.url },
+                    episodeItems = winRoute.episodes,
+                )
+            } else {
+                detail
+            }
+            return bestOutcome.copy(detail = bestDetail)
+        }
+
+        if (authSkippedCount > 0 && lastFailure == null) {
+            val authMsg = if (skippedCloudFamilies.size == 1) {
+                "需扫码(${com.libretv.android.tvbox.TvBoxSpiderManager.cloudDriveDisplayName(skippedCloudFamilies.first())})"
+            } else {
+                "需扫码授权"
+            }
+            return VodSourceSpeedOutcome(
+                variantKey = key,
+                sourceName = variant.sourceName,
+                ok = false,
+                detail = detail,
+                error = authMsg,
+            )
+        }
+
+        return lastFailure ?: VodSourceSpeedOutcome(
             variantKey = key,
             sourceName = variant.sourceName,
-            mediaUrl = testUrl,
+            ok = false,
             detail = detail,
+            error = "所有线路均不可用",
         )
     }
 
@@ -209,10 +379,15 @@ class VodSpeedTester(
         sourceName: String,
         mediaUrl: String,
         detail: VideoDetail,
+        extraHeaders: Map<String, String> = emptyMap(),
     ): VodSourceSpeedOutcome {
         val startNs = System.nanoTime()
         return runCatching {
-            val req = buildMediaRequest(mediaUrl, withRange = !mediaUrl.contains(".m3u8", true))
+            val req = buildMediaRequest(
+                url = mediaUrl,
+                withRange = !mediaUrl.contains(".m3u8", true),
+                extraHeaders = extraHeaders,
+            )
             probeClient.newCall(req).execute().use { res ->
                 val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
                 if (!res.isSuccessful) {
@@ -228,6 +403,16 @@ class VodSpeedTester(
 
                 val finalUrl = res.request.url.toString()
                 val contentType = res.header("Content-Type").orEmpty()
+                if (contentType.contains("text/html", ignoreCase = true)) {
+                    return@runCatching VodSourceSpeedOutcome(
+                        variantKey = variantKey,
+                        sourceName = sourceName,
+                        ok = false,
+                        latencyMs = latencyMs,
+                        detail = detail,
+                        error = "非直连视频流",
+                    )
+                }
                 val looksLikeM3u8 = finalUrl.contains(".m3u8", true) ||
                     contentType.contains("mpegurl", true)
 
@@ -245,7 +430,7 @@ class VodSpeedTester(
                     }
                     val nextTarget = extractFirstPlaylistEntry(m3u8Text, finalUrl)
                     val kbps = if (nextTarget != null) {
-                        measureSegmentThroughput(nextTarget)
+                        measureSegmentThroughput(nextTarget, extraHeaders = extraHeaders)
                     } else null
                     // 若清单里的首分片/子清单直接 404 或断连，则判定该源不可用
                     if (nextTarget != null && kbps == -1) {
@@ -291,17 +476,21 @@ class VodSpeedTester(
     }
 
     /** 若首条目是二级子清单(.m3u8)，跟进一层后采样首分片 256KB 实测下载速率；失败返回 -1 */
-    private fun measureSegmentThroughput(targetUrl: String, depth: Int = 0): Int {
+    private fun measureSegmentThroughput(
+        targetUrl: String,
+        depth: Int = 0,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): Int {
         return runCatching {
             val isSubM3u8 = targetUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
-            val req = buildMediaRequest(targetUrl, withRange = !isSubM3u8)
+            val req = buildMediaRequest(targetUrl, withRange = !isSubM3u8, extraHeaders = extraHeaders)
             probeClient.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@runCatching -1
                 val resolvedUrl = res.request.url.toString()
                 if (isSubM3u8 && depth < 1) {
                     val subText = res.body?.string().orEmpty()
                     val segUrl = extractFirstPlaylistEntry(subText, resolvedUrl) ?: return@runCatching 0
-                    return@runCatching measureSegmentThroughput(segUrl, depth + 1)
+                    return@runCatching measureSegmentThroughput(segUrl, depth + 1, extraHeaders)
                 }
                 sampleBodyKbps(res.body?.byteStream()) ?: 0
             }
@@ -334,7 +523,11 @@ class VodSpeedTester(
         return runCatching { URI(baseUrl).resolve(rawLine).toString() }.getOrNull()
     }
 
-    private fun buildMediaRequest(url: String, withRange: Boolean): Request {
+    private fun buildMediaRequest(
+        url: String,
+        withRange: Boolean,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): Request {
         val rb = Request.Builder()
             .url(url)
             .header("User-Agent", PROBE_UA)
@@ -348,6 +541,11 @@ class VodSpeedTester(
             val portPart = if (uri.port > 0 && uri.port != 80 && uri.port != 443) ":${uri.port}" else ""
             if (!uri.scheme.isNullOrBlank() && !uri.host.isNullOrBlank()) {
                 rb.header("Referer", "${uri.scheme}://${uri.host}$portPart/")
+            }
+        }
+        extraHeaders.forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank()) {
+                rb.header(k, v)
             }
         }
         return rb.get().build()
