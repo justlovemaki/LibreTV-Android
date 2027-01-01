@@ -1,0 +1,66 @@
+name: LibreTV
+options:
+  bundleIdPrefix: com.libretv
+  deploymentTarget:
+    iOS: "16.0"
+    tvOS: "16.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "1.2.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    ENABLE_USER_SCRIPT_SANDBOXING: "YES"
+
+targets:
+  LibreTV-iOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: LibreTV
+        excludes:
+          - "**/*.md"
+    info:
+      path: LibreTV/Resources/Info.plist
+    settings:
+      base:
+        PRODUCT_NAME: LibreTV
+        PRODUCT_BUNDLE_IDENTIFIER: com.libretv.ios
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    scheme:
+      testTargets:
+        - LibreTVTests
+
+  LibreTV-tvOS:
+    type: application
+    platform: tvOS
+    sources:
+      - path: LibreTV
+        excludes:
+          - "**/*.md"
+    info:
+      path: LibreTV/Resources/Info.plist
+    settings:
+      base:
+        PRODUCT_NAME: LibreTV TV
+        PRODUCT_BUNDLE_IDENTIFIER: com.libretv.tvos
+        TARGETED_DEVICE_FAMILY: "3"
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+
+  LibreTVTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: LibreTVTests
+    dependencies:
+      - target: LibreTV-iOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.libretv.ios.tests

@@ -1,0 +1,82 @@
+name: Build and Test iOS / tvOS App
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
+  pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-build.yml"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号（如 1.2.0；留空则使用 project.yml 默认值）"
+        required: false
+        default: ""
+
+jobs:
+  build-and-test:
+    name: Build iOS/tvOS & Run XCTest
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Run iOS Unit Tests
+        working-directory: ios
+        run: |
+          DEST=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone [0-9]+( Pro)?' || echo "iPhone 16")
+          echo "Using simulator: $DEST"
+          xcodebuild test \
+            -project LibreTV.xcodeproj \
+            -scheme LibreTV-iOS \
+            -destination "platform=iOS Simulator,name=$DEST" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build unsigned iOS Release IPA
+        working-directory: ios
+        run: |
+          xcodebuild archive \
+            -project LibreTV.xcodeproj \
+            -scheme LibreTV-iOS \
+            -configuration Release \
+            -archivePath build/LibreTV-iOS.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+          mkdir -p build/Payload
+          cp -R build/LibreTV-iOS.xcarchive/Products/Applications/LibreTV.app build/Payload/
+          (cd build && zip -r LibreTV-iOS-unsigned.ipa Payload)
+          ls -lh build/LibreTV-iOS-unsigned.ipa
+
+      - name: Verify tvOS Build
+        working-directory: ios
+        run: |
+          xcodebuild build \
+            -project LibreTV.xcodeproj \
+            -scheme LibreTV-tvOS \
+            -configuration Release \
+            -destination "generic/platform=tvOS" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LibreTV-iOS-unsigned-ipa
+          path: ios/build/LibreTV-iOS-unsigned.ipa
+          retention-days: 30

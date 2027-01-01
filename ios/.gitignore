@@ -1,0 +1,8 @@
+# XcodeGen generated project & Xcode user/build artifacts
+LibreTV.xcodeproj/
+DerivedData/
+build/
+*.xcuserstate
+*.xcworkspace/xcuserdata/
+.swiftpm/
+.DS_Store
