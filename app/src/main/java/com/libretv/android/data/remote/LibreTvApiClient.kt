@@ -44,6 +44,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
@@ -918,18 +919,19 @@ class LibreTvApiClient {
 
     private val vodProbeHttpClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(6, TimeUnit.SECONDS)
-            .writeTimeout(6, TimeUnit.SECONDS)
-            .callTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(7, TimeUnit.SECONDS)
+            .readTimeout(7, TimeUnit.SECONDS)
+            .writeTimeout(7, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
     }
 
     /**
      * 单个点播源测活（与 LibreTV Web `/api/source/test` 完全一致）：
-     * 1. 请求 `${url}?ac=videolist&wd=test`（总超时 6s），而非仅查 `ac=list`（避免「暂不支持搜索」的站被误判为存活）；
+     * 1. 请求 `${url}?ac=videolist&wd=test`（单次超时 8s，遇瞬时连接重置/超时自动重试 1 次，降低移动/联通抖动误杀）；
      * 2. 严格校验 HTTP 2xx、响应体必须能解析为合法 JSON 对象，且 `list` 字段为数组或 null/缺省；
-     * 3. 非 JSON 文本（如「暂不支持搜索」）直接判失效并保留简洁提示。
+     * 3. 非 JSON 文本（如「暂不支持搜索」或运营商拦截页）直接判失效并保留简洁提示。
      */
     suspend fun probeSingleVodSource(
         source: SourceConfig,
@@ -946,48 +948,76 @@ class LibreTvApiClient {
         }
         val sep = if (cleanUrl.contains('?')) '&' else '?'
         val target = "${cleanUrl}${sep}ac=videolist&wd=test"
-        val start = System.currentTimeMillis()
-        runCatching {
-            val req = Request.Builder()
-                .url(target)
-                .header("User-Agent", defaultUa)
-                .header("Accept", "application/json")
-                .get()
-                .build()
-            vodProbeHttpClient.newCall(req).execute().use { res ->
-                val ms = (System.currentTimeMillis() - start).toInt()
-                if (!res.isSuccessful) {
-                    return@use VodSourceHealthOutcome(source.key, ok = false, ms = ms, error = "HTTP ${res.code}")
-                }
-                val rawBody = res.body?.string()?.trimStart('\uFEFF')?.trim().orEmpty()
-                if (rawBody.isEmpty()) {
-                    return@use VodSourceHealthOutcome(source.key, ok = false, ms = ms, error = "响应为空")
-                }
-                val parsedRoot = runCatching { json.parseToJsonElement(rawBody) }.getOrNull()
-                if (parsedRoot !is JsonObject) {
-                    val hint = if (!rawBody.startsWith("<") && rawBody.length in 1..24) {
-                        rawBody.replace(Regex("\\s+"), " ")
-                    } else {
-                        "非有效搜索接口"
+
+        fun runOnce(): Pair<VodSourceHealthOutcome, Boolean> {
+            val start = System.currentTimeMillis()
+            return runCatching {
+                val req = Request.Builder()
+                    .url(target)
+                    .header("User-Agent", defaultUa)
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+                vodProbeHttpClient.newCall(req).execute().use { res ->
+                    val ms = (System.currentTimeMillis() - start).toInt()
+                    if (!res.isSuccessful) {
+                        return@use VodSourceHealthOutcome(source.key, ok = false, ms = ms, error = "HTTP ${res.code}") to (res.code >= 500)
                     }
-                    return@use VodSourceHealthOutcome(source.key, ok = false, ms = ms, error = hint)
+                    val rawBody = res.body?.string()?.trimStart('\uFEFF')?.trim().orEmpty()
+                    if (rawBody.isEmpty()) {
+                        return@use VodSourceHealthOutcome(source.key, ok = false, ms = ms, error = "响应为空") to true
+                    }
+                    val parsedRoot = runCatching { json.parseToJsonElement(rawBody) }.getOrNull()
+                    if (parsedRoot !is JsonObject) {
+                        val hint = if (!rawBody.startsWith("<") && rawBody.length in 1..24) {
+                            rawBody.replace(Regex("\\s+"), " ")
+                        } else {
+                            "非有效搜索接口"
+                        }
+                        return@use VodSourceHealthOutcome(source.key, ok = false, ms = ms, error = hint) to false
+                    }
+                    val listEl = parsedRoot["list"]
+                    val count = when {
+                        listEl == null || listEl is JsonNull -> 0
+                        listEl is JsonArray -> {
+                            // 拦截「关闭搜索后强行返回最新目录（通常 20 条无关片单）」的假存活采集站（如无尽/最大）
+                            // MacCMS 搜索会命中 vod_name / vod_sub / vod_en / vod_tag（如英文别名含 The Test）
+                            if (listEl.size >= 10) {
+                                val hasRelevant = listEl.any { el ->
+                                    val obj = el as? JsonObject ?: return@any false
+                                    listOf("vod_name", "vod_sub", "vod_en", "vod_tag").any { field ->
+                                        (obj[field] as? JsonPrimitive)?.contentOrNull
+                                            ?.contains("test", ignoreCase = true) == true
+                                    }
+                                }
+                                if (!hasRelevant) {
+                                    return@use VodSourceHealthOutcome(
+                                        source.key,
+                                        ok = false,
+                                        ms = ms,
+                                        error = "不支持搜索",
+                                    ) to false
+                                }
+                            }
+                            listEl.size
+                        }
+                        else -> return@use VodSourceHealthOutcome(source.key, ok = false, ms = ms, error = "返回格式无效") to false
+                    }
+                    VodSourceHealthOutcome(source.key, ok = true, ms = ms, count = count) to false
                 }
-                val listEl = parsedRoot["list"]
-                val count = when {
-                    listEl == null || listEl is JsonNull -> 0
-                    listEl is JsonArray -> listEl.size
-                    else -> return@use VodSourceHealthOutcome(source.key, ok = false, ms = ms, error = "返回格式无效")
-                }
-                VodSourceHealthOutcome(source.key, ok = true, ms = ms, count = count)
+            }.getOrElse { err ->
+                val ms = (System.currentTimeMillis() - start).toInt()
+                val isTimeout = err is java.io.InterruptedIOException ||
+                    err.javaClass.simpleName.contains("Timeout", true) ||
+                    err.message?.contains("timeout", true) == true
+                val msg = if (isTimeout) "超时" else "无法连接"
+                VodSourceHealthOutcome(source.key, ok = false, ms = ms, error = msg) to true
             }
-        }.getOrElse { err ->
-            val ms = (System.currentTimeMillis() - start).toInt()
-            val isTimeout = err is java.io.InterruptedIOException ||
-                err.javaClass.simpleName.contains("Timeout", true) ||
-                err.message?.contains("timeout", true) == true
-            val msg = if (isTimeout) "超时" else "无法连接"
-            VodSourceHealthOutcome(source.key, ok = false, ms = ms, error = msg)
         }
+
+        val (first, shouldRetry) = runOnce()
+        if (first.ok || !shouldRetry) return@withContext first
+        runOnce().first
     }
 
     /** 并发测活所有点播源（与 LibreTV Web `use-source-probe.ts` 一致：受控并发 4，单源走 `ac=videolist&wd=test`） */

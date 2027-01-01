@@ -92,7 +92,6 @@ import kotlinx.coroutines.delay
 class MainActivity : ComponentActivity() {
 
     private var isInPipModeState by mutableStateOf(false)
-    private var canAutoEnterPip: () -> Boolean = { false }
     private var activeViewModel: MainViewModel? = null
     private var allowUserFinish = false
 
@@ -145,15 +144,7 @@ class MainActivity : ComponentActivity() {
             val vm: MainViewModel = viewModel()
             activeViewModel = vm
             val state by vm.uiState.collectAsState()
-            val engineState by vm.playbackEngine.state.collectAsState()
             val metrics = rememberAdaptiveMetrics(forceTvMode = state.serverConfig.forceTvMode)
-
-            DisposableEffect(state.playback, engineState.isPlaying, metrics.isTv) {
-                val shouldAutoPip = !metrics.isTv && state.playback != null && engineState.isPlaying
-                canAutoEnterPip = { shouldAutoPip }
-                updatePipParams(autoEnter = shouldAutoPip)
-                onDispose {}
-            }
 
             val isFullscreen = state.playback?.isFullscreen == true
             DisposableEffect(isFullscreen, metrics.isTv, isInPipModeState) {
@@ -193,40 +184,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        if (canAutoEnterPip()) {
-            enterPipIfSupported()
-        }
-    }
-
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipModeState = isInPictureInPictureMode
     }
 
-    private fun buildPipParams(autoEnter: Boolean): PictureInPictureParams? {
+    private fun buildPipParams(): PictureInPictureParams? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(autoEnter)
+            builder.setAutoEnterEnabled(false)
             builder.setSeamlessResizeEnabled(true)
         }
         return builder.build()
     }
 
-    private fun updatePipParams(autoEnter: Boolean) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        runCatching {
-            buildPipParams(autoEnter)?.let { setPictureInPictureParams(it) }
-        }
-    }
-
     private fun enterPipIfSupported() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         runCatching {
-            buildPipParams(autoEnter = true)?.let { enterPictureInPictureMode(it) }
+            buildPipParams()?.let { enterPictureInPictureMode(it) }
         }
     }
 }
@@ -315,6 +292,9 @@ private fun MainRootScaffold(
                 onSelectChannel = if (fullscreenPlayback.isLive) ({ ch -> vm.playLiveChannel(ch, fullscreen = true) }) else null,
                 onSelectChannelByNumber = if (fullscreenPlayback.isLive) ({ num -> vm.playLiveChannelByNumber(num) }) else null,
                 osdEpisodes = if (!fullscreenPlayback.isLive) vodEpisodes else emptyList(),
+                osdFilmTitle = if (!fullscreenPlayback.isLive) curFilmTitle else "",
+                osdEpisodeDescending = state.episodeDescending,
+                onToggleEpisodeDescending = if (!fullscreenPlayback.isLive) vm::toggleEpisodeDescending else null,
                 currentEpisodeIndex = state.currentEpisodeIndex,
                 onSelectEpisode = if (!fullscreenPlayback.isLive) ({ idx -> vm.playVodEpisode(idx, fullscreen = true) }) else null,
                 osdPlayRoutes = if (!fullscreenPlayback.isLive) state.currentVodDetail?.routes.orEmpty() else emptyList(),
@@ -323,6 +303,9 @@ private fun MainRootScaffold(
                 osdVodVariants = if (!fullscreenPlayback.isLive) state.vodSourceVariants else emptyList(),
                 currentVodVariantKey = curVarKey,
                 vodSpeedOutcomes = state.vodSpeedOutcomes,
+                vodSpeedTesting = state.vodSpeedTesting,
+                vodSpeedProgress = state.vodSpeedProgress,
+                onToggleVodSpeedProbe = if (!fullscreenPlayback.isLive && state.vodSourceVariants.size > 1) ({ vm.probeVodSources() }) else null,
                 onSelectVodVariant = if (!fullscreenPlayback.isLive) ({ variant -> vm.switchVodSource(variant) }) else null,
                 skipIntroSec = curSkipIntroSec,
                 skipOutroSec = curSkipOutroSec,

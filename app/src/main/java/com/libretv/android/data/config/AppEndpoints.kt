@@ -78,33 +78,12 @@ object AppEndpoints {
         )
     }
 
-    // ==================== 6. 内置默认点播源（直连实测 Top 10） ====================
+    // ==================== 6. 内置默认点播源（三网含中国移动直连 + M3U8 实测全通） ====================
     val BUILTIN_VOD_SOURCES: List<SourceConfig> = listOf(
         SourceConfig(
             key = "builtin_vod_huya",
             name = "虎牙",
             url = "https://www.huyaapi.com/api.php/provide/vod",
-            isAdult = false,
-            origin = "default",
-        ),
-        SourceConfig(
-            key = "builtin_vod_haohua",
-            name = "豪华",
-            url = "https://hhzyapi.com/api.php/provide/vod",
-            isAdult = false,
-            origin = "default",
-        ),
-        SourceConfig(
-            key = "builtin_vod_hongniu",
-            name = "红牛",
-            url = "https://www.hongniuzy2.com/api.php/provide/vod",
-            isAdult = false,
-            origin = "default",
-        ),
-        SourceConfig(
-            key = "builtin_vod_uku",
-            name = "U酷",
-            url = "https://api.ukuapi88.com/api.php/provide/vod",
             isAdult = false,
             origin = "default",
         ),
@@ -116,6 +95,20 @@ object AppEndpoints {
             origin = "default",
         ),
         SourceConfig(
+            key = "builtin_vod_haohua",
+            name = "豪华",
+            url = "https://hhzyapi.com/api.php/provide/vod",
+            isAdult = false,
+            origin = "default",
+        ),
+        SourceConfig(
+            key = "builtin_vod_uku",
+            name = "U酷",
+            url = "https://api.ukuapi88.com/api.php/provide/vod",
+            isAdult = false,
+            origin = "default",
+        ),
+        SourceConfig(
             key = "builtin_vod_jinying",
             name = "金庸",
             url = "https://jinyingzy.com/api.php/provide/vod",
@@ -123,30 +116,37 @@ object AppEndpoints {
             origin = "default",
         ),
         SourceConfig(
-            key = "builtin_vod_feifan",
-            name = "非凡",
-            url = "https://api.ffzyapi.com/api.php/provide/vod",
+            key = "builtin_vod_360",
+            name = "360",
+            url = "https://360zyzz.com/api.php/provide/vod",
             isAdult = false,
             origin = "default",
         ),
         SourceConfig(
-            key = "builtin_vod_iqiyi",
-            name = "iqiyi",
-            url = "https://iqiyizyapi.com/api.php/provide/vod",
+            key = "builtin_vod_hongniu",
+            name = "红牛",
+            url = "https://www.hongniuzy3.com/api.php/provide/vod",
             isAdult = false,
             origin = "default",
         ),
         SourceConfig(
-            key = "builtin_vod_modu",
-            name = "魔都",
-            url = "https://www.mdzyapi.com/api.php/provide/vod",
+            key = "builtin_vod_dytt",
+            name = "电影天堂",
+            url = "https://api.dyttcj.com/api.php/provide/vod",
             isAdult = false,
             origin = "default",
         ),
         SourceConfig(
-            key = "builtin_vod_modudm",
-            name = "魔都动漫",
-            url = "https://caiji.moduapi.cc/api.php/provide/vod",
+            key = "builtin_vod_dazhong",
+            name = "大众",
+            url = "https://cdn.dzzyapi.com/api.php/provide/vod",
+            isAdult = false,
+            origin = "default",
+        ),
+        SourceConfig(
+            key = "builtin_vod_liangzi",
+            name = "量子",
+            url = "https://lzzyapi.com/api.php/provide/vod",
             isAdult = false,
             origin = "default",
         ),

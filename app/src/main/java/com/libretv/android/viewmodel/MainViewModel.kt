@@ -1388,26 +1388,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openVodGroup(group: VodGroup) {
         triedVodVariantIds.clear()
         vodDetailReturnTab = null
-        val selectedSourceFilter = _uiState.value.vodSelectedSourceKey
-        val allVariants = if (selectedSourceFilter != null) {
-            val others = VodAggregator.findAlternatives(group.primary, _uiState.value.vodResults)
-                .filterNot { it.sourceKey == group.primary.sourceKey && it.vodId == group.primary.vodId }
-            listOf(group.primary) + others
+        val st = _uiState.value
+        val selectedSourceFilter = st.vodSelectedSourceKey
+        val orderedGroupVariants = (listOf(group.primary) + group.variants)
+            .distinctBy { "${it.sourceKey}_${it.vodId}" }
+        val deferCrossSourceExpand = selectedSourceFilter != null && !VodAggregator.hasWorkIdentity(group.primary)
+        val allVariants = if (selectedSourceFilter != null && !deferCrossSourceExpand) {
+            val others = VodAggregator.findAlternatives(group.primary, st.vodResults)
+                .filterNot { cand ->
+                    orderedGroupVariants.any { it.sourceKey == cand.sourceKey && it.vodId == cand.vodId }
+                }
+            orderedGroupVariants + others
         } else {
-            group.variants
+            orderedGroupVariants
         }
 
         // 保留历史选择逻辑：若未单独筛选指定源，且该影片存在观看历史，优先恢复历史选择的片源、线路与进度
         if (selectedSourceFilter == null) {
             val normTitle = VodAggregator.normalizeTitle(group.primary.name)
-            val historyMatch = watchHistory.value.firstOrNull {
-                VodAggregator.normalizeTitle(it.title) == normTitle
-            }
-            val historyVariant = historyMatch?.let { h ->
-                allVariants.firstOrNull { it.sourceKey == h.sourceKey && it.vodId == h.vodId }
-                    ?: allVariants.firstOrNull { it.sourceKey == h.sourceKey }
-            }
-            if (historyMatch != null && historyVariant != null) {
+            val hasHomonymousPeers = VodAggregator.aggregate(
+                st.vodResults.filter { VodAggregator.normalizeTitle(it.name) == normTitle },
+            ).size > 1
+            val exactHistoryPair = watchHistory.value
+                .filter { VodAggregator.normalizeTitle(it.title) == normTitle }
+                .firstNotNullOfOrNull { h ->
+                    val matched = allVariants.firstOrNull { it.sourceKey == h.sourceKey && it.vodId == h.vodId }
+                    matched?.let { h to it }
+                }
+            val fallbackHistoryPair = if (exactHistoryPair == null && !hasHomonymousPeers) {
+                watchHistory.value
+                    .firstOrNull { VodAggregator.normalizeTitle(it.title) == normTitle }
+                    ?.let { h ->
+                        allVariants.firstOrNull { it.sourceKey == h.sourceKey }?.let { h to it }
+                    }
+            } else null
+            val resolvedHistory = exactHistoryPair ?: fallbackHistoryPair
+            if (resolvedHistory != null) {
+                val (historyMatch, historyVariant) = resolvedHistory
                 if (!historyMatch.routeFlag.isNullOrBlank()) {
                     preferredRouteFlag = historyMatch.routeFlag
                 }
@@ -1429,6 +1446,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             item = group.primary,
             variants = allVariants,
             respectExistingSource = selectedSourceFilter != null,
+            expandFromSearchResultsOnDetail = deferCrossSourceExpand,
         )
     }
 
@@ -1440,6 +1458,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         resetTriedVariants: Boolean = true,
         preserveSpeedResults: Boolean = false,
         respectExistingSource: Boolean = false,
+        expandFromSearchResultsOnDetail: Boolean = false,
     ) {
         if (resetTriedVariants) {
             triedVodVariantIds.clear()
@@ -1497,37 +1516,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val onDetailReady: (VideoDetail, Boolean) -> Unit = { rawDetail, fromSpeedBest ->
-            val detail = if (fromSpeedBest) rawDetail else applyPreferredPlayRoute(rawDetail, item.sourceKey)
-            _uiState.update {
-                it.copy(vodDetailLoading = false, currentVodDetail = detail)
-            }
-            val eps = detail.normalizedEpisodes()
-            if (eps.isNotEmpty()) {
-                val saved = watchHistory.value.find {
-                    it.sourceKey == item.sourceKey && it.vodId == item.vodId
-                }
-                val targetEp = when {
-                    resumeEpisode in eps.indices -> resumeEpisode
-                    saved != null && saved.episodeIndex in eps.indices -> saved.episodeIndex
-                    else -> 0
-                }
-                val startPos = when {
-                    resumePositionMs >= 0L -> resumePositionMs
-                    saved != null && saved.episodeIndex == targetEp && saved.positionMs > 3_000L -> saved.positionMs
-                    else -> 0L
-                }
-                playVodEpisode(targetEp, startPositionMs = startPos)
-            }
-            // 播放即自动测速前 5 个片源：无历史/手动指定源时自动切至前 5 源中的最优片源；有历史选择时保留原片源仅静默补全前 5 源测速结果
-            if (!preserveSpeedResults) {
-                if (resolvedVariants.size > 1) {
-                    probeVodSources(
-                        autoSelectFastest = !respectExistingSource,
-                        silent = true,
-                        maxVariants = 5,
-                    )
+            val curSelected = _uiState.value.selectedVodItem
+            if (curSelected?.sourceKey == item.sourceKey && curSelected.vodId == item.vodId) {
+                val detail = if (fromSpeedBest) rawDetail else applyPreferredPlayRoute(rawDetail, item.sourceKey)
+                val enrichedAnchor = VodAggregator.enrichWithDetail(item, detail)
+                val curState = _uiState.value
+                val baseVariants = curState.vodSourceVariants.ifEmpty { resolvedVariants }
+                val expandedVariants = if (expandFromSearchResultsOnDetail && VodAggregator.hasWorkIdentity(enrichedAnchor)) {
+                    val extra = VodAggregator.findAlternatives(enrichedAnchor, curState.vodResults)
+                        .filterNot { cand ->
+                            baseVariants.any { it.sourceKey == cand.sourceKey && it.vodId == cand.vodId }
+                        }
+                    baseVariants + extra
                 } else {
-                    discoverAlternateSourcesInBackground(item)
+                    baseVariants
+                }
+                val finalVariants = VodAggregator.filterCompatibleVariants(enrichedAnchor, expandedVariants)
+                    .distinctBy { "${it.sourceKey}_${it.vodId}" }
+                val finalKeys = finalVariants.mapTo(HashSet()) { "${it.sourceKey}_${it.vodId}" }
+                _uiState.update {
+                    it.copy(
+                        vodDetailLoading = false,
+                        currentVodDetail = detail,
+                        vodSourceVariants = finalVariants,
+                        vodSpeedOutcomes = it.vodSpeedOutcomes.filterKeys { k -> k in finalKeys },
+                    )
+                }
+                val eps = detail.normalizedEpisodes()
+                if (eps.isNotEmpty()) {
+                    val saved = watchHistory.value.find {
+                        it.sourceKey == item.sourceKey && it.vodId == item.vodId
+                    }
+                    val targetEp = when {
+                        resumeEpisode in eps.indices -> resumeEpisode
+                        saved != null && saved.episodeIndex in eps.indices -> saved.episodeIndex
+                        else -> 0
+                    }
+                    val startPos = when {
+                        resumePositionMs >= 0L -> resumePositionMs
+                        saved != null && saved.episodeIndex == targetEp && saved.positionMs > 3_000L -> saved.positionMs
+                        else -> 0L
+                    }
+                    playVodEpisode(targetEp, startPositionMs = startPos)
+                }
+                // 播放即自动测速前 5 个片源：无历史/手动指定源时自动切至前 5 源中的最优片源；有历史选择时保留原片源仅静默补全前 5 源测速结果
+                if (!preserveSpeedResults) {
+                    if (finalVariants.size > 1) {
+                        probeVodSources(
+                            autoSelectFastest = !respectExistingSource,
+                            silent = true,
+                            maxVariants = 5,
+                        )
+                    } else {
+                        val alreadySearchedAllForTitle = curState.vodSearchedScopeKey == null &&
+                            curState.vodResults.any { it.sourceKey == item.sourceKey && it.vodId == item.vodId }
+                        if (!alreadySearchedAllForTitle) {
+                            discoverAlternateSourcesInBackground(enrichedAnchor)
+                        }
+                    }
                 }
             }
         }
@@ -1556,14 +1602,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(vodDetailLoading = false, vodDetailError = err.message ?: "加载详情失败")
                     }
                     // 详情本身就拉取失败时，若还有其他同名片源则自动切换；若暂无候选源则后台补搜其他源
-                    if (!tryAutoSwitchNextVodSource() && !preserveSpeedResults && resolvedVariants.size <= 1) {
+                    val alreadySearchedAllForTitle = _uiState.value.vodSearchedScopeKey == null &&
+                        _uiState.value.vodResults.any { it.sourceKey == item.sourceKey && it.vodId == item.vodId }
+                    if (!tryAutoSwitchNextVodSource() && !preserveSpeedResults && resolvedVariants.size <= 1 && !alreadySearchedAllForTitle) {
                         discoverAlternateSourcesInBackground(item)
                     }
                 }
         }
     }
 
-    /** 从「继续观看」直接续播时，后台静默跨源补搜同名影片的其他可用片源，方便随时换源与测速 */
+    /** 从「继续观看」直接续播时，后台静默跨源补搜同名同片的其他可用片源，方便随时换源与测速 */
     private fun discoverAlternateSourcesInBackground(anchor: SearchResultItem) {
         val disabled = disabledVodKeys.value
         val enabledSources = allVodSources.value.filterNot { disabled.contains(it.key) }
@@ -1574,8 +1622,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val st = _uiState.value
 
         vodAltDiscoveryJob = viewModelScope.launch {
-            val found = LinkedHashMap<String, SearchResultItem>()
-            found["${anchor.sourceKey}_${anchor.vodId}"] = anchor
+            val rawSameTitle = LinkedHashMap<String, SearchResultItem>()
+            rawSameTitle["${anchor.sourceKey}_${anchor.vodId}"] = anchor
 
             apiClient.searchVodStream(anchor.name, enabledSources, st.serverConfig, false)
                 .catch { /* 后台补源静默忽略错误 */ }
@@ -1584,8 +1632,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     chunk.list.forEach { cand ->
                         if (VodAggregator.normalizeTitle(cand.name) == targetNorm) {
                             val key = "${cand.sourceKey}_${cand.vodId}"
-                            if (!found.containsKey(key)) {
-                                found[key] = cand
+                            if (!rawSameTitle.containsKey(key)) {
+                                rawSameTitle[key] = cand
                                 addedNew = true
                             }
                         }
@@ -1593,14 +1641,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (addedNew) {
                         val curItem = _uiState.value.selectedVodItem
                         if (curItem?.sourceKey == anchor.sourceKey && curItem.vodId == anchor.vodId) {
-                            _uiState.update { it.copy(vodSourceVariants = found.values.toList()) }
+                            val matched = VodAggregator.findAlternatives(anchor, rawSameTitle.values.toList())
+                            _uiState.update { it.copy(vodSourceVariants = matched) }
                         }
                     }
                 }
 
             val curItem = _uiState.value.selectedVodItem
-            if (curItem?.sourceKey == anchor.sourceKey && curItem.vodId == anchor.vodId && found.size > 1) {
-                val allVariants = found.values.toList()
+            val allVariants = VodAggregator.findAlternatives(anchor, rawSameTitle.values.toList())
+            if (curItem?.sourceKey == anchor.sourceKey && curItem.vodId == anchor.vodId && allVariants.size > 1) {
                 val epIdx = _uiState.value.currentEpisodeIndex.coerceAtLeast(0)
                 val cachedMap = vodSpeedTester.getCachedOutcomes(allVariants, epIdx)
                 _uiState.update {

@@ -628,16 +628,27 @@ class PlaybackEngine(
     fun cycleSpeed(): Float {
         if (activeIsLive) return 1.0f
         val nextIdx = (_state.value.speedIndex + 1) % PLAYBACK_SPEEDS.size
-        val speed = PLAYBACK_SPEEDS[nextIdx]
+        return setSpeedIndex(nextIdx)
+    }
+
+    fun setSpeedIndex(index: Int): Float {
+        if (activeIsLive) return 1.0f
+        val safeIdx = index.coerceIn(0, PLAYBACK_SPEEDS.lastIndex)
+        val speed = PLAYBACK_SPEEDS[safeIdx]
         exoPlayer.playbackParameters = PlaybackParameters(speed)
-        _state.update { it.copy(speedIndex = nextIdx) }
+        _state.update { it.copy(speedIndex = safeIdx) }
         return speed
     }
 
     fun cycleResizeMode(): Pair<Int, String> {
         val nextIdx = (_state.value.resizeModeIndex + 1) % RESIZE_MODES.size
-        _state.update { it.copy(resizeModeIndex = nextIdx) }
-        return RESIZE_MODES[nextIdx]
+        return setResizeModeIndex(nextIdx)
+    }
+
+    fun setResizeModeIndex(index: Int): Pair<Int, String> {
+        val safeIdx = index.coerceIn(0, RESIZE_MODES.lastIndex)
+        _state.update { it.copy(resizeModeIndex = safeIdx) }
+        return RESIZE_MODES[safeIdx]
     }
 
     fun pauseForBackground() {

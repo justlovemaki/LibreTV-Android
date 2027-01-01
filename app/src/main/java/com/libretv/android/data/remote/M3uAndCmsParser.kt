@@ -190,12 +190,12 @@ object M3uAndCmsParser {
         val info = VideoInfo(
             title = obj.str("vod_name"),
             cover = obj.str("vod_pic"),
-            desc = obj.str("vod_content")?.replace(Regex("<[^>]+>"), "")?.trim(),
+            desc = cleanDetailText(obj.str("vod_content") ?: obj.str("vod_blurb")),
             typeName = obj.str("type_name"),
             year = obj.str("vod_year"),
             area = obj.str("vod_area"),
-            director = obj.str("vod_director"),
-            actor = obj.str("vod_actor"),
+            director = cleanPeopleList(obj.str("vod_director") ?: obj.str("director")),
+            actor = cleanPeopleList(obj.str("vod_actor") ?: obj.str("actor")),
             remarks = obj.str("vod_remarks"),
             sourceKey = source.key,
             sourceName = source.name,
@@ -571,6 +571,27 @@ object M3uAndCmsParser {
                 part.isNotBlank() && key != "ac" && key != "at"
             }
         return if (keptParams.isEmpty()) base else "$base?${keptParams.joinToString("&")}"
+    }
+
+    private fun cleanDetailText(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw
+            .replace(Regex("<[^>]+>"), "")
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return cleaned.takeIf { it.isNotEmpty() }
+    }
+
+    private fun cleanPeopleList(raw: String?): String? {
+        val base = cleanDetailText(raw) ?: return null
+        val stripped = base
+            .replace(Regex("^(导演|主演|演员)\\s*[:：]\\s*"), "")
+            .trim(',', '，', '/', '、', ' ')
+        return stripped.takeIf { it.isNotEmpty() && it != "未知" && it != "内详" && it != "暂无" }
     }
 
     private fun JsonObject.str(key: String): String? {

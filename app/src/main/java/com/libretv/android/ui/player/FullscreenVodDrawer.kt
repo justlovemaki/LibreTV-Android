@@ -5,9 +5,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +38,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -74,28 +85,49 @@ fun FullscreenVodDrawer(
     episodes: List<EpisodeItem>,
     currentEpisodeIndex: Int,
     onSelectEpisode: (Int) -> Unit,
+    filmTitle: String = "",
+    descending: Boolean = false,
+    onToggleDescending: (() -> Unit)? = null,
     playRoutes: List<PlayRouteGroup> = emptyList(),
     selectedRouteIndex: Int = 0,
     onSelectRoute: ((Int) -> Unit)? = null,
     variants: List<SearchResultItem>,
     currentVariantKey: String?,
     speedOutcomes: Map<String, VodSourceSpeedOutcome>,
+    isSpeedTesting: Boolean = false,
+    speedProgressText: String = "",
     onSelectVariant: ((SearchResultItem) -> Unit)?,
+    onToggleSpeedProbe: (() -> Unit)? = null,
+    onSelectFastest: (() -> Unit)? = null,
+    initialTab: String = "episodes",
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalGlassPalette.current
     val hasMultiSources = variants.size > 1 && onSelectVariant != null
-    var activeTab by remember { mutableStateOf("episodes") }
+    var activeTab by remember { mutableStateOf(if (initialTab == "sources" && hasMultiSources) "sources" else "episodes") }
+    LaunchedEffect(visible, initialTab, hasMultiSources) {
+        if (visible) {
+            activeTab = if (initialTab == "sources" && hasMultiSources) "sources" else "episodes"
+        }
+    }
     if (activeTab == "sources" && !hasMultiSources) activeTab = "episodes"
 
-    val totalPages = ((episodes.size + OSD_EPISODE_PAGE_SIZE - 1) / OSD_EPISODE_PAGE_SIZE).coerceAtLeast(1)
-    var selectedPage by remember(episodes.size) {
-        mutableIntStateOf((currentEpisodeIndex.coerceAtLeast(0) / OSD_EPISODE_PAGE_SIZE).coerceIn(0, totalPages - 1))
+    val orderedEpisodes = remember(episodes, descending) {
+        val indexed = episodes.mapIndexed { idx, ep -> idx to ep }
+        if (descending) indexed.reversed() else indexed
     }
-    LaunchedEffect(visible, currentEpisodeIndex) {
+    val totalPages = ((orderedEpisodes.size + OSD_EPISODE_PAGE_SIZE - 1) / OSD_EPISODE_PAGE_SIZE).coerceAtLeast(1)
+    var selectedPage by remember(orderedEpisodes.size, descending) {
+        val pos = orderedEpisodes.indexOfFirst { it.first == currentEpisodeIndex }.coerceAtLeast(0)
+        mutableIntStateOf((pos / OSD_EPISODE_PAGE_SIZE).coerceIn(0, totalPages - 1))
+    }
+    LaunchedEffect(visible, currentEpisodeIndex, descending) {
         if (visible && currentEpisodeIndex >= 0) {
-            selectedPage = (currentEpisodeIndex / OSD_EPISODE_PAGE_SIZE).coerceIn(0, totalPages - 1)
+            val pos = orderedEpisodes.indexOfFirst { it.first == currentEpisodeIndex }
+            if (pos >= 0) {
+                selectedPage = (pos / OSD_EPISODE_PAGE_SIZE).coerceIn(0, totalPages - 1)
+            }
         }
     }
 
@@ -158,12 +190,54 @@ fun FullscreenVodDrawer(
                                     maxLines = 1,
                                 )
                             }
-                            LiquidGlassBox(
-                                shape = CircleShape,
-                                onClick = onDismiss,
-                                contentPadding = PaddingValues(6.dp),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(15.dp))
+                                if (activeTab == "episodes" && episodes.size > 1 && onToggleDescending != null) {
+                                    val sortInteraction = remember { MutableInteractionSource() }
+                                    val sortFocused by sortInteraction.collectIsFocusedAsState()
+                                    val sortShape = RoundedCornerShape(8.dp)
+                                    Row(
+                                        modifier = Modifier
+                                            .height(28.dp)
+                                            .clip(sortShape)
+                                            .background(
+                                                when {
+                                                    sortFocused -> palette.accent.copy(alpha = 0.28f)
+                                                    descending -> palette.accent.copy(alpha = 0.16f)
+                                                    else -> Color(0x1AFFFFFF)
+                                                }
+                                            )
+                                            .then(if (sortFocused) Modifier.border(BorderStroke(1.3.dp, palette.focusRing), sortShape) else Modifier)
+                                            .clickable(interactionSource = sortInteraction, indication = null, onClick = onToggleDescending)
+                                            .padding(horizontal = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.SwapVert,
+                                            contentDescription = "切换正倒序",
+                                            tint = if (descending) palette.accent else Color(0xFFCBD5E1),
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = if (descending) "倒序" else "正序",
+                                            color = if (descending) palette.accent else Color.White,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                                LiquidGlassBox(
+                                    shape = CircleShape,
+                                    onClick = onDismiss,
+                                    contentPadding = PaddingValues(6.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(15.dp))
+                                }
                             }
                         }
 
@@ -184,28 +258,134 @@ fun FullscreenVodDrawer(
                             val bestKey = remember(speedOutcomes) {
                                 speedOutcomes.values.filter { it.ok }.minByOrNull { it.rankScore() }?.variantKey
                             }
+                            val sortedVariants = remember(variants, currentVariantKey, speedOutcomes) {
+                                variants.sortedWith(
+                                    compareBy<SearchResultItem>(
+                                        { "${it.sourceKey}_${it.vodId}" != currentVariantKey },
+                                        {
+                                            val out = speedOutcomes["${it.sourceKey}_${it.vodId}"]
+                                            when {
+                                                out == null -> Long.MAX_VALUE - 2
+                                                out.ok -> out.rankScore()
+                                                else -> Long.MAX_VALUE
+                                            }
+                                        },
+                                    )
+                                )
+                            }
+                            if (onToggleSpeedProbe != null || onSelectFastest != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (onToggleSpeedProbe != null) {
+                                        LiquidGlassBox(
+                                            modifier = Modifier.weight(1f).height(32.dp),
+                                            shape = RoundedCornerShape(999.dp),
+                                            selected = isSpeedTesting,
+                                            subtle = !isSpeedTesting,
+                                            onClick = onToggleSpeedProbe,
+                                            contentPadding = PaddingValues(horizontal = 10.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.align(Alignment.Center),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                if (isSpeedTesting) {
+                                                    CircularProgressIndicator(modifier = Modifier.size(12.dp), color = palette.accent, strokeWidth = 1.8.dp)
+                                                    Icon(Icons.Rounded.Stop, contentDescription = "停止测速", tint = palette.warning, modifier = Modifier.size(13.dp))
+                                                } else {
+                                                    Icon(Icons.Rounded.Speed, contentDescription = "片源测速", tint = Color(0xFFCBD5E1), modifier = Modifier.size(13.dp))
+                                                }
+                                                Text(
+                                                    text = if (isSpeedTesting) "停止" else "测速",
+                                                    color = Color.White,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (onSelectFastest != null) {
+                                        LiquidGlassBox(
+                                            modifier = Modifier.weight(1f).height(32.dp),
+                                            shape = RoundedCornerShape(999.dp),
+                                            selected = bestKey != null,
+                                            onClick = {
+                                                onSelectFastest()
+                                                onDismiss()
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.align(Alignment.Center),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.Bolt,
+                                                    contentDescription = "选最速",
+                                                    tint = if (bestKey != null) palette.success else palette.accent,
+                                                    modifier = Modifier.size(13.dp),
+                                                )
+                                                Text(
+                                                    text = "选最速",
+                                                    color = Color.White,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (speedProgressText.isNotBlank()) {
+                                Text(
+                                    text = speedProgressText,
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 10.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                itemsIndexed(variants, key = { idx, v -> "vod_osd_src_${idx}_${v.sourceKey}_${v.vodId}" }) { idx, v ->
+                                itemsIndexed(sortedVariants, key = { _, v -> "vod_osd_src_${v.sourceKey}_${v.vodId}" }) { idx, v ->
                                     val vKey = "${v.sourceKey}_${v.vodId}"
                                     val isCurrent = vKey == currentVariantKey
                                     val outcome = speedOutcomes[vKey]
                                     val isFastest = bestKey != null && bestKey == vKey
+                                    val speedColor = when {
+                                        outcome == null -> Color(0xFF94A3B8)
+                                        !outcome.ok -> palette.danger
+                                        outcome.kbps != null -> when {
+                                            outcome.kbps >= 800 -> palette.success
+                                            outcome.kbps >= 250 -> palette.warning
+                                            else -> palette.danger
+                                        }
+                                        outcome.latencyMs <= 600 -> palette.success
+                                        outcome.latencyMs <= 1400 -> palette.warning
+                                        else -> Color(0xFFCBD5E1)
+                                    }
                                     LiquidGlassBox(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .animateItem()
                                             .then(if (isCurrent || (currentVariantKey == null && idx == 0)) Modifier.focusRequester(currentFocusRequester) else Modifier),
                                         shape = RoundedCornerShape(12.dp),
                                         selected = isCurrent,
+                                        subtle = !isCurrent,
                                         onClick = {
                                             onSelectVariant?.invoke(v)
                                             onDismiss()
                                         },
                                         focusScale = 1.02f,
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -222,22 +402,20 @@ fun FullscreenVodDrawer(
                                                 }
                                                 Text(
                                                     text = v.sourceName.ifBlank { v.sourceKey },
-                                                    color = Color.White,
+                                                    color = if (outcome?.ok == false) Color(0xFF94A3B8) else Color.White,
                                                     fontSize = 13.sp,
-                                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                                    fontWeight = if (isCurrent || isFastest) FontWeight.Bold else FontWeight.Medium,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
-                                            val rightLabel = when {
-                                                isCurrent -> "当前"
-                                                outcome != null -> outcome.formatBadge()
-                                                else -> v.remarks?.take(8).orEmpty()
-                                            }
+                                            val rightLabel = outcome?.formatBadge()
+                                                ?: v.remarks?.takeIf { it.isNotBlank() }?.take(8)
+                                                ?: if (isSpeedTesting) "测速中..." else if (isCurrent) "当前" else ""
                                             if (rightLabel.isNotBlank()) {
                                                 Text(
                                                     text = rightLabel,
-                                                    color = if (isCurrent) palette.accent else Color(0xFF94A3B8),
+                                                    color = if (outcome != null) speedColor else if (isCurrent) palette.accent else Color(0xFF94A3B8),
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     maxLines = 1,
@@ -286,9 +464,16 @@ fun FullscreenVodDrawer(
                                 ) {
                                     items(totalPages) { pageIdx ->
                                         val start = pageIdx * OSD_EPISODE_PAGE_SIZE + 1
-                                        val end = ((pageIdx + 1) * OSD_EPISODE_PAGE_SIZE).coerceAtMost(episodes.size)
+                                        val end = ((pageIdx + 1) * OSD_EPISODE_PAGE_SIZE).coerceAtMost(orderedEpisodes.size)
+                                        val label = if (!descending) {
+                                            "$start-$end"
+                                        } else {
+                                            val hi = orderedEpisodes.size - start + 1
+                                            val lo = orderedEpisodes.size - end + 1
+                                            "$hi-$lo"
+                                        }
                                         GlassPillTab(
-                                            label = "$start-$end",
+                                            label = label,
                                             selected = selectedPage == pageIdx,
                                             compact = true,
                                             onClick = { selectedPage = pageIdx },
@@ -297,8 +482,8 @@ fun FullscreenVodDrawer(
                                 }
                             }
 
-                            val shortLabels = remember(episodes) {
-                                EpisodeLabelFormatter.formatLabels(episodes)
+                            val shortLabels = remember(episodes, filmTitle) {
+                                EpisodeLabelFormatter.formatLabels(episodes, filmTitle)
                             }
                             val curRawName = episodes.getOrNull(currentEpisodeIndex)?.name?.trim().orEmpty()
                             val curShort = shortLabels.getOrNull(currentEpisodeIndex).orEmpty()
@@ -321,10 +506,13 @@ fun FullscreenVodDrawer(
                                 )
                             }
 
-                            val startIdx = (selectedPage * OSD_EPISODE_PAGE_SIZE).coerceAtMost(episodes.size)
-                            val endIdx = ((selectedPage + 1) * OSD_EPISODE_PAGE_SIZE).coerceAtMost(episodes.size)
-                            val pageSlice = remember(episodes, startIdx, endIdx) {
-                                (startIdx until endIdx).map { it to episodes[it] }
+                            val startIdx = (selectedPage * OSD_EPISODE_PAGE_SIZE).coerceAtMost(orderedEpisodes.size)
+                            val endIdx = ((selectedPage + 1) * OSD_EPISODE_PAGE_SIZE).coerceAtMost(orderedEpisodes.size)
+                            val pageSlice = remember(orderedEpisodes, startIdx, endIdx) {
+                                orderedEpisodes.subList(startIdx, endIdx)
+                            }
+                            val hasCurrentInPage = remember(pageSlice, currentEpisodeIndex) {
+                                pageSlice.any { it.first == currentEpisodeIndex }
                             }
 
                             LazyVerticalGrid(
@@ -334,9 +522,9 @@ fun FullscreenVodDrawer(
                                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 verticalArrangement = Arrangement.spacedBy(7.dp),
                             ) {
-                                itemsIndexed(pageSlice, key = { _, pair -> "vod_osd_ep_${pair.first}" }) { slicePos, (origIdx, ep) ->
+                                itemsIndexed(pageSlice, key = { _, pair -> "vod_osd_ep_${selectedRouteIndex}_${pair.first}" }) { slicePos, (origIdx, ep) ->
                                     val isCurrent = origIdx == currentEpisodeIndex
-                                    val shouldAnchor = isCurrent || (currentEpisodeIndex !in startIdx until endIdx && slicePos == 0)
+                                    val shouldAnchor = isCurrent || (!hasCurrentInPage && slicePos == 0)
                                     val shortText = shortLabels.getOrElse(origIdx) { ep.name ?: "第${origIdx + 1}集" }
                                     EpisodeTileButton(
                                         label = shortText,
