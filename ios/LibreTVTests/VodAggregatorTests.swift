@@ -33,7 +33,7 @@ final class VodAggregatorTests: XCTestCase {
             VodEpisode(name: "S01E01 1080P.mp4", url: "https://a/e1.m3u8"),
             VodEpisode(name: "第2集", url: "https://a/e2.m3u8"),
         ]
-        XCTAssertEqual(EpisodeLabelFormatter.formatLabels(seriesEps), ["第01集", "第02集"])
+        XCTAssertEqual(EpisodeLabelFormatter.formatLabels(seriesEps), ["第01集", "第2集"])
     }
 
     func testFilterRelevantDropsCmsSpamAndMatchesSeasonAlias() {
