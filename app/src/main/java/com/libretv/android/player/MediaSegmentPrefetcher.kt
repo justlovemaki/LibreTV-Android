@@ -8,22 +8,21 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URI
 import java.util.LinkedHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * 多线程 HLS 分片预缓冲引擎：
@@ -54,10 +53,30 @@ class MediaSegmentPrefetcher(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val semaphore = Semaphore(maxConcurrency.coerceIn(1, 4))
 
+    /** API 21+ 兼容的轻量同步等待槽，避免在 ExoPlayer IO 线程里使用 runBlocking */
+    private class InFlightSlot {
+        private val latch = CountDownLatch(1)
+        @Volatile
+        private var result: ByteArray? = null
+
+        fun complete(data: ByteArray?) {
+            if (latch.count > 0L) {
+                result = data
+                latch.countDown()
+            }
+        }
+
+        fun await(timeoutMs: Long): ByteArray? {
+            return if (runCatching { latch.await(timeoutMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)) {
+                result
+            } else null
+        }
+    }
+
     private val lock = Any()
     private val cache = LinkedHashMap<String, ByteArray>(16, 0.75f, true)
     private var currentCacheBytes: Int = 0
-    private val inFlight = HashMap<String, CompletableDeferred<ByteArray?>>()
+    private val inFlight = HashMap<String, InFlightSlot>()
     private val inFlightJobs = HashMap<String, Job>()
 
     private var playlistSegments: List<String> = emptyList()
@@ -65,11 +84,11 @@ class MediaSegmentPrefetcher(
 
     fun reset() {
         val jobsToCancel: List<Job>
-        val deferredsToFinish: List<CompletableDeferred<ByteArray?>>
+        val slotsToFinish: List<InFlightSlot>
         synchronized(lock) {
             jobsToCancel = inFlightJobs.values.toList()
             inFlightJobs.clear()
-            deferredsToFinish = inFlight.values.toList()
+            slotsToFinish = inFlight.values.toList()
             inFlight.clear()
             cache.clear()
             currentCacheBytes = 0
@@ -77,7 +96,7 @@ class MediaSegmentPrefetcher(
             segmentIndexMap = emptyMap()
         }
         jobsToCancel.forEach { it.cancel() }
-        deferredsToFinish.forEach { it.complete(null) }
+        slotsToFinish.forEach { it.complete(null) }
     }
 
     /** 解析点播媒体播放列表（含 #EXTINF 且非主清单），并立即预取首段后续分片 */
@@ -113,7 +132,7 @@ class MediaSegmentPrefetcher(
 
         val idx: Int?
         var cached: ByteArray? = null
-        var pending: CompletableDeferred<ByteArray?>? = null
+        var pending: InFlightSlot? = null
 
         synchronized(lock) {
             idx = segmentIndexMap[url]
@@ -132,12 +151,8 @@ class MediaSegmentPrefetcher(
 
         if (cached != null) return cached
 
-        val deferred = pending ?: return null
-        val joined = runCatching {
-            runBlocking {
-                withTimeoutOrNull(INFLIGHT_JOIN_TIMEOUT_MS) { deferred.await() }
-            }
-        }.getOrNull()
+        val slot = pending ?: return null
+        val joined = slot.await(INFLIGHT_JOIN_TIMEOUT_MS)
 
         if (joined != null) {
             synchronized(lock) {
@@ -154,7 +169,7 @@ class MediaSegmentPrefetcher(
         if (!enabled || liveMode) return
         val targets: List<String>
         val staleJobs = ArrayList<Job>()
-        val staleDeferreds = ArrayList<CompletableDeferred<ByteArray?>>()
+        val staleSlots = ArrayList<InFlightSlot>()
 
         synchronized(lock) {
             val segs = playlistSegments
@@ -171,7 +186,7 @@ class MediaSegmentPrefetcher(
                 if (!windowSet.contains(u)) {
                     staleJobs.add(job)
                     iter.remove()
-                    inFlight.remove(u)?.let { staleDeferreds.add(it) }
+                    inFlight.remove(u)?.let { staleSlots.add(it) }
                 }
             }
 
@@ -184,8 +199,8 @@ class MediaSegmentPrefetcher(
                 }
             }
             targets.forEach { u ->
-                val def = CompletableDeferred<ByteArray?>()
-                inFlight[u] = def
+                val slot = InFlightSlot()
+                inFlight[u] = slot
                 val job = scope.launch {
                     val bytes = fetchSegment(u)
                     synchronized(lock) {
@@ -195,14 +210,14 @@ class MediaSegmentPrefetcher(
                             putCacheLocked(u, bytes)
                         }
                     }
-                    def.complete(bytes)
+                    slot.complete(bytes)
                 }
                 inFlightJobs[u] = job
             }
         }
 
         staleJobs.forEach { it.cancel() }
-        staleDeferreds.forEach { it.complete(null) }
+        staleSlots.forEach { it.complete(null) }
     }
 
     private suspend fun fetchSegment(url: String): ByteArray? = semaphore.withPermit {

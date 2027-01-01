@@ -6,6 +6,7 @@ import com.libretv.android.data.model.LivePlaylistResponse
 import com.libretv.android.data.model.LiveSourceConfig
 import com.libretv.android.data.model.ServerConnectionConfig
 import com.libretv.android.data.model.SourceConfig
+import com.libretv.android.data.model.VodFavoriteItem
 import com.libretv.android.data.model.WatchHistoryItem
 import com.libretv.android.data.remote.M3uAndCmsParser
 import kotlinx.coroutines.Dispatchers
@@ -35,16 +36,18 @@ class ConfigSyncManager(
         val addedVod: Int,
         val addedLive: Int,
         val addedFavs: Int,
+        val addedVodFavs: Int = 0,
         val addedHistory: Int,
         val restoredPrefs: Boolean,
         val skippedSpiders: Int = 0,
     ) {
         fun toUserMessage(): String = buildString {
-            if (addedVod == 0 && addedLive == 0 && addedFavs == 0 && addedHistory == 0 && !restoredPrefs && skippedSpiders > 0) {
+            if (addedVod == 0 && addedLive == 0 && addedFavs == 0 && addedVodFavs == 0 && addedHistory == 0 && !restoredPrefs && skippedSpiders > 0) {
                 append("未导入可用源：该 TVBox 配置含 $skippedSpiders 个 JAR 爬虫源（type=3），暂不支持执行 spider.jar")
                 return@buildString
             }
             append("导入成功：新增 $addedVod 个点播源，$addedLive 个直播源")
+            if (addedVodFavs > 0) append("，$addedVodFavs 部追剧收藏")
             if (addedFavs > 0) append("，$addedFavs 个频道收藏")
             if (addedHistory > 0) append("，$addedHistory 条历史")
             if (restoredPrefs) append("，已同步偏好设置")
@@ -171,6 +174,38 @@ class ConfigSyncManager(
             store.saveWatchHistory(byFilm.values.sortedByDescending { it.updatedAt })
         }
 
+        // 5b. 合并追剧收藏（按标准化片名去重，保留较新记录并合并置顶与已知集数）
+        var addedVodFavs = 0
+        if (bundle.vodFavorites.isNotEmpty()) {
+            val existingVodFavs = store.vodFavoritesFlow.first()
+            val byFilm = LinkedHashMap<String, VodFavoriteItem>()
+            existingVodFavs.forEach { byFilm[VodAggregator.normalizeTitle(it.title)] = it }
+            bundle.vodFavorites.forEach { item ->
+                val filmKey = VodAggregator.normalizeTitle(item.title)
+                val prev = byFilm[filmKey]
+                if (prev == null) {
+                    byFilm[filmKey] = item
+                    addedVodFavs++
+                } else {
+                    val itemTs = maxOf(item.updatedAt, item.addedAt)
+                    val prevTs = maxOf(prev.updatedAt, prev.addedAt)
+                    val base = if (itemTs > prevTs) item else prev
+                    byFilm[filmKey] = base.copy(
+                        pinned = prev.pinned || item.pinned,
+                        knownEpisodeCount = maxOf(prev.knownEpisodeCount, item.knownEpisodeCount),
+                        lastWatchedEpisodeIndex = maxOf(prev.lastWatchedEpisodeIndex, item.lastWatchedEpisodeIndex),
+                    )
+                }
+            }
+            store.saveVodFavorites(
+                byFilm.values.sortedWith(
+                    compareByDescending<VodFavoriteItem> { it.hasUpdate }
+                        .thenByDescending { it.pinned }
+                        .thenByDescending { maxOf(it.updatedAt, it.addedAt) }
+                )
+            )
+        }
+
         // 6. 还原偏好（filterAdult / recommendSource）
         var restoredPrefs = false
         if (bundle.filterAdult != null || bundle.recommendSource != null) {
@@ -186,13 +221,14 @@ class ConfigSyncManager(
             addedVod = addedVod,
             addedLive = addedLive,
             addedFavs = addedFavs,
+            addedVodFavs = addedVodFavs,
             addedHistory = addedHistory,
             restoredPrefs = restoredPrefs,
             skippedSpiders = bundle.skippedSpiderCount,
         )
     }
 
-    /** 导出与 LibreTV Web 完全一致的 LibreTV-Settings v2.0.0 JSON */
+    /** 导出与 LibreTV Web 完全一致的 LibreTV-Settings v2.0.0 JSON（附带向后兼容的 vodFavorites 追剧清单） */
     fun exportSettingsJson(
         serverConfig: ServerConnectionConfig,
         recommendSource: String,
@@ -201,6 +237,7 @@ class ConfigSyncManager(
         allLiveSources: List<LiveSourceConfig>,
         favoriteChannels: Set<String>,
         watchHistory: List<WatchHistoryItem>,
+        vodFavorites: List<VodFavoriteItem> = emptyList(),
     ): String {
         val exportableLive = allLiveSources.filter {
             it.origin != "default" && !it.url.startsWith(SettingsStore.LOCAL_M3U_SCHEME)
@@ -271,6 +308,29 @@ class ConfigSyncManager(
             }
         }
 
+        val vodFavoritesArr = buildJsonArray {
+            vodFavorites.forEach { f ->
+                add(buildJsonObject {
+                    put("sourceKey", JsonPrimitive(f.sourceKey))
+                    put("sourceName", JsonPrimitive(f.sourceName))
+                    if (!f.sourceUrl.isNullOrBlank()) put("sourceUrl", JsonPrimitive(f.sourceUrl))
+                    put("vodId", JsonPrimitive(f.vodId))
+                    put("title", JsonPrimitive(f.title))
+                    if (!f.cover.isNullOrBlank()) put("cover", JsonPrimitive(f.cover))
+                    if (!f.remarks.isNullOrBlank()) put("remarks", JsonPrimitive(f.remarks))
+                    put("addedAt", JsonPrimitive(f.addedAt))
+                    put("knownEpisodeCount", JsonPrimitive(f.knownEpisodeCount))
+                    if (!f.latestEpisodeName.isNullOrBlank()) put("latestEpisodeName", JsonPrimitive(f.latestEpisodeName))
+                    put("lastWatchedEpisodeIndex", JsonPrimitive(f.lastWatchedEpisodeIndex))
+                    put("hasUpdate", JsonPrimitive(f.hasUpdate))
+                    put("newEpisodeCount", JsonPrimitive(f.newEpisodeCount))
+                    put("pinned", JsonPrimitive(f.pinned))
+                    put("lastCheckedAt", JsonPrimitive(f.lastCheckedAt))
+                    put("updatedAt", JsonPrimitive(f.updatedAt))
+                })
+            }
+        }
+
         val root = buildJsonObject {
             put("name", JsonPrimitive("LibreTV-Settings"))
             put("time", JsonPrimitive(System.currentTimeMillis().toString()))
@@ -278,6 +338,9 @@ class ConfigSyncManager(
             put("data", buildJsonObject {
                 put("libretv-settings", JsonPrimitive(zustandSnapshot.toString()))
                 put("viewingHistory", JsonPrimitive(historyArr.toString()))
+                if (vodFavorites.isNotEmpty()) {
+                    put("vodFavorites", JsonPrimitive(vodFavoritesArr.toString()))
+                }
             })
         }
         return prettyJson.encodeToString(JsonObject.serializer(), root)

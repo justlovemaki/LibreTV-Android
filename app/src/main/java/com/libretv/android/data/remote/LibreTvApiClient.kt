@@ -4,18 +4,13 @@ import com.libretv.android.data.config.AppEndpoints
 import com.libretv.android.data.model.AuthLoginResponse
 import com.libretv.android.data.model.AuthStatusResponse
 import com.libretv.android.data.model.BangumiCalendarDay
-import com.libretv.android.data.model.BangumiCalendarResponse
-import com.libretv.android.data.model.BangumiRawDay
-import com.libretv.android.data.model.DoubanCategories
 import com.libretv.android.data.model.EpisodeItem
 import com.libretv.android.data.model.ImportedConfigBundle
 import com.libretv.android.data.model.LiveEpgResponse
 import com.libretv.android.data.model.LivePlaylistResponse
 import com.libretv.android.data.model.LiveProbeOutcome
 import com.libretv.android.data.model.LoginRequestBody
-import com.libretv.android.data.model.ProbeRequestBody
 import com.libretv.android.data.model.RecommendItem
-import com.libretv.android.data.model.RecommendListResponse
 import com.libretv.android.data.model.SearchRequestBody
 import com.libretv.android.data.model.SearchResultItem
 import com.libretv.android.data.model.SearchStreamChunk
@@ -46,7 +41,6 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.ConnectionSpec
@@ -57,7 +51,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.IDN
 import java.net.URLEncoder
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -90,9 +83,7 @@ class LibreTvApiClient {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val defaultUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-    private val doubanMobileUa = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-    private val bangumiUa = AppEndpoints.PROJECT_USER_AGENT
-    // 首页推荐/热榜/新番专用轻量客户端：复用连接池，单节点快速失败以便及时切入下一个 CDN 镜像
+    // 短超时轻量客户端（订阅抓取与外部接口）
     private val recommendHttpClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
             .connectTimeout(8, TimeUnit.SECONDS)
@@ -100,8 +91,29 @@ class LibreTvApiClient {
             .callTimeout(15, TimeUnit.SECONDS)
             .build()
     }
-    // 记录每个 (type|tag) 首页实际命中的 sort，确保后续分页与首页保持同一排序
-    private val doubanEffectiveSortCache = ConcurrentHashMap<String, String>()
+
+    internal val recommendationApi: RecommendationApiClient by lazy {
+        RecommendationApiClient(
+            okHttpClient = okHttpClient,
+            json = json,
+            jsonMediaType = jsonMediaType,
+            defaultUa = defaultUa,
+            buildServerRequest = ::buildServerRequest,
+            applyProxyTemplate = ::applyProxyTemplate,
+        )
+    }
+
+    internal val liveApi: LiveApiClient by lazy {
+        LiveApiClient(
+            okHttpClient = okHttpClient,
+            json = json,
+            jsonMediaType = jsonMediaType,
+            defaultUa = defaultUa,
+            buildServerRequest = ::buildServerRequest,
+            buildTextFetchCandidates = ::buildTextFetchCandidates,
+            fetchTextWithFallback = ::fetchTextWithFallback,
+        )
+    }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
     private fun cleanBase(baseUrl: String): String = baseUrl.trim().trimEnd('/')
@@ -282,15 +294,8 @@ class LibreTvApiClient {
         }
     }
 
-    // ==================== Home Recommendations (100% Standalone + Fallback) ====================
+    // ==================== Home Recommendations (Delegated to RecommendationApiClient) ====================
 
-    /**
-     * 豆瓣分类推荐（支持分页加载更多）：
-     * 1. 原站直连 movie.douban.com（带 Referer 与 sort 自动回退）
-     * 2. 内置 cmliussss CDN 镜像（腾讯云 .net → 阿里云 .com）
-     * 3. 用户自定义回退代理（如有）
-     * 4. 已连 LibreTV 服务端回退（如有）
-     */
     suspend fun getDoubanRecommend(
         config: ServerConnectionConfig,
         serverVerified: Boolean,
@@ -298,402 +303,40 @@ class LibreTvApiClient {
         tag: String,
         pageStart: Int = 0,
         pageSize: Int = 30,
-    ): Result<List<RecommendItem>> = withContext(Dispatchers.IO) {
-        try {
-            val cacheKey = "$type|$tag"
-            val defaultSort = if (type == "movie" && tag in DoubanCategories.MOVIE_RANK_FIRST_TAGS) "rank" else "recommend"
-            val preferredSort = doubanEffectiveSortCache[cacheKey] ?: defaultSort
-            // 仅首页(pageStart==0)允许在「HTTP成功但返回空列表」时回退其它 sort；
-            // 分页加载始终沿用首页已验证生效的 sort，避免翻页乱序或重复。
-            val sortCandidates = if (pageStart == 0) {
-                listOf(preferredSort, defaultSort, "rank", "time", "recommend").distinct()
-            } else {
-                listOf(preferredSort)
-            }
+    ): Result<List<RecommendItem>> = recommendationApi.getDoubanRecommend(config, serverVerified, type, tag, pageStart, pageSize)
 
-            fun buildDoubanPath(sort: String): String =
-                "/j/search_subjects?type=${enc(type)}&tag=${enc(tag)}&sort=$sort&page_limit=$pageSize&page_start=$pageStart"
-
-            val directAndMirrorBases = AppEndpoints.Douban.RECOMMEND_BASES
-
-            var lastErr: Throwable? = null
-            var confirmedEmpty = false
-            for (base in directAndMirrorBases) {
-                var baseGotEmpty = false
-                for (sort in sortCandidates) {
-                    val target = "$base${buildDoubanPath(sort)}"
-                    val attempt = try {
-                        val req = Request.Builder()
-                            .url(target)
-                            .header("User-Agent", defaultUa)
-                            .header("Referer", AppEndpoints.Douban.REFERER_WEB)
-                            .header("Accept", "application/json")
-                            .get()
-                            .build()
-                        recommendHttpClient.newCall(req).execute().use { res ->
-                            if (!res.isSuccessful) error("HTTP ${res.code}")
-                            Result.success(parseDoubanSubjects(res.body?.string().orEmpty(), type == "tv"))
-                        }
-                    } catch (ce: kotlinx.coroutines.CancellationException) {
-                        throw ce
-                    } catch (t: Throwable) {
-                        Result.failure(t)
-                    }
-                    if (attempt.isSuccess) {
-                        val list = attempt.getOrDefault(emptyList())
-                        if (list.isNotEmpty()) {
-                            if (pageStart == 0) doubanEffectiveSortCache[cacheKey] = sort
-                            return@withContext Result.success(list)
-                        }
-                        baseGotEmpty = true
-                    } else {
-                        // 当前节点出现网络故障 / 403 限流时立即切下一个镜像，不在故障节点上重复打其他 sort
-                        lastErr = attempt.exceptionOrNull()
-                        baseGotEmpty = false
-                        break
-                    }
-                }
-                if (baseGotEmpty) {
-                    confirmedEmpty = true
-                    // 该节点所有候选 sort 均返回合法空数组（如分页翻到底），无需继续重复打镜像
-                    break
-                }
-            }
-            // 分页翻到末尾返回空列表属于正常结束，不再报错
-            if (pageStart > 0 && confirmedEmpty) {
-                return@withContext Result.success(emptyList())
-            }
-
-            // 回退 1：自定义代理（仅在直连与内置镜像均未拿到有效数据时触发）
-            if (!confirmedEmpty && config.fallbackProxyUrl.isNotBlank()) {
-                var proxyGotEmpty = false
-                for (sort in sortCandidates) {
-                    val target = "${AppEndpoints.Douban.WEB_BASE}${buildDoubanPath(sort)}"
-                    val proxyAttempt = try {
-                        val req = Request.Builder()
-                            .url(applyProxyTemplate(config.fallbackProxyUrl, target))
-                            .header("User-Agent", defaultUa)
-                            .header("Accept", "application/json")
-                            .get()
-                            .build()
-                        recommendHttpClient.newCall(req).execute().use { res ->
-                            if (!res.isSuccessful) error("HTTP ${res.code}")
-                            Result.success(parseDoubanSubjects(res.body?.string().orEmpty(), type == "tv"))
-                        }
-                    } catch (ce: kotlinx.coroutines.CancellationException) {
-                        throw ce
-                    } catch (t: Throwable) {
-                        Result.failure(t)
-                    }
-                    if (proxyAttempt.isSuccess) {
-                        val list = proxyAttempt.getOrDefault(emptyList())
-                        if (list.isNotEmpty()) {
-                            if (pageStart == 0) doubanEffectiveSortCache[cacheKey] = sort
-                            return@withContext Result.success(list)
-                        }
-                        proxyGotEmpty = true
-                    } else {
-                        break
-                    }
-                }
-                if (pageStart > 0 && proxyGotEmpty) {
-                    return@withContext Result.success(emptyList())
-                }
-            }
-
-            // 回退 2：若已连 LibreTV 服务端，则走服务端接口
-            if (serverVerified && config.baseUrl.isNotBlank()) {
-                val req = buildServerRequest(
-                    config,
-                    "/api/douban?type=${enc(type)}&tag=${enc(tag)}&pageStart=$pageStart&pageSize=$pageSize"
-                ).get().build()
-                recommendHttpClient.newCall(req).execute().use { res ->
-                    val text = res.body?.string().orEmpty()
-                    if (!res.isSuccessful) error("豆瓣推荐加载失败 (HTTP ${res.code})")
-                    return@withContext Result.success(json.decodeFromString<RecommendListResponse>(text).items)
-                }
-            }
-
-            Result.failure(lastErr ?: IllegalStateException("豆瓣推荐获取失败"))
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            Result.failure(t)
-        }
-    }
-
-    private fun parseDoubanSubjects(rawJson: String, isTv: Boolean): List<RecommendItem> {
-        val root = json.parseToJsonElement(rawJson).jsonObject
-        val arr = root["subjects"] as? JsonArray ?: return emptyList()
-        return arr.mapNotNull { el ->
-            val o = el as? JsonObject ?: return@mapNotNull null
-            val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-            val title = o["title"]?.jsonPrimitive?.contentOrNull?.trim() ?: return@mapNotNull null
-            val cover = o["cover"]?.jsonPrimitive?.contentOrNull?.trim() ?: return@mapNotNull null
-            val rate = o["rate"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "0" }
-            RecommendItem(id = id, title = title, cover = cover, rating = rate, isTv = isTv)
-        }
-    }
-
-    /**
-     * 影视热榜：直连 60s 主实例 → 官方实例回退 → 自定义回退代理 → 可选 LibreTV 服务端回退；
-     * 因豆瓣周榜上游仅返回 Top 10（扣去焦点卡片后仅剩 9 条），不足 24 条时自动补齐同分类豆瓣热门片单（去重）。
-     */
     suspend fun getHotList(
         config: ServerConnectionConfig,
         serverVerified: Boolean,
         listId: String,
-    ): Result<List<RecommendItem>> = withContext(Dispatchers.IO) {
-        try {
-            val baseList = try {
-                fetchStandaloneHotList(listId, config).takeIf { it.isNotEmpty() }
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                null
-            } ?: run {
-                if (serverVerified && config.baseUrl.isNotBlank()) {
-                    val req = buildServerRequest(config, "/api/hot-list?id=${enc(listId)}").get().build()
-                    okHttpClient.newCall(req).execute().use { res ->
-                        val text = res.body?.string().orEmpty()
-                        if (!res.isSuccessful) error("榜单加载失败 (HTTP ${res.code})")
-                        json.decodeFromString<RecommendListResponse>(text).items
-                    }
-                } else emptyList()
-            }
+    ): Result<List<RecommendItem>> = recommendationApi.getHotList(config, serverVerified, listId)
 
-            val supplementPair = when (listId) {
-                "douban_movie_weekly" -> "movie" to "热门"
-                "douban_tv_chinese" -> "tv" to "国产剧"
-                "douban_tv_global" -> "tv" to "美剧"
-                "douban_show_chinese" -> "tv" to "综艺"
-                "douban_show_global" -> "tv" to "热门"
-                "baidu_teleplay" -> "tv" to "国产剧"
-                else -> "movie" to "热门"
-            }
-
-            if (baseList.size >= 24) return@withContext Result.success(baseList)
-
-            val extra = getDoubanRecommend(
-                config = config,
-                serverVerified = serverVerified,
-                type = supplementPair.first,
-                tag = supplementPair.second,
-                pageStart = 0,
-                pageSize = 24,
-            ).getOrDefault(emptyList())
-
-            val seenTitles = LinkedHashSet<String>()
-            val merged = buildList {
-                baseList.forEach { if (seenTitles.add(it.title.trim().lowercase())) add(it) }
-                extra.forEach { if (seenTitles.add(it.title.trim().lowercase())) add(it) }
-            }
-            if (merged.isEmpty()) error("热榜获取失败")
-            Result.success(merged)
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            Result.failure(t)
-        }
-    }
-
-    private fun fetchStandaloneHotList(listId: String, config: ServerConnectionConfig): List<RecommendItem> {
-        val (endpoint, isTv, rexxarCollectionId) = when (listId) {
-            "douban_movie_weekly" -> Triple("/v2/douban/weekly/movie", false, "movie_weekly_best")
-            "douban_tv_chinese" -> Triple("/v2/douban/weekly/tv_chinese", true, "tv_chinese_best_weekly")
-            "douban_tv_global" -> Triple("/v2/douban/weekly/tv_global", true, "tv_global_best_weekly")
-            "douban_show_chinese" -> Triple("/v2/douban/weekly/show_chinese", true, "show_chinese_best_weekly")
-            "douban_show_global" -> Triple("/v2/douban/weekly/show_global", true, "show_global_best_weekly")
-            "baidu_teleplay" -> Triple("/v2/baidu/teleplay", true, null)
-            else -> Triple("/v2/douban/weekly/movie", false, "movie_weekly_best")
-        }
-        val bases = AppEndpoints.HotList.API_BASES
-        var lastErr: Throwable? = null
-
-        // 1. 优先 60s 双实例直连
-        for (base in bases) {
-            try {
-                val req = Request.Builder()
-                    .url("$base$endpoint")
-                    .header("User-Agent", bangumiUa)
-                    .header("Accept", "application/json")
-                    .get()
-                    .build()
-                recommendHttpClient.newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) error("HTTP ${res.code}")
-                    val parsed = parseHotListItems(res.body?.string().orEmpty(), isTv)
-                    if (parsed.isNotEmpty()) return parsed
-                }
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                throw ce
-            } catch (t: Throwable) {
-                lastErr = t
-            }
-        }
-
-        // 2. 若 60s 双实例均不可用，5 个豆瓣周榜自动回退豆瓣 Rexxar CDN 镜像（腾讯/阿里/原站）
-        if (rexxarCollectionId != null) {
-            val rexxarPath = "/rexxar/api/v2/subject_collection/$rexxarCollectionId/items?start=0&count=20"
-            for (base in AppEndpoints.Douban.REXXAR_BASES) {
-                try {
-                    val req = Request.Builder()
-                        .url("$base$rexxarPath")
-                        .header("User-Agent", doubanMobileUa)
-                        .header("Referer", AppEndpoints.Douban.REFERER_MOBILE)
-                        .header("Accept", "application/json")
-                        .get()
-                        .build()
-                    recommendHttpClient.newCall(req).execute().use { res ->
-                        if (!res.isSuccessful) error("HTTP ${res.code}")
-                        val parsed = parseDoubanRexxarItems(res.body?.string().orEmpty(), isTv)
-                        if (parsed.isNotEmpty()) return parsed
-                    }
-                } catch (ce: kotlinx.coroutines.CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    lastErr = t
-                }
-            }
-        }
-
-        // 3. 若配置了自定义回退代理，经代理重试 60s 实例
-        if (config.fallbackProxyUrl.isNotBlank()) {
-            for (base in bases) {
-                try {
-                    val req = Request.Builder()
-                        .url(applyProxyTemplate(config.fallbackProxyUrl, "$base$endpoint"))
-                        .header("User-Agent", bangumiUa)
-                        .header("Accept", "application/json")
-                        .get()
-                        .build()
-                    recommendHttpClient.newCall(req).execute().use { res ->
-                        if (!res.isSuccessful) error("HTTP ${res.code}")
-                        val parsed = parseHotListItems(res.body?.string().orEmpty(), isTv)
-                        if (parsed.isNotEmpty()) return parsed
-                    }
-                } catch (ce: kotlinx.coroutines.CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    lastErr = t
-                }
-            }
-        }
-
-        throw lastErr ?: IllegalStateException("热榜获取失败")
-    }
-
-    private fun parseDoubanRexxarItems(rawJson: String, isTv: Boolean): List<RecommendItem> {
-        val root = json.parseToJsonElement(rawJson).jsonObject
-        val arr = root["subject_collection_items"] as? JsonArray ?: return emptyList()
-        return arr.mapIndexedNotNull { idx, el ->
-            val o = el as? JsonObject ?: return@mapIndexedNotNull null
-            val title = o["title"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                ?: return@mapIndexedNotNull null
-            val picObj = o["pic"] as? JsonObject
-            val coverObj = o["cover"] as? JsonObject
-            val cover = (
-                picObj?.get("large")?.jsonPrimitive?.contentOrNull
-                    ?: picObj?.get("normal")?.jsonPrimitive?.contentOrNull
-                    ?: coverObj?.get("url")?.jsonPrimitive?.contentOrNull
-                    ?: (o["cover"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
-                )?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapIndexedNotNull null
-            val ratingObj = o["rating"] as? JsonObject
-            val ratingVal = ratingObj?.get("value")?.jsonPrimitive?.doubleOrNull
-            val rating = ratingVal?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }
-            val id = o["id"]?.jsonPrimitive?.contentOrNull ?: "rexxar_$idx"
-            RecommendItem(id = id, title = title, cover = cover, rating = rating, isTv = isTv)
-        }
-    }
-
-    private fun parseHotListItems(rawJson: String, isTv: Boolean): List<RecommendItem> {
-        val root = json.parseToJsonElement(rawJson).jsonObject
-        val dataArr = root["data"] as? JsonArray ?: return emptyList()
-        return dataArr.mapIndexedNotNull { idx, el ->
-            val o = el as? JsonObject ?: return@mapIndexedNotNull null
-            val title = o["title"]?.jsonPrimitive?.contentOrNull?.trim() ?: return@mapIndexedNotNull null
-            val cover = (o["cover"] ?: o["cover_proxy"])?.jsonPrimitive?.contentOrNull?.trim()
-                ?: return@mapIndexedNotNull null
-            val rating = o["rating"]?.jsonPrimitive?.contentOrNull?.takeIf { it != "0" && it != "0.0" }
-            val id = o["id"]?.jsonPrimitive?.contentOrNull ?: "hot_$idx"
-            RecommendItem(id = id, title = title, cover = cover, rating = rating, isTv = isTv)
-        }
-    }
-
-    /** Bangumi 新番表：直连 api.bgm.tv → 自定义回退代理 → 可选服务端回退 */
     suspend fun getBangumiCalendar(
         config: ServerConnectionConfig,
         serverVerified: Boolean,
-    ): Result<List<BangumiCalendarDay>> = withContext(Dispatchers.IO) {
-        try {
-            val baseUrls = AppEndpoints.Bangumi.CALENDAR_URLS
-            val candidates = buildList {
-                addAll(baseUrls)
-                if (config.fallbackProxyUrl.isNotBlank()) {
-                    baseUrls.forEach { add(applyProxyTemplate(config.fallbackProxyUrl, it)) }
-                }
-            }.distinct()
+    ): Result<List<BangumiCalendarDay>> = recommendationApi.getBangumiCalendar(config, serverVerified)
 
-            var lastErr: Throwable? = null
-            for (url in candidates) {
-                try {
-                    val req = Request.Builder()
-                        .url(url)
-                        .header("User-Agent", bangumiUa)
-                        .header("Accept", "application/json")
-                        .get()
-                        .build()
-                    recommendHttpClient.newCall(req).execute().use { res ->
-                        val text = res.body?.string().orEmpty()
-                        if (!res.isSuccessful) error("Bangumi API 返回 HTTP ${res.code}")
-                        val days = parseBangumiCalendar(text)
-                        if (days.isNotEmpty()) return@withContext Result.success(days)
-                    }
-                } catch (ce: kotlinx.coroutines.CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    lastErr = t
-                }
-            }
+    suspend fun getHongguoRankList(
+        rankSlug: String = "hot-drama",
+        page: Int = 1,
+    ): Result<List<RecommendItem>> = recommendationApi.getHongguoRankList(rankSlug, page)
 
-            if (serverVerified && config.baseUrl.isNotBlank()) {
-                val req = buildServerRequest(config, "/api/bangumi/calendar").get().build()
-                okHttpClient.newCall(req).execute().use { res ->
-                    val text = res.body?.string().orEmpty()
-                    if (!res.isSuccessful) error("新番表加载失败 (HTTP ${res.code})")
-                    return@withContext Result.success(json.decodeFromString<BangumiCalendarResponse>(text).days)
-                }
-            }
-            Result.failure(lastErr ?: IllegalStateException("新番放送表获取失败"))
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            Result.failure(t)
-        }
-    }
+    suspend fun getHgRankList(
+        rankId: String = "hot",
+        page: Int = 1,
+        pageSize: Int = 20,
+    ): Result<List<RecommendItem>> = recommendationApi.getHgRankList(rankId, page, pageSize)
 
-    private fun parseBangumiCalendar(rawJson: String): List<BangumiCalendarDay> {
-        val rawDays = json.decodeFromString<List<BangumiRawDay>>(rawJson)
-        return rawDays.mapNotNull { d ->
-            val weekday = d.weekday?.id?.takeIf { it in 1..7 } ?: return@mapNotNull null
-            BangumiCalendarDay(
-                weekday = weekday,
-                items = d.items.mapNotNull { item ->
-                    val title = item.nameCn.ifBlank { item.name }.trim()
-                    val cover = item.images?.large ?: item.images?.common ?: item.images?.medium ?: ""
-                    if (title.isBlank() || cover.isBlank()) return@mapNotNull null
-                    RecommendItem(
-                        id = item.id.toString(),
-                        title = title,
-                        cover = cover.replace("http://", "https://"),
-                        rating = item.rating?.score?.takeIf { it > 0 }?.let { String.format("%.1f", it) },
-                        isTv = true,
-                    )
-                },
-            )
-        }
-    }
+    suspend fun getJavRankingList(
+        tabId: String = "all",
+        offset: Int = 0,
+        limit: Int = 24,
+    ): Result<List<RecommendItem>> = recommendationApi.getJavRankingList(tabId, offset, limit)
 
-    // ==================== IPTV Live (Direct + Built-in Mirror Fallback) ====================
+    suspend fun getJavBusList(tabId: String = "censored"): Result<List<RecommendItem>> =
+        recommendationApi.getJavBusList(tabId)
+
+    // ==================== IPTV Live (Delegated to LiveApiClient) ====================
 
     suspend fun loadLivePlaylist(
         url: String,
@@ -701,161 +344,21 @@ class LibreTvApiClient {
         serverVerified: Boolean,
         force: Boolean = false,
         localFileReader: ((String) -> String?)? = null,
-    ): Result<LivePlaylistResponse> = withContext(Dispatchers.IO) {
-        runCatching {
-            // 本地持久化导入的 M3U 文件直接读取解析
-            if (url.startsWith("localfile://")) {
-                val localText = localFileReader?.invoke(url) ?: error("本地 M3U 文件不存在或已被移除")
-                val parsed = M3uAndCmsParser.parseM3u(localText, null)
-                if (parsed.channels.isEmpty()) error("本地 M3U 文件未解析到有效频道")
-                return@runCatching parsed
-            }
-            // 优先客户端直连 + 内置 GitHub/jsDelivr 镜像回退（零服务端依赖）
-            val direct = runCatching {
-                val text = fetchTextWithFallback(url, config)
-                M3uAndCmsParser.parseM3u(text, url)
-            }
-            if (direct.isSuccess && direct.getOrNull()?.channels?.isNotEmpty() == true) {
-                return@runCatching direct.getOrThrow()
-            }
+    ): Result<LivePlaylistResponse> = liveApi.loadLivePlaylist(url, config, serverVerified, force, localFileReader)
 
-            // 全部直连与镜像均失败时，如已连 LibreTV 服务端则自动回退
-            if (serverVerified && config.baseUrl.isNotBlank()) {
-                val forceQ = if (force) "&force=1" else ""
-                val req = buildServerRequest(config, "/api/live/playlist?url=${enc(url)}$forceQ").get().build()
-                okHttpClient.newCall(req).execute().use { res ->
-                    val text = res.body?.string().orEmpty()
-                    if (!res.isSuccessful) error("服务端解析失败 (HTTP ${res.code})")
-                    return@runCatching json.decodeFromString<LivePlaylistResponse>(text)
-                }
-            }
-            throw direct.exceptionOrNull() ?: IllegalStateException("加载 M3U 直播列表失败")
-        }
-    }
-
-    /** 流式测活：默认客户端并发直测（反映手机真实网络可达性），显式开启服务端测活时走服务端 */
     fun probeLiveUrls(
         urls: List<String>,
         config: ServerConnectionConfig,
         serverVerified: Boolean,
-    ): Flow<LiveProbeOutcome> {
-        if (serverVerified && config.useServerProbe && config.baseUrl.isNotBlank()) {
-            return flow {
-                for (batch in urls.distinct().chunked(50)) {
-                    val body = json.encodeToString(ProbeRequestBody(batch)).toRequestBody(jsonMediaType)
-                    val req = buildServerRequest(config, "/api/live/probe?stream=1").post(body).build()
-                    okHttpClient.newCall(req).execute().use { res ->
-                        if (!res.isSuccessful) {
-                            batch.forEach { u -> emit(LiveProbeOutcome(url = u, ok = false, error = "HTTP ${res.code}")) }
-                            return@use
-                        }
-                        val source = res.body?.source() ?: return@use
-                        while (!source.exhausted()) {
-                            val line = source.readUtf8Line()?.trim() ?: break
-                            if (line.isEmpty()) continue
-                            runCatching { json.decodeFromString<LiveProbeOutcome>(line) }
-                                .getOrNull()
-                                ?.let { emit(it) }
-                        }
-                    }
-                }
-            }.flowOn(Dispatchers.IO)
-        }
+    ): Flow<LiveProbeOutcome> = liveApi.probeLiveUrls(urls, config, serverVerified)
 
-        // 客户端本地直接探测（真实反映本机直连可用性，不经过服务端）
-        return channelFlow {
-            val probeClient = okHttpClient.newBuilder()
-                .connectTimeout(5, TimeUnit.SECONDS)
-                .readTimeout(5, TimeUnit.SECONDS)
-                .build()
-            for (batch in urls.distinct().chunked(8)) {
-                batch.map { u ->
-                    async(Dispatchers.IO) {
-                        val start = System.currentTimeMillis()
-                        val outcome = runCatching {
-                            if (u.startsWith("rtsp://", true) || u.startsWith("rtmp://", true) || u.startsWith("rtmps://", true)) {
-                                val uri = java.net.URI(u)
-                                val host = uri.host ?: error("无效主机名")
-                                val port = if (uri.port > 0) uri.port else when {
-                                    u.startsWith("rtsp://", true) -> 554
-                                    u.startsWith("rtmps://", true) -> 443
-                                    else -> 1935
-                                }
-                                java.net.Socket().use { sock ->
-                                    sock.connect(java.net.InetSocketAddress(host, port), 3500)
-                                }
-                                val ms = (System.currentTimeMillis() - start).toInt()
-                                LiveProbeOutcome(url = u, ok = true, status = 200, ms = ms, level = "tcp")
-                            } else {
-                                val req = Request.Builder()
-                                    .url(u)
-                                    .header("User-Agent", defaultUa)
-                                    .header("Range", "bytes=0-1")
-                                    .get()
-                                    .build()
-                                probeClient.newCall(req).execute().use { res ->
-                                    val ms = (System.currentTimeMillis() - start).toInt()
-                                    LiveProbeOutcome(url = u, ok = res.isSuccessful, status = res.code, ms = ms, level = "head")
-                                }
-                            }
-                        }.getOrElse { err ->
-                            LiveProbeOutcome(url = u, ok = false, error = err.message)
-                        }
-                        send(outcome)
-                    }
-                }.awaitAll()
-            }
-        }
-    }
-
-    /** EPG 节目单：客户端本地直连解析 .xml/.xml.gz（带 3 小时缓存与频道名模糊匹配）→ 失败回退服务端 */
     suspend fun getLiveEpg(
         epgUrl: String,
         channelKey: String,
         channelAliases: List<String>,
         config: ServerConnectionConfig,
         serverVerified: Boolean,
-    ): Result<LiveEpgResponse> = withContext(Dispatchers.IO) {
-        runCatching {
-            val cached = XmltvLocalParser.getCached(epgUrl)
-            if (cached != null) {
-                return@runCatching XmltvLocalParser.queryChannel(cached, channelKey, channelAliases)
-            }
-
-            val direct = runCatching {
-                val candidates = buildTextFetchCandidates(epgUrl, config)
-                var lastErr: Throwable? = null
-                for (target in candidates) {
-                    try {
-                        val req = Request.Builder().url(target).header("User-Agent", defaultUa).get().build()
-                        okHttpClient.newCall(req).execute().use { res ->
-                            if (!res.isSuccessful) error("HTTP ${res.code}")
-                            val bytes = res.body?.bytes() ?: error("空响应")
-                            val parsed = XmltvLocalParser.parseAndCache(epgUrl, bytes)
-                            return@runCatching XmltvLocalParser.queryChannel(parsed, channelKey, channelAliases)
-                        }
-                    } catch (t: Throwable) {
-                        lastErr = t
-                    }
-                }
-                throw lastErr ?: IllegalStateException("EPG 下载失败")
-            }
-            if (direct.isSuccess) return@runCatching direct.getOrThrow()
-
-            if (serverVerified && config.baseUrl.isNotBlank()) {
-                val req = buildServerRequest(
-                    config,
-                    "/api/live/epg?url=${enc(epgUrl)}&channel=${enc(channelKey)}"
-                ).get().build()
-                okHttpClient.newCall(req).execute().use { res ->
-                    val text = res.body?.string().orEmpty()
-                    if (!res.isSuccessful) error("HTTP ${res.code}")
-                    return@runCatching json.decodeFromString<LiveEpgResponse>(text)
-                }
-            }
-            throw direct.exceptionOrNull() ?: IllegalStateException("EPG 加载失败")
-        }
-    }
+    ): Result<LiveEpgResponse> = liveApi.getLiveEpg(epgUrl, channelKey, channelAliases, config, serverVerified)
 
     // ==================== Search Suggestions (TVBox-style Pinyin Initials) ====================
 

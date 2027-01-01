@@ -94,7 +94,7 @@ fun IptvScreen(
     bottomPadding: PaddingValues,
     onEnterPip: (() -> Unit)? = null,
 ) {
-    val state by vm.uiState.collectAsState()
+    val state by vm.iptvUiState.collectAsState()
     val castState by vm.castState.collectAsState()
     val liveSources by vm.allLiveSources.collectAsState()
     val favorites by vm.favoriteChannels.collectAsState()
@@ -326,7 +326,7 @@ private fun LivePlayerStage(
     inlinePreviewMode: Boolean = false,
     onEnterPip: (() -> Unit)? = null,
 ) {
-    val state by vm.uiState.collectAsState()
+    val state by vm.iptvUiState.collectAsState()
     val castState by vm.castState.collectAsState()
     val p = LocalGlassPalette.current
     val livePlayback = state.playback?.takeIf { it.isLive }
@@ -436,7 +436,7 @@ private fun ChannelBrowserSection(
     compactHeader: Boolean,
     modifier: Modifier,
 ) {
-    val state by vm.uiState.collectAsState()
+    val state by vm.iptvUiState.collectAsState()
     val p = LocalGlassPalette.current
     var searchOpen by remember { mutableStateOf(false) }
 

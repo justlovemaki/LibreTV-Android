@@ -393,6 +393,7 @@ internal fun SettingsSectionContent(
                 val cmsSources = allVodSources.filter { src ->
                     !src.isSpider && src.origin != "default" && !SettingsStore.isBuiltinVodUrl(src.url)
                 }
+                val adultSources = allVodSources.filter { it.isAdult }
                 val tvboxGroups = LinkedHashMap<String, MutableList<SourceConfig>>().apply {
                     tvboxSources.forEach { src ->
                         getOrPut(src.resolvedTvBoxGroup()) { mutableListOf() }.add(src)
@@ -423,6 +424,13 @@ internal fun SettingsSectionContent(
                         sources = tvboxSources,
                         isTvBox = true,
                         canDelete = true,
+                    )
+                    vodStatusFilter == "adult" && adultSources.isNotEmpty() -> VodManageGroup(
+                        label = "18+ 点播源",
+                        tagText = "18+ 分组",
+                        sources = adultSources,
+                        isTvBox = false,
+                        canDelete = adultSources.any { it.origin != "server" && it.origin != "default" },
                     )
                     vodStatusFilter.startsWith("tvbox_group:") -> {
                         val gName = vodStatusFilter.removePrefix("tvbox_group:")
@@ -456,6 +464,7 @@ internal fun SettingsSectionContent(
                         effectiveFilter == "tvbox" -> src.isSpider
                         effectiveFilter.startsWith("tvbox_group:") ->
                             src.isSpider && src.resolvedTvBoxGroup() == effectiveFilter.removePrefix("tvbox_group:")
+                        effectiveFilter == "adult" -> src.isAdult
                         effectiveFilter == "enabled" -> enabled
                         effectiveFilter == "disabled" -> !enabled
                         effectiveFilter == "failed" -> isFailed
@@ -640,6 +649,13 @@ internal fun SettingsSectionContent(
                                             )
                                         }
                                     }
+                                }
+                                item(key = "vf_adult") {
+                                    GlassPillTab(
+                                        label = "18+ (${adultSources.size})",
+                                        selected = effectiveFilter == "adult",
+                                        onClick = { vodStatusFilter = "adult" },
+                                    )
                                 }
                                 item(key = "vf_en") {
                                     GlassPillTab(

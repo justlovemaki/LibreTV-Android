@@ -143,10 +143,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             val vm: MainViewModel = viewModel()
             activeViewModel = vm
-            val state by vm.uiState.collectAsState()
-            val metrics = rememberAdaptiveMetrics(forceTvMode = state.serverConfig.forceTvMode)
+            val navState by vm.navigationState.collectAsState()
+            val metrics = rememberAdaptiveMetrics(forceTvMode = navState.forceTvMode)
 
-            val isFullscreen = state.playback?.isFullscreen == true
+            val isFullscreen = navState.playback?.isFullscreen == true
             DisposableEffect(isFullscreen, metrics.isTv, isInPipModeState) {
                 runCatching {
                     val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -167,7 +167,7 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
 
-            LibreTvGlassTheme(darkTheme = state.serverConfig.darkTheme) {
+            LibreTvGlassTheme(darkTheme = navState.darkTheme) {
                 MainRootScaffold(
                     vm = vm,
                     metrics = metrics,
@@ -216,28 +216,11 @@ private fun MainRootScaffold(
     onEnterPip: (() -> Unit)?,
     onExitApp: () -> Unit,
 ) {
-    val state by vm.uiState.collectAsState()
-    val castState by vm.castState.collectAsState()
-    val danmakuItems by vm.danmakuItems.collectAsState()
-    val filteredChannels by vm.filteredChannels.collectAsState()
-    val vodSkipIntros by vm.vodSkipIntros.collectAsState()
-    val vodSkipOutros by vm.vodSkipOutros.collectAsState()
-    var showFullscreenSkipDialog by remember { mutableStateOf(false) }
-    var visibleToast by remember { mutableStateOf<String?>(null) }
+    val navState by vm.navigationState.collectAsState()
     var lastExitBackMs by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(state.toastMessage) {
-        val msg = state.toastMessage
-        if (!msg.isNullOrBlank()) {
-            visibleToast = msg
-            delay(2_400)
-            visibleToast = null
-            vm.clearToast()
-        }
-    }
-
     // PiP 画中画态：只渲染纯净视频画面，隐藏全部 UI
-    val activePlayback = state.playback
+    val activePlayback = navState.playback
     if (isInPipMode && activePlayback != null) {
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
             GlassVideoPlayer(
@@ -251,8 +234,15 @@ private fun MainRootScaffold(
         return
     }
 
-    val fullscreenPlayback = state.playback?.takeIf { it.isFullscreen }
+    val fullscreenPlayback = navState.playback?.takeIf { it.isFullscreen }
     if (fullscreenPlayback != null) {
+        val state by vm.uiState.collectAsState()
+        val castState by vm.castState.collectAsState()
+        val danmakuItems by vm.danmakuItems.collectAsState()
+        val filteredChannels by vm.filteredChannels.collectAsState()
+        val vodSkipIntros by vm.vodSkipIntros.collectAsState()
+        val vodSkipOutros by vm.vodSkipOutros.collectAsState()
+        var showFullscreenSkipDialog by remember { mutableStateOf(false) }
         val vodEpisodes = state.currentVodDetail?.normalizedEpisodes().orEmpty()
         val curVarKey = state.selectedVodItem?.let { "${it.sourceKey}_${it.vodId}" }
         val curFilmTitle = state.currentVodDetail?.videoInfo?.title?.takeIf { it.isNotBlank() }
@@ -317,8 +307,8 @@ private fun MainRootScaffold(
                 onToggleDanmaku = if (!fullscreenPlayback.isLive) ({ vm.toggleDanmaku() }) else null,
                 modifier = Modifier.fillMaxSize(),
             )
-            GlassFloatingToast(
-                message = visibleToast,
+            GlassFloatingToastHost(
+                vm = vm,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 18.dp, start = 20.dp, end = 20.dp),
@@ -335,7 +325,7 @@ private fun MainRootScaffold(
                     onDismiss = { showFullscreenSkipDialog = false },
                 )
             }
-            if (state.showCastDialog) {
+            if (navState.showCastDialog) {
                 CastDialog(vm = vm, onDismiss = { vm.closeCastDialog() })
             }
         }
@@ -343,17 +333,17 @@ private fun MainRootScaffold(
     }
 
     // 统一系统返回手势/返回键导航：严格遵循「从哪来回哪去」，首页防误触双击退出
-    BackHandler(enabled = state.currentTab == MainDestination.VOD && state.selectedVodItem != null) {
+    BackHandler(enabled = navState.currentTab == MainDestination.VOD && navState.hasSelectedVodItem) {
         vm.closeVodDetail()
     }
     BackHandler(
-        enabled = (state.hasTabBackStack || state.currentTab != MainDestination.HOME) &&
-            !(state.currentTab == MainDestination.VOD && state.selectedVodItem != null),
+        enabled = (navState.hasTabBackStack || navState.currentTab != MainDestination.HOME) &&
+            !(navState.currentTab == MainDestination.VOD && navState.hasSelectedVodItem),
     ) {
         vm.navigateBackTab()
     }
     BackHandler(
-        enabled = state.currentTab == MainDestination.HOME && !state.hasTabBackStack,
+        enabled = navState.currentTab == MainDestination.HOME && !navState.hasTabBackStack,
     ) {
         val now = System.currentTimeMillis()
         if (now - lastExitBackMs <= 2_000L) {
@@ -364,15 +354,12 @@ private fun MainRootScaffold(
         }
     }
 
-    val ambientPoster = if (state.currentTab == MainDestination.HOME) {
-        state.recommendItems.firstOrNull()?.cover?.let { vm.resolveImageUrl(it) }
-    } else null
+    val ambientPoster = navState.ambientCoverRaw?.let { vm.resolveImageUrl(it) }
 
     CinematicGlassCanvas(ambientImageUrl = ambientPoster) {
         if (metrics.isLandscapeOrWide) {
-            // 横屏 / 平板 / Android TV：极窄悬浮液态玻璃侧栏；手机矮横屏进入点播详情页时自动隐藏侧栏释放播放与选集空间（TV 保持常驻）
             val hidePhoneLandscapeDetailRail =
-                metrics.isCompactHeight && !metrics.isTv && state.currentTab == MainDestination.VOD && state.selectedVodItem != null
+                metrics.isCompactHeight && !metrics.isTv && navState.currentTab == MainDestination.VOD && navState.hasSelectedVodItem
             val tvOverscanMod = if (metrics.isTv) Modifier.padding(horizontal = 14.dp, vertical = 8.dp) else Modifier
             Row(
                 modifier = Modifier
@@ -383,7 +370,7 @@ private fun MainRootScaffold(
             ) {
                 if (!hidePhoneLandscapeDetailRail) {
                     SlimGlassRail(
-                        current = state.currentTab,
+                        current = navState.currentTab,
                         onSelect = vm::selectTab,
                         isTv = metrics.isTv,
                         isCompactHeight = metrics.isCompactHeight,
@@ -392,7 +379,7 @@ private fun MainRootScaffold(
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     DestinationContent(
                         vm = vm,
-                        tab = state.currentTab,
+                        tab = navState.currentTab,
                         metrics = metrics,
                         bottomPadding = PaddingValues(0.dp),
                         onEnterPip = onEnterPip,
@@ -400,8 +387,7 @@ private fun MainRootScaffold(
                 }
             }
         } else {
-            // 手机竖屏：底部悬浮精致液态玻璃胶囊 Dock；进入点播详情页时自动隐藏 Dock 释放全屏高度
-            val showPortraitDock = !(state.currentTab == MainDestination.VOD && state.selectedVodItem != null)
+            val showPortraitDock = !(navState.currentTab == MainDestination.VOD && navState.hasSelectedVodItem)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -410,13 +396,12 @@ private fun MainRootScaffold(
             ) {
                 DestinationContent(
                     vm = vm,
-                    tab = state.currentTab,
+                    tab = navState.currentTab,
                     metrics = metrics,
                     bottomPadding = PaddingValues(bottom = if (showPortraitDock) 82.dp else 0.dp),
                     onEnterPip = onEnterPip,
                 )
                 if (showPortraitDock) {
-                    // 仅通过 pointerInput 拦截兄弟节点 hit-test（阻断穿透到底层），不主动 consume 以免干扰子按钮 clickable
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -431,7 +416,7 @@ private fun MainRootScaffold(
                             .padding(horizontal = 18.dp, vertical = 10.dp),
                     ) {
                         FloatingLiquidDock(
-                            current = state.currentTab,
+                            current = navState.currentTab,
                             onSelect = vm::selectTab,
                         )
                     }
@@ -439,18 +424,38 @@ private fun MainRootScaffold(
             }
         }
 
-        GlassFloatingToast(
-            message = visibleToast,
+        GlassFloatingToastHost(
+            vm = vm,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
                 .padding(top = 12.dp, start = 20.dp, end = 20.dp),
         )
 
-        if (state.showCastDialog) {
+        if (navState.showCastDialog) {
             CastDialog(vm = vm, onDismiss = { vm.closeCastDialog() })
         }
     }
+}
+
+/** 独立收集 toastMessage 的轻量宿主：Toast 弹出/消失零触发外层页面重组 */
+@Composable
+private fun GlassFloatingToastHost(
+    vm: MainViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val toastMsg by vm.toastMessage.collectAsState()
+    var visibleToast by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(toastMsg) {
+        if (!toastMsg.isNullOrBlank()) {
+            visibleToast = toastMsg
+            delay(2_400)
+            visibleToast = null
+            vm.clearToast()
+        }
+    }
+    GlassFloatingToast(message = visibleToast, modifier = modifier)
 }
 
 /** 轻量悬浮深色磨砂胶囊 Toast（自适应文字宽度，绝不铺满全宽、不刺眼） */

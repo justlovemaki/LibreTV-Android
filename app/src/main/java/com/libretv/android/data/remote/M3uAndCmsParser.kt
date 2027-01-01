@@ -12,6 +12,7 @@ import com.libretv.android.data.model.SearchResultItem
 import com.libretv.android.data.model.SourceConfig
 import com.libretv.android.data.model.VideoDetail
 import com.libretv.android.data.model.VideoInfo
+import com.libretv.android.data.model.VodFavoriteItem
 import com.libretv.android.data.model.WatchHistoryItem
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
@@ -384,7 +385,7 @@ object M3uAndCmsParser {
                             liveFavorites = arr.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }.toSet()
                         }
                         filterAdult = (stateObj["yellowFilter"] as? JsonPrimitive)?.booleanOrNull
-                        recommendSource = stateObj.str("recommendSource")?.takeIf { it in setOf("hot-list", "douban", "bangumi") }
+                        recommendSource = stateObj.str("recommendSource")?.takeIf { it in setOf("hot-list", "douban", "bangumi", "hongguo", "hg-rank", "javranking", "javbus") }
                     }
                 }
 
@@ -417,6 +418,39 @@ object M3uAndCmsParser {
                     }
                 }
 
+                // 还原追剧收藏（vodFavorites，LibreTV-Android 扩展字段，向后兼容 Web 版）
+                val vodFavoritesList = mutableListOf<VodFavoriteItem>()
+                val rawVodFavStr = dataObj.str("vodFavorites")
+                if (!rawVodFavStr.isNullOrBlank()) {
+                    val arr = runCatching { lenientJson.parseToJsonElement(rawVodFavStr).jsonArray }.getOrNull()
+                    arr?.forEach { el ->
+                        val o = el as? JsonObject ?: return@forEach
+                        val sKey = o.str("sourceKey") ?: o.str("sourceCode") ?: return@forEach
+                        val vId = o.str("vodId") ?: o.str("vod_id") ?: return@forEach
+                        val title = o.str("title") ?: return@forEach
+                        vodFavoritesList.add(
+                            VodFavoriteItem(
+                                sourceKey = sKey,
+                                sourceName = o.str("sourceName") ?: sKey,
+                                sourceUrl = o.str("sourceUrl"),
+                                vodId = vId,
+                                title = title,
+                                cover = o.str("cover") ?: o.str("pic"),
+                                remarks = o.str("remarks"),
+                                addedAt = (o["addedAt"] as? JsonPrimitive)?.longOrNull ?: System.currentTimeMillis(),
+                                knownEpisodeCount = (o["knownEpisodeCount"] as? JsonPrimitive)?.intOrNull ?: 0,
+                                latestEpisodeName = o.str("latestEpisodeName"),
+                                lastWatchedEpisodeIndex = (o["lastWatchedEpisodeIndex"] as? JsonPrimitive)?.intOrNull ?: -1,
+                                hasUpdate = (o["hasUpdate"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                                newEpisodeCount = (o["newEpisodeCount"] as? JsonPrimitive)?.intOrNull ?: 0,
+                                pinned = (o["pinned"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                                lastCheckedAt = (o["lastCheckedAt"] as? JsonPrimitive)?.longOrNull ?: 0L,
+                                updatedAt = (o["updatedAt"] as? JsonPrimitive)?.longOrNull ?: 0L,
+                            )
+                        )
+                    }
+                }
+
                 return ImportedConfigBundle(
                     name = "LibreTV 网页配置导入",
                     sources = vodList,
@@ -426,6 +460,7 @@ object M3uAndCmsParser {
                     filterAdult = filterAdult,
                     recommendSource = recommendSource,
                     watchHistory = historyList,
+                    vodFavorites = vodFavoritesList,
                 )
             }
             // 1. LibreTV-SourceList 格式

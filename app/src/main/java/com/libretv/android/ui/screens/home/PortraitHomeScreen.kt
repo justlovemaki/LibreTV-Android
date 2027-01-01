@@ -36,11 +36,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -61,7 +66,7 @@ import com.libretv.android.ui.theme.GlassIconButton
 import com.libretv.android.ui.theme.LiquidButton
 import com.libretv.android.ui.theme.LiquidGlassBox
 import com.libretv.android.ui.theme.LocalGlassPalette
-import com.libretv.android.viewmodel.MainUiState
+import com.libretv.android.viewmodel.HomeUiState
 import com.libretv.android.viewmodel.MainViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -90,7 +95,7 @@ private fun Modifier.fullBleedHorizontal(horizontalPadding: Dp): Modifier = this
 @Composable
 internal fun PortraitHomeScreen(
     vm: MainViewModel,
-    state: MainUiState,
+    state: HomeUiState,
     history: List<WatchHistoryItem>,
     favorites: List<VodFavoriteItem>,
     metrics: AdaptiveMetrics,
@@ -98,11 +103,32 @@ internal fun PortraitHomeScreen(
 ) {
     val gridState = rememberLazyGridState()
     val heroItems = remember(state.recommendItems) { state.recommendItems.take(5) }
-    val isHotList = state.recommendSource == "hot-list"
+    val isHotList = state.recommendSource == "hot-list" ||
+        state.recommendSource == "hongguo" ||
+        state.recommendSource == "javranking" ||
+        (state.recommendSource == "hg-rank" && state.hgRankId in setOf("hot", "recommend", "potential"))
     val shimmer = rememberGlassShimmerBrush()
     val edgePad = 14.dp
     val filterItemIndex = 1 + (if (history.isNotEmpty()) 1 else 0) + (if (favorites.isNotEmpty()) 1 else 0)
     val heroHeight = (metrics.screenHeightDp * 0.44f).dp.coerceIn(280.dp, 370.dp)
+    val historyFirstFocusRequester = remember { FocusRequester() }
+    val favoritesFirstFocusRequester = remember { FocusRequester() }
+    val posterFirstFocusRequester = remember { FocusRequester() }
+    var pendingCrossRowFocus by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(pendingCrossRowFocus, history.isEmpty(), favorites.isEmpty(), state.recommendItems.isNotEmpty()) {
+        val target = pendingCrossRowFocus ?: return@LaunchedEffect
+        withFrameNanos {}
+        val req = when (target) {
+            "favorites" -> if (favorites.isNotEmpty()) favoritesFirstFocusRequester else posterFirstFocusRequester
+            "history" -> if (history.isNotEmpty()) historyFirstFocusRequester else posterFirstFocusRequester
+            else -> posterFirstFocusRequester
+        }
+        runCatching { req.requestFocus() }
+        delay(80)
+        runCatching { req.requestFocus() }
+        pendingCrossRowFocus = null
+    }
 
     val showStickyFilters by remember(filterItemIndex) {
         derivedStateOf {
@@ -111,7 +137,7 @@ internal fun PortraitHomeScreen(
         }
     }
 
-    LaunchedEffect(state.recommendSource, state.hotListId, state.doubanType, state.doubanTag, state.bangumiWeekday) {
+    LaunchedEffect(state.recommendSource, state.hotListId, state.doubanType, state.doubanTag, state.bangumiWeekday, state.hongguoRankId, state.hgRankId, state.javRankingTabId, state.javBusTabId) {
         if (gridState.firstVisibleItemIndex > filterItemIndex) {
             gridState.scrollToItem(filterItemIndex)
         }
@@ -148,7 +174,7 @@ internal fun PortraitHomeScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             // 1. 顶部全出血自动轮播大幅封面 Hero（按屏高自适应高度，利用 fullBleedHorizontal 撑满全宽）
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            item(key = "pg_hero", span = { GridItemSpan(maxLineSpan) }) {
                 PortraitHeroCarouselStage(
                     vm = vm,
                     state = state,
@@ -161,20 +187,45 @@ internal fun PortraitHomeScreen(
 
             // 2. 精致 16:9 继续观看剧场条
             if (history.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    ContinueWatchingTheaterRow(vm = vm, history = history)
+                item(key = "pg_history_top", span = { GridItemSpan(maxLineSpan) }) {
+                    ContinueWatchingTheaterRow(
+                        vm = vm,
+                        history = history,
+                        firstItemFocusRequester = historyFirstFocusRequester,
+                        onRowEmptied = {
+                            val nextTarget = if (favorites.isNotEmpty()) "favorites" else "poster"
+                            runCatching {
+                                (if (nextTarget == "favorites") favoritesFirstFocusRequester else posterFirstFocusRequester).requestFocus()
+                            }
+                            pendingCrossRowFocus = nextTarget
+                        },
+                    )
                 }
             }
 
             // 2b. 追剧收藏条
             if (favorites.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    VodFavoritesRow(vm = vm, favorites = favorites)
+                item(key = "pg_fav_top", span = { GridItemSpan(maxLineSpan) }) {
+                    VodFavoritesRow(
+                        vm = vm,
+                        favorites = favorites,
+                        history = history,
+                        isChecking = state.vodFavoritesChecking,
+                        checkProgress = state.vodFavoritesCheckProgress,
+                        firstItemFocusRequester = favoritesFirstFocusRequester,
+                        onRowEmptied = {
+                            val nextTarget = if (state.recommendItems.isNotEmpty()) "poster" else if (history.isNotEmpty()) "history" else "poster"
+                            runCatching {
+                                (if (nextTarget == "history") historyFirstFocusRequester else posterFirstFocusRequester).requestFocus()
+                            }
+                            pendingCrossRowFocus = nextTarget
+                        },
+                    )
                 }
             }
 
             // 3. 分类筛选区（滚动超过后自动由顶部玻璃层悬浮置顶）
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            item(key = "pg_filter_bar", span = { GridItemSpan(maxLineSpan) }) {
                 RecommendFilterBar(
                     vm = vm,
                     state = state,
@@ -204,7 +255,8 @@ internal fun PortraitHomeScreen(
                     imageCandidates = vm.resolveImageCandidates(item.cover),
                     rating = item.rating,
                     rankNumber = if (isHotList && idx < 10) idx + 1 else null,
-                    onClick = { vm.searchFromRecommendation(item.title) },
+                    modifier = if (idx == 0) Modifier.focusRequester(posterFirstFocusRequester) else Modifier,
+                    onClick = { vm.searchFromRecommendation(item.searchKeyword?.takeIf { it.isNotBlank() } ?: item.title) },
                 )
             }
             if (state.recommendCanLoadMore) {
@@ -248,7 +300,7 @@ internal fun PortraitHomeScreen(
 @Composable
 private fun PortraitHeroCarouselStage(
     vm: MainViewModel,
-    state: MainUiState,
+    state: HomeUiState,
     heroItems: List<RecommendItem>,
     stageHeight: Dp,
     shimmer: Brush,
@@ -284,9 +336,12 @@ private fun PortraitHeroCarouselStage(
                 PortraitHeroSlide(
                     item = item,
                     rankIndex = page + 1,
-                    isHotList = state.recommendSource == "hot-list",
+                    isHotList = state.recommendSource == "hot-list" ||
+                        state.recommendSource == "hongguo" ||
+                        state.recommendSource == "javranking" ||
+                        (state.recommendSource == "hg-rank" && state.hgRankId in setOf("hot", "recommend", "potential")),
                     coverUrl = vm.resolveImageUrl(item.cover),
-                    onPlayClick = { vm.searchFromRecommendation(item.title) },
+                    onPlayClick = { vm.searchFromRecommendation(item.searchKeyword?.takeIf { it.isNotBlank() } ?: item.title) },
                 )
             }
 

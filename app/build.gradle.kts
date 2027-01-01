@@ -15,10 +15,10 @@ android {
         targetSdk = 35
         versionCode = (findProperty("versionCode") as String?)?.toIntOrNull()
             ?: System.getenv("APP_VERSION_CODE")?.toIntOrNull()
-            ?: 2
+            ?: 3
         versionName = (findProperty("versionName") as String?)?.takeIf { it.isNotBlank() }
             ?: System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
-            ?: "1.1.0"
+            ?: "1.2.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -39,7 +39,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -114,6 +115,9 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("com.google.zxing:core:3.5.3")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

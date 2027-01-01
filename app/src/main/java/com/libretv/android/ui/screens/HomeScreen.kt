@@ -2,6 +2,7 @@ package com.libretv.android.ui.screens
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.libretv.android.ui.AdaptiveMetrics
@@ -15,9 +16,16 @@ fun HomeScreen(
     metrics: AdaptiveMetrics,
     bottomPadding: PaddingValues,
 ) {
-    val state by vm.uiState.collectAsState()
+    val state by vm.homeUiState.collectAsState()
     val history by vm.watchHistory.collectAsState()
     val vodFavorites by vm.vodFavorites.collectAsState()
+
+    // 进入首页且有追剧收藏时，按需触发一次静默追更检查（单次会话仅执行一次，带 3 小时冷却）
+    LaunchedEffect(vodFavorites.isNotEmpty()) {
+        if (vodFavorites.isNotEmpty()) {
+            vm.maybeAutoCheckVodFavorites()
+        }
+    }
 
     if (metrics.isPortrait) {
         PortraitHomeScreen(

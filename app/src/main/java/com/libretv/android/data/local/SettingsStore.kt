@@ -201,7 +201,7 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun saveVodFavorites(items: List<VodFavoriteItem>) {
-        context.dataStore.edit { it[KEY_VOD_FAVORITES] = json.encodeToString(items.take(80)) }
+        context.dataStore.edit { it[KEY_VOD_FAVORITES] = json.encodeToString(items.take(200)) }
     }
 
     suspend fun saveVodSkipIntros(map: Map<String, Int>) {

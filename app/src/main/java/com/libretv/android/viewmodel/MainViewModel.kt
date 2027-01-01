@@ -35,6 +35,10 @@ import com.libretv.android.server.WebPushState
 import com.libretv.android.ui.MainDestination
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -47,7 +51,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Calendar
+import java.util.concurrent.atomic.AtomicInteger
 
 data class ActivePlayback(
     val title: String,
@@ -68,10 +76,14 @@ data class MainUiState(
     val serverConfig: ServerConnectionConfig = ServerConnectionConfig(),
 
     // Home Recommendations
-    val recommendSource: String = "hot-list", // "hot-list" | "douban" | "bangumi"
+    val recommendSource: String = "hot-list", // "hot-list" | "douban" | "bangumi" | "hongguo" | "hg-rank" | "javranking" | "javbus"
     val doubanType: String = "movie", // "movie" | "tv"
     val doubanTag: String = "热门",
     val hotListId: String = "douban_movie_weekly",
+    val hongguoRankId: String = "hot-drama", // "hot-drama" | "hot-real-drama" | "hot-comic-drama" | "hot-ai-drama"
+    val hgRankId: String = "hot", // "hot" | "recommend" | "potential" | "videos_hot" | "videos_new"
+    val javRankingTabId: String = "all", // "all" | "recent" | "censored" | "uncensored" | "fc2" | "western"
+    val javBusTabId: String = "censored", // "censored" | "uncensored"
     val bangumiWeekday: Int = 1,
     val bangumiDays: List<BangumiCalendarDay> = emptyList(),
     val recommendItems: List<RecommendItem> = emptyList(),
@@ -121,6 +133,8 @@ data class MainUiState(
     val currentEpisodeIndex: Int = -1,
     val episodeDescending: Boolean = false,   // 选集列表展示顺序：false=正序, true=倒序
     val playOrderReverse: Boolean = false,    // 连播方向：false=向右(+1), true=向左(-1)
+    val vodFavoritesChecking: Boolean = false,
+    val vodFavoritesCheckProgress: String = "",
 
     // Active Player, Cast & Navigation
     val playback: ActivePlayback? = null,
@@ -130,7 +144,6 @@ data class MainUiState(
     val showCastDialog: Boolean = false,
     val hasTabBackStack: Boolean = false,
     val settingsSectionKey: String = "VOD",
-    val toastMessage: String? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -152,6 +165,78 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(MainUiState(bangumiWeekday = todayWeekday()))
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    /** 独立 Toast 状态流：弹出/消失 Toast 零触发主界面、首页、点播页和直播页重组 */
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    /** 顶层导航与外壳状态切片（屏蔽各子页高频进度刷新引发的全局重组） */
+    val navigationState: StateFlow<NavigationUiState> = _uiState
+        .map {
+            NavigationUiState(
+                currentTab = it.currentTab,
+                hasTabBackStack = it.hasTabBackStack,
+                showCastDialog = it.showCastDialog,
+                darkTheme = it.serverConfig.darkTheme,
+                forceTvMode = it.serverConfig.forceTvMode,
+                playback = it.playback,
+                hasSelectedVodItem = it.selectedVodItem != null,
+                ambientCoverRaw = if (it.currentTab == MainDestination.HOME) it.recommendItems.firstOrNull()?.cover else null,
+            )
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, NavigationUiState())
+
+    /** 首页专属状态切片（点播测速、IPTV 测活、Toast 均不触发首页重组） */
+    val homeUiState: StateFlow<HomeUiState> = _uiState
+        .map {
+            HomeUiState(
+                filterAdult = it.serverConfig.filterAdult,
+                recommendSource = it.recommendSource,
+                doubanType = it.doubanType,
+                doubanTag = it.doubanTag,
+                hotListId = it.hotListId,
+                hongguoRankId = it.hongguoRankId,
+                hgRankId = it.hgRankId,
+                javRankingTabId = it.javRankingTabId,
+                javBusTabId = it.javBusTabId,
+                bangumiWeekday = it.bangumiWeekday,
+                bangumiDays = it.bangumiDays,
+                recommendItems = it.recommendItems,
+                recommendLoading = it.recommendLoading,
+                recommendLoadingMore = it.recommendLoadingMore,
+                recommendCanLoadMore = it.recommendCanLoadMore,
+                recommendError = it.recommendError,
+                vodFavoritesChecking = it.vodFavoritesChecking,
+                vodFavoritesCheckProgress = it.vodFavoritesCheckProgress,
+            )
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState(bangumiWeekday = todayWeekday()))
+
+    /** IPTV 直播页专属状态切片 */
+    val iptvUiState: StateFlow<IptvUiState> = _uiState
+        .map {
+            IptvUiState(
+                selectedLiveSourceUrl = it.selectedLiveSourceUrl,
+                selectedLiveSourceEpg = it.selectedLiveSourceEpg,
+                channels = it.channels,
+                channelGroups = it.channelGroups,
+                selectedGroup = it.selectedGroup,
+                channelSearchQuery = it.channelSearchQuery,
+                channelFilter = it.channelFilter,
+                liveLoading = it.liveLoading,
+                liveError = it.liveError,
+                probeOutcomes = it.probeOutcomes,
+                isProbing = it.isProbing,
+                probeProgressText = it.probeProgressText,
+                currentChannel = it.currentChannel,
+                currentEpg = it.currentEpg,
+                playback = it.playback,
+            )
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), IptvUiState())
 
     val playbackEngine: PlaybackEngine = PlaybackEngine(
         context = application,
@@ -191,6 +276,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             override fun onPushSearch(keyword: String) {
                 viewModelScope.launch { searchFromRecommendation(keyword) }
             }
+            override fun onPushFavoritePlay(fav: VodFavoriteItem) {
+                viewModelScope.launch { openVodFromFavorite(fav) }
+            }
             override fun showToast(message: String) {
                 this@MainViewModel.showToast(message)
             }
@@ -220,11 +308,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val favoriteChannels: StateFlow<Set<String>> = store.favoriteChannelsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
-    /** 点播收藏 / 追剧清单（按标准化片名去重） */
+    /** 点播收藏 / 追剧清单（按标准化片名去重，按有更新 > 置顶 > 最近更新/收藏排序） */
     val vodFavorites: StateFlow<List<VodFavoriteItem>> = store.vodFavoritesFlow
         .map { list ->
-            list.sortedByDescending { it.addedAt }
-                .distinctBy { VodAggregator.normalizeTitle(it.title) }
+            list.distinctBy { VodAggregator.normalizeTitle(it.title) }
+                .sortedWith(
+                    compareByDescending<VodFavoriteItem> { it.hasUpdate }
+                        .thenByDescending { it.pinned }
+                        .thenByDescending { maxOf(it.updatedAt, it.addedAt) }
+                )
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -367,11 +459,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
-    private var recommendJob: Job? = null
-    private var recommendMoreJob: Job? = null
-    private var recommendRequestSeq: Long = 0L
-    private var recommendMoreSeq: Long = 0L
-    private var probeJob: Job? = null
     private var vodSourceProbeJob: Job? = null
     private var vodSearchJob: Job? = null
     private var vodSuggestJob: Job? = null
@@ -388,20 +475,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val tabBackStack = ArrayDeque<MainDestination>()
     private var vodDetailReturnTab: MainDestination? = null
 
+    private val homeCoordinator: HomeRecommendationCoordinator by lazy {
+        HomeRecommendationCoordinator(
+            scope = viewModelScope,
+            apiClient = apiClient,
+            uiState = _uiState,
+            updateServerPreferences = ::updateServerPreferences,
+            showToast = ::showToast,
+        )
+    }
+
+    private val iptvCoordinator: IptvCoordinator by lazy {
+        IptvCoordinator(
+            scope = viewModelScope,
+            apiClient = apiClient,
+            store = store,
+            playbackEngine = playbackEngine,
+            uiState = _uiState,
+            filteredChannels = filteredChannels,
+            favoriteChannels = favoriteChannels,
+            lastLivePlayback = lastLivePlayback,
+            setPlayerFullscreen = ::setPlayerFullscreen,
+            showToast = ::showToast,
+        )
+    }
+
+    private val favoritesCoordinator: VodFavoritesCoordinator by lazy {
+        VodFavoritesCoordinator(
+            scope = viewModelScope,
+            apiClient = apiClient,
+            store = store,
+            uiState = _uiState,
+            allVodSources = allVodSources,
+            disabledVodKeys = disabledVodKeys,
+            vodFavorites = vodFavorites,
+            watchHistory = watchHistory,
+            showToast = ::showToast,
+            onSwitchToVodTab = { selectTab(MainDestination.VOD, recordHistory = false) },
+            onOpenVodDetail = { item, ep, pos, variants, respect ->
+                openVodDetail(
+                    item = item,
+                    resumeEpisode = ep,
+                    resumePositionMs = pos,
+                    variants = variants,
+                    respectExistingSource = respect,
+                )
+            },
+            onFallbackSearchTitle = ::searchFromRecommendation,
+            onSetPreferredRouteFlag = { preferredRouteFlag = it },
+        )
+    }
+
     init {
         viewModelScope.launch {
             store.serverConfigFlow.collect { cfg ->
                 playbackEngine.setMultiThreadBufferingEnabled(cfg.enableMultiThreadBuffer)
+                val prevSource = _uiState.value.recommendSource
+                val rawTarget = if (!initialLoaded) cfg.recommendSource else prevSource
+                val migratedTarget = if (rawTarget == "dmm-rank") "javranking" else rawTarget
+                val adultSources = setOf("hg-rank", "javranking", "javbus")
+                val sanitizedSource = if (cfg.filterAdult && migratedTarget in adultSources) "hot-list" else migratedTarget
+                val fellBackFromAdult = initialLoaded && prevSource in adultSources && sanitizedSource != prevSource
                 _uiState.update {
                     it.copy(
                         serverConfig = cfg,
-                        recommendSource = if (!initialLoaded) cfg.recommendSource else it.recommendSource,
+                        recommendSource = sanitizedSource,
                         episodeDescending = cfg.episodeDescending,
                         playOrderReverse = cfg.playOrderReverse,
                     )
                 }
                 if (!initialLoaded) {
                     initialLoaded = true
+                    loadRecommendations()
+                } else if (fellBackFromAdult) {
+                    if (cfg.recommendSource in adultSources || cfg.recommendSource == "dmm-rank") {
+                        store.saveServerConfig(cfg.copy(recommendSource = "hot-list"))
+                    }
                     loadRecommendations()
                 }
             }
@@ -496,59 +645,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** 从「我的追剧/收藏」直接打开播放：记住来源页便于返回 */
+    /** 根据收藏记录匹配可用的点播源（优先精确 key，再按标准化 URL 兜底，支持直连源回退） */
+    private fun findHistoryForTitle(sourceKey: String, vodId: String, title: String): WatchHistoryItem? =
+        favoritesCoordinator.findHistoryForTitle(sourceKey, vodId, title)
+
     fun openVodFromFavorite(fav: VodFavoriteItem) {
         val origin = _uiState.value.currentTab
         vodDetailReturnTab = if (origin != MainDestination.VOD) origin else null
-        selectTab(MainDestination.VOD, recordHistory = false)
-        openVodDetail(
-            item = SearchResultItem(
-                sourceKey = fav.sourceKey,
-                sourceName = fav.sourceName,
-                sourceUrl = fav.sourceUrl,
-                vodId = fav.vodId,
-                name = fav.title,
-                pic = fav.cover,
-                remarks = fav.remarks,
-            ),
-            respectExistingSource = true,
-        )
+        favoritesCoordinator.openVodFromFavorite(fav)
     }
 
-    fun toggleCurrentVodFavorite() {
-        val item = _uiState.value.selectedVodItem ?: return
-        val detail = _uiState.value.currentVodDetail
-        val title = detail?.videoInfo?.title?.takeIf { it.isNotBlank() } ?: item.name
-        val norm = VodAggregator.normalizeTitle(title)
-        viewModelScope.launch {
-            val cur = vodFavorites.value
-            val exists = cur.any { VodAggregator.normalizeTitle(it.title) == norm }
-            if (exists) {
-                store.saveVodFavorites(cur.filterNot { VodAggregator.normalizeTitle(it.title) == norm })
-                showToast("已取消追剧收藏")
-            } else {
-                val added = VodFavoriteItem(
-                    sourceKey = item.sourceKey,
-                    sourceName = item.sourceName,
-                    sourceUrl = item.sourceUrl ?: allVodSources.value.find { it.key == item.sourceKey }?.url,
-                    vodId = item.vodId,
-                    title = title,
-                    cover = detail?.videoInfo?.cover ?: item.pic,
-                    remarks = detail?.videoInfo?.remarks ?: item.remarks,
-                )
-                store.saveVodFavorites(listOf(added) + cur)
-                showToast("已加入追剧收藏")
-            }
-        }
-    }
+    fun toggleCurrentVodFavorite() = favoritesCoordinator.toggleCurrentVodFavorite()
 
-    fun removeVodFavorite(title: String) {
-        val norm = VodAggregator.normalizeTitle(title)
-        viewModelScope.launch {
-            store.saveVodFavorites(vodFavorites.value.filterNot { VodAggregator.normalizeTitle(it.title) == norm })
-            showToast("已移除收藏")
-        }
-    }
+    fun removeVodFavorite(title: String) = favoritesCoordinator.removeVodFavorite(title)
+
+    fun togglePinVodFavorite(title: String) = favoritesCoordinator.togglePinVodFavorite(title)
+
+    fun clearVodFavorites() = favoritesCoordinator.clearVodFavorites()
+
+    private fun syncFavoriteFromActiveVod(
+        item: SearchResultItem,
+        detail: VideoDetail,
+        episodeIndex: Int = -1,
+        clearUpdateFlag: Boolean = false,
+    ) = favoritesCoordinator.syncFavoriteFromActiveVod(item, detail, episodeIndex, clearUpdateFlag)
+
+    private fun syncFavoriteWatchedIndex(title: String, episodeIndex: Int) =
+        favoritesCoordinator.syncFavoriteWatchedIndex(title, episodeIndex)
+
+    fun maybeAutoCheckVodFavorites() = favoritesCoordinator.maybeAutoCheckVodFavorites()
+
+    fun checkVodFavoritesUpdates(force: Boolean = true, singleTitle: String? = null) =
+        favoritesCoordinator.checkVodFavoritesUpdates(force, singleTitle)
 
     fun skipIntroSecForTitle(title: String?): Int {
         if (title.isNullOrBlank()) return 0
@@ -645,11 +773,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearToast() {
-        _uiState.update { it.copy(toastMessage = null) }
+        _toastMessage.value = null
     }
 
     fun showToast(msg: String) {
-        _uiState.update { it.copy(toastMessage = msg) }
+        _toastMessage.value = msg
     }
 
     fun resolveImageCandidates(pic: String?): List<String> {
@@ -704,140 +832,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ==================== Home Recommendations ====================
 
-    fun setRecommendSource(source: String) {
-        _uiState.update { it.copy(recommendSource = source) }
-        updateServerPreferences { it.copy(recommendSource = source) }
-        loadRecommendations()
-    }
+    fun setRecommendSource(source: String) = homeCoordinator.setRecommendSource(source)
 
-    fun setDoubanFilter(type: String = _uiState.value.doubanType, tag: String = _uiState.value.doubanTag) {
-        val normalizedTag = DoubanCategories.normalizeTag(type, tag)
-        _uiState.update { it.copy(doubanType = type, doubanTag = normalizedTag) }
-        loadRecommendations()
-    }
+    fun setDoubanFilter(type: String = _uiState.value.doubanType, tag: String = _uiState.value.doubanTag) =
+        homeCoordinator.setDoubanFilter(type, tag)
 
-    fun setHotListId(id: String) {
-        _uiState.update { it.copy(hotListId = id) }
-        loadRecommendations()
-    }
+    fun setHotListId(id: String) = homeCoordinator.setHotListId(id)
 
-    fun setBangumiWeekday(weekday: Int) {
-        val dayItems = _uiState.value.bangumiDays.find { it.weekday == weekday }?.items.orEmpty()
-        _uiState.update { it.copy(bangumiWeekday = weekday, recommendItems = dayItems) }
-    }
+    fun setHongguoRankId(id: String) = homeCoordinator.setHongguoRankId(id)
 
-    fun loadRecommendations() {
-        recommendJob?.cancel()
-        recommendMoreJob?.cancel()
-        val requestSeq = ++recommendRequestSeq
-        val st = _uiState.value
-        val reqSource = st.recommendSource
-        val reqDoubanType = st.doubanType
-        val reqDoubanTag = DoubanCategories.normalizeTag(reqDoubanType, st.doubanTag)
-        val reqHotListId = st.hotListId
-        _uiState.update {
-            it.copy(
-                doubanTag = if (reqSource == "douban") reqDoubanTag else it.doubanTag,
-                recommendLoading = true,
-                recommendLoadingMore = false,
-                recommendCanLoadMore = false,
-                recommendError = null,
-            )
-        }
-        recommendJob = viewModelScope.launch {
-            fun isRequestStillCurrent(): Boolean = requestSeq == recommendRequestSeq
-            when (reqSource) {
-                "douban" -> {
-                    apiClient.getDoubanRecommend(
-                        config = st.serverConfig,
-                        serverVerified = false,
-                        type = reqDoubanType,
-                        tag = reqDoubanTag,
-                        pageStart = 0,
-                        pageSize = 30,
-                    ).onSuccess { items ->
-                        if (!isRequestStillCurrent()) return@onSuccess
-                        _uiState.update {
-                            it.copy(
-                                recommendLoading = false,
-                                recommendItems = items,
-                                recommendCanLoadMore = items.size >= 20,
-                            )
-                        }
-                    }.onFailure { err ->
-                        if (!isRequestStillCurrent()) return@onFailure
-                        _uiState.update { it.copy(recommendLoading = false, recommendError = err.message) }
-                    }
-                }
-                "bangumi" -> {
-                    apiClient.getBangumiCalendar(st.serverConfig, false)
-                        .onSuccess { days ->
-                            if (!isRequestStillCurrent()) return@onSuccess
-                            val curWeekday = _uiState.value.bangumiWeekday
-                            val items = days.find { it.weekday == curWeekday }?.items
-                                ?: days.firstOrNull()?.items.orEmpty()
-                            _uiState.update {
-                                it.copy(recommendLoading = false, bangumiDays = days, recommendItems = items)
-                            }
-                        }
-                        .onFailure { err ->
-                            if (!isRequestStillCurrent()) return@onFailure
-                            _uiState.update { it.copy(recommendLoading = false, recommendError = err.message) }
-                        }
-                }
-                else -> {
-                    apiClient.getHotList(st.serverConfig, false, reqHotListId)
-                        .onSuccess { items ->
-                            if (!isRequestStillCurrent()) return@onSuccess
-                            _uiState.update { it.copy(recommendLoading = false, recommendItems = items) }
-                        }
-                        .onFailure { err ->
-                            if (!isRequestStillCurrent()) return@onFailure
-                            _uiState.update { it.copy(recommendLoading = false, recommendError = err.message) }
-                        }
-                }
-            }
-        }
-    }
+    fun setHgRankId(id: String) = homeCoordinator.setHgRankId(id)
 
-    /** 豆瓣分类推荐分页加载更多 */
-    fun loadMoreRecommendations() {
-        val st = _uiState.value
-        if (st.recommendSource != "douban" || st.recommendLoading || st.recommendLoadingMore || !st.recommendCanLoadMore) return
-        val baseSeq = recommendRequestSeq
-        val moreSeq = ++recommendMoreSeq
-        val reqDoubanType = st.doubanType
-        val reqDoubanTag = DoubanCategories.normalizeTag(reqDoubanType, st.doubanTag)
-        val nextStart = st.recommendItems.size
-        recommendMoreJob?.cancel()
-        _uiState.update { it.copy(recommendLoadingMore = true) }
-        recommendMoreJob = viewModelScope.launch {
-            apiClient.getDoubanRecommend(
-                config = st.serverConfig,
-                serverVerified = false,
-                type = reqDoubanType,
-                tag = reqDoubanTag,
-                pageStart = nextStart,
-                pageSize = 30,
-            ).onSuccess { more ->
-                if (baseSeq != recommendRequestSeq || moreSeq != recommendMoreSeq) return@onSuccess
-                val cur = _uiState.value
-                val seen = cur.recommendItems.map { it.id }.toHashSet()
-                val appended = more.filter { seen.add(it.id) }
-                _uiState.update {
-                    it.copy(
-                        recommendLoadingMore = false,
-                        recommendItems = it.recommendItems + appended,
-                        recommendCanLoadMore = appended.isNotEmpty() && more.size >= 15,
-                    )
-                }
-            }.onFailure { err ->
-                if (baseSeq != recommendRequestSeq || moreSeq != recommendMoreSeq) return@onFailure
-                _uiState.update { it.copy(recommendLoadingMore = false) }
-                showToast("加载更多失败：${err.message}")
-            }
-        }
-    }
+    fun setJavRankingTabId(id: String) = homeCoordinator.setJavRankingTabId(id)
+
+    fun setJavBusTabId(id: String) = homeCoordinator.setJavBusTabId(id)
+
+    fun setBangumiWeekday(weekday: Int) = homeCoordinator.setBangumiWeekday(weekday)
+
+    fun loadRecommendations() = homeCoordinator.loadRecommendations()
+
+    fun loadMoreRecommendations() = homeCoordinator.loadMoreRecommendations()
 
     fun searchFromRecommendation(title: String) {
         val origin = _uiState.value.currentTab
@@ -864,201 +878,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ==================== IPTV Live ====================
 
-    fun loadLiveSource(source: LiveSourceConfig, force: Boolean = false) {
-        probeJob?.cancel()
-        val st = _uiState.value
-        _uiState.update {
-            it.copy(
-                selectedLiveSourceUrl = source.url,
-                selectedLiveSourceEpg = source.epg.orEmpty(),
-                liveLoading = true,
-                liveError = null,
-                selectedGroup = "__all__",
-                probeOutcomes = emptyMap(),
-                isProbing = false,
-                probeProgressText = "",
-            )
-        }
-        viewModelScope.launch {
-            apiClient.loadLivePlaylist(
-                url = source.url,
-                config = st.serverConfig,
-                serverVerified = false,
-                force = force,
-                localFileReader = { store.readLocalM3uFile(it) },
-            ).onSuccess { playlist ->
-                val groups = playlist.groups.ifEmpty {
-                    playlist.channels.mapNotNull { it.group }.distinct().sorted()
-                }
-                _uiState.update {
-                    it.copy(
-                        liveLoading = false,
-                        channels = playlist.channels,
-                        channelGroups = groups,
-                        liveError = if (playlist.channels.isEmpty()) "未解析到有效直播频道" else null,
-                    )
-                }
-                // 开启「自动续播上次频道」且当前未在播时，自动切回上次观看的频道
-                val saved = lastLivePlayback.value
-                if (
-                    _uiState.value.serverConfig.autoResumeLastLive &&
-                    _uiState.value.playback == null &&
-                    _uiState.value.currentTab == MainDestination.IPTV &&
-                    saved != null &&
-                    saved.channelUrl.isNotBlank()
-                ) {
-                    val matched = playlist.channels.find { it.url == saved.channelUrl }
-                    if (matched != null) {
-                        playLiveChannel(matched, fullscreen = false)
-                    }
-                }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(liveLoading = false, liveError = err.message ?: "加载直播源失败")
-                }
-            }
-        }
-    }
+    fun loadLiveSource(source: LiveSourceConfig, force: Boolean = false) = iptvCoordinator.loadLiveSource(source, force)
 
-    fun setChannelGroup(group: String) {
-        _uiState.update { it.copy(selectedGroup = group) }
-    }
+    fun setChannelGroup(group: String) = iptvCoordinator.setChannelGroup(group)
 
-    fun setChannelSearchQuery(q: String) {
-        _uiState.update { it.copy(channelSearchQuery = q) }
-    }
+    fun setChannelSearchQuery(q: String) = iptvCoordinator.setChannelSearchQuery(q)
 
-    fun setChannelFilter(filter: String) {
-        _uiState.update { it.copy(channelFilter = filter) }
-    }
+    fun setChannelFilter(filter: String) = iptvCoordinator.setChannelFilter(filter)
 
-    fun toggleFavoriteChannel(url: String) {
-        viewModelScope.launch {
-            val next = favoriteChannels.value.toMutableSet()
-            if (!next.add(url)) next.remove(url)
-            store.saveFavoriteChannels(next)
-        }
-    }
+    fun toggleFavoriteChannel(url: String) = iptvCoordinator.toggleFavoriteChannel(url)
 
-    fun playLiveChannel(channel: LiveChannel, fullscreen: Boolean = false) {
-        val st = _uiState.value
-        // 再次点击/遥控器确认当前正在播的频道 → 零重载极速全屏
-        if (!fullscreen && st.currentChannel?.url == channel.url && st.playback?.isLive == true && !st.playback.isFullscreen) {
-            setPlayerFullscreen(true)
-            return
-        }
-        val candidates = apiClient.buildLivePlayCandidates(channel.url, st.serverConfig, false)
-        val first = candidates.firstOrNull() ?: (channel.url to "直连")
-        _uiState.update {
-            it.copy(
-                currentChannel = channel,
-                currentEpg = null,
-                playback = ActivePlayback(
-                    title = channel.name,
-                    subtitle = channel.group ?: "直播",
-                    rawUrl = channel.url,
-                    playableUrl = first.first,
-                    isLive = true,
-                    routeBadge = first.second,
-                    candidates = candidates,
-                    candidateIndex = 0,
-                    isFullscreen = fullscreen || (it.playback?.isFullscreen == true),
-                ),
-            )
-        }
-        playbackEngine.load(playableUrl = first.first, isLive = true, forceReload = true)
-        loadEpgForChannel(channel)
-        val srcUrl = _uiState.value.selectedLiveSourceUrl
-        if (srcUrl.isNotBlank() && channel.url.isNotBlank()) {
-            viewModelScope.launch {
-                store.saveLastLivePlayback(LastLivePlayback(sourceUrl = srcUrl, channelUrl = channel.url))
-            }
-        }
-    }
+    fun playLiveChannel(channel: LiveChannel, fullscreen: Boolean = false) = iptvCoordinator.playLiveChannel(channel, fullscreen)
 
-    /** TV 遥控器数字键直切频道（1-based 序号） */
-    fun playLiveChannelByNumber(number: Int) {
-        val list = filteredChannels.value
-        val idx = number - 1
-        if (idx in list.indices) {
-            val target = list[idx]
-            playLiveChannel(target, fullscreen = _uiState.value.playback?.isFullscreen == true)
-            showToast("已切至 $number · ${target.name}")
-        } else {
-            showToast("无第 $number 频道（共 ${list.size} 个）")
-        }
-    }
+    fun playLiveChannelByNumber(number: Int) = iptvCoordinator.playLiveChannelByNumber(number)
 
-    fun switchChannelRelative(delta: Int) {
-        val list = filteredChannels.value
-        val cur = _uiState.value.currentChannel ?: return
-        val idx = list.indexOfFirst { it.url == cur.url }
-        if (idx < 0 || list.isEmpty()) return
-        val nextIdx = (idx + delta + list.size) % list.size
-        playLiveChannel(list[nextIdx], fullscreen = _uiState.value.playback?.isFullscreen == true)
-    }
+    fun switchChannelRelative(delta: Int) = iptvCoordinator.switchChannelRelative(delta)
 
-    private fun loadEpgForChannel(channel: LiveChannel) {
-        val st = _uiState.value
-        val epgUrl = st.selectedLiveSourceEpg.ifBlank { st.serverConfig.customEpgUrl.trim() }
-        if (epgUrl.isBlank()) return
-        val primaryKey = channel.tvgId?.takeIf { it.isNotBlank() }
-            ?: channel.rawName?.takeIf { it.isNotBlank() }
-            ?: channel.name
-        val aliases = listOfNotNull(channel.tvgId, channel.rawName, channel.name)
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && it != primaryKey }
-            .distinct()
-        viewModelScope.launch {
-            apiClient.getLiveEpg(epgUrl, primaryKey, aliases, st.serverConfig, false)
-                .onSuccess { epg ->
-                    if (_uiState.value.currentChannel?.url == channel.url) {
-                        _uiState.update { it.copy(currentEpg = epg) }
-                    }
-                }
-        }
-    }
+    fun toggleLiveProbe() = iptvCoordinator.toggleLiveProbe()
 
-    fun toggleLiveProbe() {
-        if (_uiState.value.isProbing) {
-            probeJob?.cancel()
-            _uiState.update { it.copy(isProbing = false, probeProgressText = "测活已停止") }
-            return
-        }
-        val list = filteredChannels.value
-        if (list.isEmpty()) {
-            showToast("当前列表为空，无法测活")
-            return
-        }
-        val st = _uiState.value
-        val urls = list.map { it.url }.distinct()
-        _uiState.update { it.copy(isProbing = true, probeProgressText = "测活中 0/${urls.size}") }
-
-        probeJob = viewModelScope.launch {
-            var count = 0
-            apiClient.probeLiveUrls(urls, st.serverConfig, false)
-                .catch { err ->
-                    _uiState.update { it.copy(isProbing = false, probeProgressText = "测活失败：${err.message}") }
-                }
-                .collect { outcome ->
-                    count++
-                    _uiState.update { cur ->
-                        cur.copy(
-                            probeOutcomes = cur.probeOutcomes + (outcome.url to outcome),
-                            probeProgressText = "测活中 $count/${urls.size}",
-                        )
-                    }
-                }
-            val okTotal = _uiState.value.probeOutcomes.values.count { it.ok }
-            _uiState.update {
-                it.copy(isProbing = false, probeProgressText = "测活完成：$okTotal/${urls.size} 可用")
-            }
-        }
-    }
-
-    // ==================== VOD Search, Pinyin Suggest, History & Aggregation ====================
 
     fun setVodSearchQuery(q: String) {
+        if (q.isBlank()) {
+            vodSuggestJob?.cancel()
+            vodSearchJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    vodSearchQuery = q,
+                    vodSearching = false,
+                    vodResults = emptyList(),
+                    vodSearchedScopeKey = null,
+                    vodSuggestions = emptyList(),
+                    vodSuggestLoading = false,
+                    vodResolvedFromPinyin = null,
+                    vodSearchStatus = defaultVodSearchHint(),
+                )
+            }
+            return
+        }
         _uiState.update {
             it.copy(
                 vodSearchQuery = q,
@@ -1130,17 +986,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun backspaceVodSearchQuery() {
         val cur = _uiState.value.vodSearchQuery
         if (cur.isNotEmpty()) {
-            val next = cur.dropLast(1)
-            setVodSearchQuery(next)
-            if (next.isEmpty()) {
-                _uiState.update {
-                    it.copy(
-                        vodResults = emptyList(),
-                        vodSearchedScopeKey = null,
-                        vodSearchStatus = defaultVodSearchHint(),
-                    )
-                }
-            }
+            setVodSearchQuery(cur.dropLast(1))
         }
     }
 
@@ -1356,6 +1202,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     },
                                 )
                             }
+                            syncLiveVariantsForActiveDetail(acc.toList(), isFinal = false)
                         }
                         "done" -> {
                             val rawFinal = chunk.list.ifEmpty { acc.toList() }
@@ -1378,6 +1225,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     vodSearchStatus = finalStatus,
                                 )
                             }
+                            syncLiveVariantsForActiveDetail(finalList, isFinal = true)
                         }
                     }
                 }
@@ -1543,10 +1391,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 val eps = detail.normalizedEpisodes()
+                var resolvedEpForSync = -1
                 if (eps.isNotEmpty()) {
-                    val saved = watchHistory.value.find {
-                        it.sourceKey == item.sourceKey && it.vodId == item.vodId
-                    }
+                    val saved = findHistoryForTitle(
+                        sourceKey = item.sourceKey,
+                        vodId = item.vodId,
+                        title = detail.videoInfo.title?.takeIf { it.isNotBlank() } ?: item.name,
+                    )
                     val targetEp = when {
                         resumeEpisode in eps.indices -> resumeEpisode
                         saved != null && saved.episodeIndex in eps.indices -> saved.episodeIndex
@@ -1557,18 +1408,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         saved != null && saved.episodeIndex == targetEp && saved.positionMs > 3_000L -> saved.positionMs
                         else -> 0L
                     }
+                    resolvedEpForSync = targetEp
                     playVodEpisode(targetEp, startPositionMs = startPos)
                 }
-                // 播放即自动测速前 5 个片源：无历史/手动指定源时自动切至前 5 源中的最优片源；有历史选择时保留原片源仅静默补全前 5 源测速结果
-                if (!preserveSpeedResults) {
+                // 详情加载成功：若当前影片已在追剧收藏中，同步最新集数、备注与当前可用源，并清除未读更新红点
+                syncFavoriteFromActiveVod(
+                    item = item,
+                    detail = detail,
+                    episodeIndex = resolvedEpForSync,
+                    clearUpdateFlag = true,
+                )
+                // 播放即自动测速前 5 个片源：
+                // - 首次进入无历史/手动指定源时自动切至前 5 源中的最优片源；
+                // - 原源失败自动切源过来时（preserveSpeedResults=true 但尚无任何可用测速结果）同样必须启动自动测速，绝不跳过！
+                val needAutoProbe = !preserveSpeedResults ||
+                    (!curState.vodSpeedTesting && curState.vodSpeedOutcomes.values.none { it.ok })
+                if (needAutoProbe) {
                     if (finalVariants.size > 1) {
                         probeVodSources(
-                            autoSelectFastest = !respectExistingSource,
+                            autoSelectFastest = !respectExistingSource && !vodManualSourceLocked,
                             silent = true,
                             maxVariants = 5,
                         )
                     } else {
                         val alreadySearchedAllForTitle = curState.vodSearchedScopeKey == null &&
+                            !curState.vodSearching &&
                             curState.vodResults.any { it.sourceKey == item.sourceKey && it.vodId == item.vodId }
                         if (!alreadySearchedAllForTitle) {
                             discoverAlternateSourcesInBackground(enrichedAnchor)
@@ -1602,12 +1466,68 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(vodDetailLoading = false, vodDetailError = err.message ?: "加载详情失败")
                     }
                     // 详情本身就拉取失败时，若还有其他同名片源则自动切换；若暂无候选源则后台补搜其他源
-                    val alreadySearchedAllForTitle = _uiState.value.vodSearchedScopeKey == null &&
-                        _uiState.value.vodResults.any { it.sourceKey == item.sourceKey && it.vodId == item.vodId }
+                    val curAfterFail = _uiState.value
+                    val alreadySearchedAllForTitle = curAfterFail.vodSearchedScopeKey == null &&
+                        !curAfterFail.vodSearching &&
+                        curAfterFail.vodResults.any { it.sourceKey == item.sourceKey && it.vodId == item.vodId }
                     if (!tryAutoSwitchNextVodSource() && !preserveSpeedResults && resolvedVariants.size <= 1 && !alreadySearchedAllForTitle) {
                         discoverAlternateSourcesInBackground(item)
                     }
                 }
+        }
+    }
+
+    /** 搜索流未结束时用户已提前进入详情页：实时将后续返回的同名片源并入详情页并自动触发测速 */
+    private fun syncLiveVariantsForActiveDetail(latestResults: List<SearchResultItem>, isFinal: Boolean) {
+        val st = _uiState.value
+        val activeItem = st.selectedVodItem ?: return
+        val anchor = st.currentVodDetail?.let { VodAggregator.enrichWithDetail(activeItem, it) } ?: activeItem
+        val found = VodAggregator.findAlternatives(anchor, latestResults)
+        val merged = VodAggregator.filterCompatibleVariants(
+            anchor,
+            (st.vodSourceVariants + found).distinctBy { "${it.sourceKey}_${it.vodId}" },
+        )
+        val addedCount = merged.size - st.vodSourceVariants.size
+        if (addedCount > 0) {
+            _uiState.update { it.copy(vodSourceVariants = merged) }
+        }
+        val cur = _uiState.value
+        if (cur.vodSourceVariants.size > 1 &&
+            cur.currentVodDetail != null &&
+            !cur.vodSpeedTesting &&
+            (cur.vodSpeedOutcomes.size < minOf(5, cur.vodSourceVariants.size) && (isFinal || addedCount > 0 && cur.vodSpeedOutcomes.size <= 1))
+        ) {
+            probeVodSources(
+                autoSelectFastest = !vodManualSourceLocked,
+                silent = true,
+                maxVariants = 5,
+            )
+        }
+    }
+
+    /** 详情页自动测速兜底入口：不点开片源标签时，若已有多个片源且尚无测速结果，自动静默测前 5 源 */
+    fun ensureVodSourcesAutoProbed() {
+        val st = _uiState.value
+        if (st.selectedVodItem == null || st.vodSourceVariants.size <= 1 || st.vodSpeedTesting) return
+        val spiderMgr = apiClient.tvBoxSpiderManager
+        val allSourcesMap = allVodSources.value.associateBy { it.key }
+        val eligible = st.vodSourceVariants.filter { v ->
+            val src = allSourcesMap[v.sourceKey]
+            src?.isSpider != true || spiderMgr?.canProbeSpiderSource(src) == true
+        }
+        if (eligible.size <= 1) return
+
+        val epIdx = st.currentEpisodeIndex.coerceAtLeast(0)
+        val cached = vodSpeedTester.getCachedOutcomes(eligible, epIdx)
+        val knownKeys = st.vodSpeedOutcomes.keys + cached.keys
+        val targetTop = eligible.take(5)
+        val missingTop = targetTop.count { "${it.sourceKey}_${it.vodId}" !in knownKeys }
+        if (missingTop > 0 && st.vodSpeedOutcomes.isEmpty()) {
+            probeVodSources(
+                autoSelectFastest = !vodManualSourceLocked,
+                silent = true,
+                maxVariants = 5,
+            )
         }
     }
 
@@ -1624,6 +1544,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         vodAltDiscoveryJob = viewModelScope.launch {
             val rawSameTitle = LinkedHashMap<String, SearchResultItem>()
             rawSameTitle["${anchor.sourceKey}_${anchor.vodId}"] = anchor
+            var earlyProbeTriggered = false
+            var earlyProbeTimerJob: Job? = null
 
             apiClient.searchVodStream(anchor.name, enabledSources, st.serverConfig, false)
                 .catch { /* 后台补源静默忽略错误 */ }
@@ -1639,13 +1561,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     if (addedNew) {
-                        val curItem = _uiState.value.selectedVodItem
+                        val curStateNow = _uiState.value
+                        val curItem = curStateNow.selectedVodItem
                         if (curItem?.sourceKey == anchor.sourceKey && curItem.vodId == anchor.vodId) {
                             val matched = VodAggregator.findAlternatives(anchor, rawSameTitle.values.toList())
                             _uiState.update { it.copy(vodSourceVariants = matched) }
+                            // 若当前源本身拉取详情失败（vodDetailError != null），一旦后台补搜到新的可用片源立即自动切源实现自愈！
+                            if (curStateNow.vodDetailError != null && curStateNow.currentVodDetail == null) {
+                                val spiderMgr = apiClient.tvBoxSpiderManager
+                                val allMap = allVodSources.value.associateBy { it.key }
+                                val autoAlt = matched.firstOrNull { cand ->
+                                    val k = "${cand.sourceKey}_${cand.vodId}"
+                                    val src = allMap[cand.sourceKey]
+                                    k !in triedVodVariantIds &&
+                                        (src?.isSpider != true || spiderMgr?.canProbeSpiderSource(src) == true)
+                                }
+                                if (autoAlt != null) {
+                                    switchVodSource(
+                                        variant = autoAlt,
+                                        isAutoSwitch = true,
+                                        customToast = "原片源失效，已自动切换至：${autoAlt.sourceName}",
+                                    )
+                                }
+                            } else if (!earlyProbeTriggered && matched.size >= 2 && curStateNow.currentVodDetail != null && !curStateNow.vodSpeedTesting) {
+                                // 不再死等最慢采集源超时：攒够 5 源立刻开测，或 1.5s 后先测已找到的首批片源
+                                if (matched.size >= 5) {
+                                    earlyProbeTriggered = true
+                                    earlyProbeTimerJob?.cancel()
+                                    probeVodSources(autoSelectFastest = false, silent = true, maxVariants = 5)
+                                } else if (earlyProbeTimerJob == null) {
+                                    earlyProbeTimerJob = launch {
+                                        delay(1_500L)
+                                        val latestState = _uiState.value
+                                        val latestCur = latestState.selectedVodItem
+                                        if (!earlyProbeTriggered &&
+                                            latestCur?.sourceKey == anchor.sourceKey &&
+                                            latestCur.vodId == anchor.vodId &&
+                                            latestState.vodSourceVariants.size >= 2 &&
+                                            !latestState.vodSpeedTesting
+                                        ) {
+                                            earlyProbeTriggered = true
+                                            probeVodSources(autoSelectFastest = false, silent = true, maxVariants = 5)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
+            earlyProbeTimerJob?.cancel()
 
             val curItem = _uiState.value.selectedVodItem
             val allVariants = VodAggregator.findAlternatives(anchor, rawSameTitle.values.toList())
@@ -2361,6 +2325,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     VodAggregator.normalizeTitle(it.title) == normTitle
             }
             store.saveWatchHistory(updated)
+            syncFavoriteWatchedIndex(entry.title, episodeIndex)
         }
     }
 
@@ -2443,9 +2408,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     routeBadge = nextBadge,
                     candidateIndex = nextIdx,
                 ),
-                toastMessage = "已手动切换为：$nextBadge",
             )
         }
+        showToast("已手动切换为：$nextBadge")
         playbackEngine.load(playableUrl = nextUrl, isLive = pb.isLive, startPositionMs = keepPos, forceReload = true, headers = pb.headers)
     }
 
@@ -3001,6 +2966,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             allLiveSources = allLiveSources.value,
             favoriteChannels = favoriteChannels.value,
             watchHistory = watchHistory.value,
+            vodFavorites = vodFavorites.value,
         )
     }
 

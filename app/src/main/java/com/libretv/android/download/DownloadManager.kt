@@ -245,6 +245,9 @@ class VideoDownloadManager(
                 }
                 activeJobs[task.id] = job
             }
+            if (queued.isNotEmpty() || activeJobs.isNotEmpty()) {
+                DownloadForegroundService.ensureRunning(context)
+            }
         }
     }
 

@@ -39,10 +39,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -62,7 +65,7 @@ import com.libretv.android.ui.theme.GlassIconButton
 import com.libretv.android.ui.theme.LiquidButton
 import com.libretv.android.ui.theme.LocalGlassPalette
 import com.libretv.android.ui.theme.glassOuterShadow
-import com.libretv.android.viewmodel.MainUiState
+import com.libretv.android.viewmodel.HomeUiState
 import com.libretv.android.viewmodel.MainViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -77,17 +80,39 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun LandscapeHomeScreen(
     vm: MainViewModel,
-    state: MainUiState,
+    state: HomeUiState,
     history: List<WatchHistoryItem>,
     favorites: List<VodFavoriteItem>,
     metrics: AdaptiveMetrics,
 ) {
     val gridState = rememberLazyGridState()
     val shimmer = rememberGlassShimmerBrush()
-    val isHotList = state.recommendSource == "hot-list"
+    val isHotList = state.recommendSource == "hot-list" ||
+        state.recommendSource == "hongguo" ||
+        state.recommendSource == "javranking" ||
+        (state.recommendSource == "hg-rank" && state.hgRankId in setOf("hot", "recommend", "potential"))
+    val historyFirstFocusRequester = remember { FocusRequester() }
+    val favoritesFirstFocusRequester = remember { FocusRequester() }
+    val posterFirstFocusRequester = remember { FocusRequester() }
+    var pendingCrossRowFocus by remember { mutableStateOf<String?>(null) }
+
+    // 当「继续观看」或「追剧收藏」整行被删空并从列表卸载后，平滑把遥控器焦点移交到邻近区块，防止跳回顶部筛选栏
+    LaunchedEffect(pendingCrossRowFocus, history.isEmpty(), favorites.isEmpty(), state.recommendItems.isNotEmpty()) {
+        val target = pendingCrossRowFocus ?: return@LaunchedEffect
+        withFrameNanos {}
+        val req = when (target) {
+            "favorites" -> if (favorites.isNotEmpty()) favoritesFirstFocusRequester else posterFirstFocusRequester
+            "history" -> if (history.isNotEmpty()) historyFirstFocusRequester else posterFirstFocusRequester
+            else -> posterFirstFocusRequester
+        }
+        runCatching { req.requestFocus() }
+        delay(80)
+        runCatching { req.requestFocus() }
+        pendingCrossRowFocus = null
+    }
 
     // 切换分类时平滑回到列表首部（保留继续观看可见）
-    LaunchedEffect(state.recommendSource, state.hotListId, state.doubanType, state.doubanTag, state.bangumiWeekday) {
+    LaunchedEffect(state.recommendSource, state.hotListId, state.doubanType, state.doubanTag, state.bangumiWeekday, state.hongguoRankId, state.hgRankId, state.javRankingTabId, state.javBusTabId) {
         if (gridState.firstVisibleItemIndex > 0) {
             gridState.scrollToItem(0)
         }
@@ -95,7 +120,7 @@ internal fun LandscapeHomeScreen(
 
     // 左侧轮播前 5 部大片；若用户在右侧聚焦了第 6 部之后的影片，则平滑并入预览
     val baseHeroItems = remember(state.recommendItems) { state.recommendItems.take(5) }
-    var focusedOverride by remember(state.recommendSource, state.hotListId, state.doubanType, state.doubanTag, state.bangumiWeekday) {
+    var focusedOverride by remember(state.recommendSource, state.hotListId, state.doubanType, state.doubanTag, state.bangumiWeekday, state.hongguoRankId, state.hgRankId, state.javRankingTabId, state.javBusTabId) {
         mutableStateOf<RecommendItem?>(null)
     }
     val carouselItems = remember(baseHeroItems, focusedOverride) {
@@ -177,6 +202,14 @@ internal fun LandscapeHomeScreen(
                         ContinueWatchingTheaterRow(
                             vm = vm,
                             history = history,
+                            firstItemFocusRequester = historyFirstFocusRequester,
+                            onRowEmptied = {
+                                val nextTarget = if (favorites.isNotEmpty()) "favorites" else "poster"
+                                runCatching {
+                                    (if (nextTarget == "favorites") favoritesFirstFocusRequester else posterFirstFocusRequester).requestFocus()
+                                }
+                                pendingCrossRowFocus = nextTarget
+                            },
                             compact = metrics.isCompactHeight,
                         )
                     }
@@ -186,6 +219,17 @@ internal fun LandscapeHomeScreen(
                         VodFavoritesRow(
                             vm = vm,
                             favorites = favorites,
+                            history = history,
+                            isChecking = state.vodFavoritesChecking,
+                            checkProgress = state.vodFavoritesCheckProgress,
+                            firstItemFocusRequester = favoritesFirstFocusRequester,
+                            onRowEmptied = {
+                                val nextTarget = if (state.recommendItems.isNotEmpty()) "poster" else if (history.isNotEmpty()) "history" else "poster"
+                                runCatching {
+                                    (if (nextTarget == "history") historyFirstFocusRequester else posterFirstFocusRequester).requestFocus()
+                                }
+                                pendingCrossRowFocus = nextTarget
+                            },
                             compact = metrics.isCompactHeight,
                         )
                     }
@@ -210,10 +254,11 @@ internal fun LandscapeHomeScreen(
                             imageCandidates = vm.resolveImageCandidates(item.cover),
                             rating = item.rating,
                             rankNumber = if (isHotList && idx < 10) idx + 1 else null,
+                            modifier = if (idx == 0) Modifier.focusRequester(posterFirstFocusRequester) else Modifier,
                             onFocused = { focusedOverride = item },
                             onClick = {
                                 focusedOverride = item
-                                vm.searchFromRecommendation(item.title)
+                                vm.searchFromRecommendation(item.searchKeyword?.takeIf { it.isNotBlank() } ?: item.title)
                             },
                         )
                     }
@@ -302,8 +347,8 @@ private fun LandscapeHeroCarouselPane(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .pointerInput(active.title) {
-                                detectTapGestures { vm.searchFromRecommendation(active.title) }
+                            .pointerInput(active.id, active.title) {
+                                detectTapGestures { vm.searchFromRecommendation(active.searchKeyword?.takeIf { it.isNotBlank() } ?: active.title) }
                             },
                     ) {
                         // 满幅高清海报直接铺满整个舞台（Alignment.TopCenter 防裁头），封面巨大清晰
@@ -395,7 +440,7 @@ private fun LandscapeHeroCarouselPane(
                         LiquidButton(
                             primary = true,
                             compact = true,
-                            onClick = { vm.searchFromRecommendation(currentActive.title) },
+                            onClick = { vm.searchFromRecommendation(currentActive.searchKeyword?.takeIf { it.isNotBlank() } ?: currentActive.title) },
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))

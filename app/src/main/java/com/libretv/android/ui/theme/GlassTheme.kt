@@ -664,7 +664,7 @@ fun GlassSegmentedControl(
                             else Modifier
                         )
                         .clickable(interactionSource = interactionSource, indication = null) { onSelect(key) }
-                        .padding(horizontal = if (fillWidth) 6.dp else 14.dp),
+                        .padding(horizontal = if (fillWidth) 6.dp else if (options.size >= 5) 10.dp else 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(

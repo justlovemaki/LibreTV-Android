@@ -126,6 +126,7 @@ data class RecommendItem(
     val cover: String = "",
     val rating: String? = null,
     val isTv: Boolean? = null,
+    val searchKeyword: String? = null,
 )
 
 @Serializable
@@ -303,6 +304,7 @@ data class ImportedConfigBundle(
     val filterAdult: Boolean? = null,
     val recommendSource: String? = null,
     val watchHistory: List<WatchHistoryItem> = emptyList(),
+    val vodFavorites: List<VodFavoriteItem> = emptyList(),
     val skippedSpiderCount: Int = 0,
 )
 
@@ -376,6 +378,14 @@ data class VodFavoriteItem(
     val cover: String? = null,
     val remarks: String? = null,
     val addedAt: Long = System.currentTimeMillis(),
+    val knownEpisodeCount: Int = 0,
+    val latestEpisodeName: String? = null,
+    val lastWatchedEpisodeIndex: Int = -1,
+    val hasUpdate: Boolean = false,
+    val newEpisodeCount: Int = 0,
+    val pinned: Boolean = false,
+    val lastCheckedAt: Long = 0L,
+    val updatedAt: Long = 0L,
 )
 
 @Serializable

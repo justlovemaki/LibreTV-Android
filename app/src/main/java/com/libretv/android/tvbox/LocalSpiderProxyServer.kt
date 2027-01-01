@@ -11,7 +11,9 @@ import java.net.Socket
 import java.net.URLDecoder
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.LockSupport
 
 /**
  * 极简本地回环代理服务（监听 127.0.0.1:9978）：
@@ -230,8 +232,8 @@ class LocalSpiderProxyServer(
                     if (read == -1) break
                     if (read == 0) {
                         zeroReads++
-                        if (zeroReads > 300) break
-                        runCatching { Thread.sleep(20) }
+                        if (zeroReads > 300 || Thread.currentThread().isInterrupted) break
+                        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(15))
                         continue
                     }
                     zeroReads = 0

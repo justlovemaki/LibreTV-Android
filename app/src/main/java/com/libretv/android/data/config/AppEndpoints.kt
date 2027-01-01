@@ -62,6 +62,41 @@ object AppEndpoints {
         )
     }
 
+    // ==================== 3a. 红果短剧官方四大热播榜（SSR 公开页面直连） ====================
+    object HongguoRank {
+        const val BASE_URL = "https://hongguoduanju.com"
+        const val REFERER = "$BASE_URL/"
+    }
+
+    // ==================== 3b. 黄果短剧榜单（dx150-edge-v1 公开通道 + AES-128-CBC 封面解密） ====================
+    object HgRank {
+        val ORIGINS: List<String> = listOf(
+            "https://huangguoai.com",
+            "https://d2f1636icqru0f.cloudfront.net",
+            "https://d2prlw64zv3q3a.cloudfront.net",
+            "https://thu.yvpasnlo.cc",
+            "https://pku.yixwiihcd.cc",
+            "https://huangguodrama.io",
+        )
+        const val IMG_AES_KEY = "f5d965df75336270"
+        const val IMG_AES_IV = "97b60394abc2fbe1"
+        const val IMG_AES_FRAGMENT = "hg_aes"
+    }
+
+    // ==================== 3c. JavRanking 公开简体静态榜单索引 ====================
+    object JavRanking {
+        const val BASE_URL = "https://javranking.cc"
+        const val MANIFEST_URL = "$BASE_URL/zh-hans/search-index-manifest.json"
+        const val INDEX_URL = "$BASE_URL/zh-hans/search-index.json"
+        const val COVER_WEBP_PREFIX = "https://static.javranking.cc/video/cover/"
+    }
+
+    // ==================== 3d. JavBus 公开目录（有码 / 无码最新） ====================
+    object JavBus {
+        const val BASE_URL = "https://www.javbus.com"
+        const val REFERER = "$BASE_URL/"
+    }
+
     // ==================== 4. 搜索拼音首字母联想 ====================
     object SearchSuggest {
         const val IQIYI_URL_PREFIX = "https://suggest.video.iqiyi.com/?if=mobile&key="

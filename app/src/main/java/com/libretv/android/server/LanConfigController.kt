@@ -8,6 +8,7 @@ import com.libretv.android.BuildConfig
 import com.libretv.android.data.local.SettingsStore
 import com.libretv.android.data.model.LiveSourceConfig
 import com.libretv.android.data.model.SourceConfig
+import com.libretv.android.data.model.VodFavoriteItem
 import com.libretv.android.data.remote.LibreTvApiClient
 import com.libretv.android.domain.ConfigSyncManager
 import com.libretv.android.domain.VodAggregator
@@ -70,6 +71,7 @@ class LanConfigController(
         fun onLocalM3uImported(source: LiveSourceConfig, rawContent: String)
         fun onPushDirectPlay(url: String, title: String)
         fun onPushSearch(keyword: String)
+        fun onPushFavoritePlay(fav: VodFavoriteItem)
         fun showToast(message: String)
     }
 
@@ -254,6 +256,10 @@ class LanConfigController(
             req.method == "POST" && req.path == "/api/history/clear" -> handleClearHistory()
             req.method == "POST" && req.path == "/api/favorites/remove" -> handleRemoveFavorite(req.body)
             req.method == "POST" && req.path == "/api/favorites/clear" -> handleClearFavorites()
+            req.method == "POST" && req.path == "/api/vod-favorites/pin" -> handleTogglePinVodFavorite(req.body)
+            req.method == "POST" && req.path == "/api/vod-favorites/remove" -> handleRemoveVodFavorite(req.body)
+            req.method == "POST" && req.path == "/api/vod-favorites/clear" -> handleClearVodFavorites()
+            req.method == "POST" && req.path == "/api/vod-favorites/play" -> handlePlayVodFavorite(req.body)
             req.method == "POST" && req.path == "/api/push/play" -> handlePushPlayOrSearch(req.body)
             else -> LanHttpResponse.json("""{"ok":false,"error":"接口不存在: ${req.path}"}""", 404, "Not Found")
         }
@@ -265,6 +271,13 @@ class LanConfigController(
         val allVod = hooks.getAllVodSources()
         val allLive = hooks.getAllLiveSources()
         val favs = store.favoriteChannelsFlow.first()
+        val vodFavs = store.vodFavoritesFlow.first()
+            .distinctBy { VodAggregator.normalizeTitle(it.title) }
+            .sortedWith(
+                compareByDescending<VodFavoriteItem> { it.hasUpdate }
+                    .thenByDescending { it.pinned }
+                    .thenByDescending { maxOf(it.updatedAt, it.addedAt) }
+            )
         val history = store.watchHistoryFlow.first()
             .sortedByDescending { it.updatedAt }
             .distinctBy { VodAggregator.normalizeTitle(it.title) }
@@ -312,6 +325,25 @@ class LanConfigController(
             put("favoriteChannels", buildJsonArray {
                 favs.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
             })
+            put("vodFavorites", buildJsonArray {
+                vodFavs.forEach { f ->
+                    add(buildJsonObject {
+                        put("title", f.title)
+                        put("sourceKey", f.sourceKey)
+                        put("sourceName", f.sourceName)
+                        put("vodId", f.vodId)
+                        put("remarks", f.remarks.orEmpty())
+                        put("knownEpisodeCount", f.knownEpisodeCount)
+                        put("latestEpisodeName", f.latestEpisodeName.orEmpty())
+                        put("lastWatchedEpisodeIndex", f.lastWatchedEpisodeIndex)
+                        put("hasUpdate", f.hasUpdate)
+                        put("newEpisodeCount", f.newEpisodeCount)
+                        put("pinned", f.pinned)
+                        put("addedAt", f.addedAt)
+                        put("updatedAt", f.updatedAt)
+                    })
+                }
+            })
             put("watchHistory", buildJsonArray {
                 history.forEach { h ->
                     add(buildJsonObject {
@@ -339,6 +371,7 @@ class LanConfigController(
             allLiveSources = hooks.getAllLiveSources(),
             favoriteChannels = store.favoriteChannelsFlow.first(),
             watchHistory = store.watchHistoryFlow.first(),
+            vodFavorites = store.vodFavoritesFlow.first(),
         )
         recordActivity("已导出配置 JSON 到浏览器", toast = false)
         return LanHttpResponse.downloadJson(exported, "libretv-settings.json")
@@ -347,11 +380,13 @@ class LanConfigController(
     private suspend fun handleUpdatePrefs(body: String): LanHttpResponse {
         val obj = parseObject(body) ?: return badRequest("无效 JSON 请求")
         val cur = store.serverConfigFlow.first()
-        val nextRec = obj.str("recommendSource")?.takeIf { it in setOf("hot-list", "douban", "bangumi") }
+        val nextFilterAdult = obj.bool("filterAdult") ?: cur.filterAdult
+        val rawRec = obj.str("recommendSource")?.takeIf { it in setOf("hot-list", "douban", "bangumi", "hongguo", "hg-rank", "javranking", "javbus") }
             ?: cur.recommendSource
+        val nextRec = if (nextFilterAdult && rawRec in setOf("hg-rank", "javranking", "javbus")) "hot-list" else rawRec
         val updated = cur.copy(
             darkTheme = obj.bool("darkTheme") ?: cur.darkTheme,
-            filterAdult = obj.bool("filterAdult") ?: cur.filterAdult,
+            filterAdult = nextFilterAdult,
             enableMultiThreadBuffer = obj.bool("enableMultiThreadBuffer") ?: cur.enableMultiThreadBuffer,
             fallbackProxyUrl = obj.str("fallbackProxyUrl")?.trim() ?: cur.fallbackProxyUrl,
             customEpgUrl = obj.str("customEpgUrl")?.trim() ?: cur.customEpgUrl,
@@ -523,6 +558,57 @@ class LanConfigController(
         store.saveFavoriteChannels(emptySet())
         recordActivity("已清空全部频道收藏")
         return okJson("已清空全部直播收藏")
+    }
+
+    private suspend fun handleTogglePinVodFavorite(body: String): LanHttpResponse {
+        val obj = parseObject(body) ?: return badRequest("无效 JSON 请求")
+        val title = obj.str("title").orEmpty().trim()
+        if (title.isBlank()) return badRequest("缺少剧名")
+        val norm = VodAggregator.normalizeTitle(title)
+        val cur = store.vodFavoritesFlow.first()
+        var pinnedAfter = false
+        val next = cur.map { item ->
+            if (VodAggregator.normalizeTitle(item.title) == norm) {
+                pinnedAfter = !item.pinned
+                item.copy(pinned = pinnedAfter)
+            } else item
+        }
+        store.saveVodFavorites(next)
+        val msg = if (pinnedAfter) "已置顶追剧：$title" else "已取消置顶：$title"
+        recordActivity(msg, toast = false)
+        return okJson(msg)
+    }
+
+    private suspend fun handleRemoveVodFavorite(body: String): LanHttpResponse {
+        val obj = parseObject(body) ?: return badRequest("无效 JSON 请求")
+        val title = obj.str("title").orEmpty().trim()
+        if (title.isBlank()) return badRequest("缺少剧名")
+        val norm = VodAggregator.normalizeTitle(title)
+        val remaining = store.vodFavoritesFlow.first().filterNot {
+            VodAggregator.normalizeTitle(it.title) == norm
+        }
+        store.saveVodFavorites(remaining)
+        recordActivity("已移除追剧收藏：$title", toast = false)
+        return okJson("已移除该追剧收藏")
+    }
+
+    private suspend fun handleClearVodFavorites(): LanHttpResponse {
+        store.saveVodFavorites(emptyList())
+        recordActivity("已清空全部追剧收藏")
+        return okJson("已清空全部追剧收藏")
+    }
+
+    private suspend fun handlePlayVodFavorite(body: String): LanHttpResponse {
+        val obj = parseObject(body) ?: return badRequest("无效 JSON 请求")
+        val title = obj.str("title").orEmpty().trim()
+        if (title.isBlank()) return badRequest("缺少剧名")
+        val norm = VodAggregator.normalizeTitle(title)
+        val target = store.vodFavoritesFlow.first().find {
+            VodAggregator.normalizeTitle(it.title) == norm
+        } ?: return badRequest("未找到该追剧收藏")
+        hooks.onPushFavoritePlay(target)
+        recordActivity("推送播放追剧：${target.title}")
+        return okJson("已推送至设备开始播放《${target.title}》")
     }
 
     private fun handlePushPlayOrSearch(body: String): LanHttpResponse {

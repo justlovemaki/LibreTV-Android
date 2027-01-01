@@ -379,6 +379,10 @@
             <option value="hot-list">影视热榜（豆瓣周榜 + 百度热播）</option>
             <option value="douban">豆瓣精选（电影 / 剧集分类）</option>
             <option value="bangumi">每日新番（Bangumi 放送表）</option>
+            <option value="hongguo">红果短剧（综合 / 真人 / 漫剧 / AI 热播榜）</option>
+            <option value="hg-rank" id="optHgRank">黄果榜单（关闭成人过滤时显示）</option>
+            <option value="javranking" id="optJavRanking">JavRank 综合总榜（关闭成人过滤时显示）</option>
+            <option value="javbus" id="optJavBus">JavBus 最新目录（关闭成人过滤时显示）</option>
           </select>
         </div>
 
@@ -409,6 +413,17 @@
           </div>
         </div>
         <button class="btn btn-primary" onclick="pushPlayOrSearch()">立即推送到设备</button>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">追剧收藏 (<span id="vodFavCount">0</span>)</h2>
+            <p class="card-desc">查看追更状态与已看进度，支持置顶、一键推送到设备续播或清理</p>
+          </div>
+          <button class="btn btn-danger btn-sm" onclick="clearVodFavorites()">清空追剧</button>
+        </div>
+        <div id="vodFavContainer"></div>
       </div>
 
       <div class="grid-2">
@@ -454,6 +469,7 @@
       pin: new URLSearchParams(location.search).get('pin') || sessionStorage.getItem('libretv_pin') || '',
       vodSources: [],
       liveSources: [],
+      vodFavorites: [],
       watchHistory: [],
       favoriteChannels: [],
     };
@@ -530,18 +546,27 @@
         const sc = data.serverConfig || {};
         document.getElementById('prefDarkTheme').checked = !!sc.darkTheme;
         document.getElementById('prefFilterAdult').checked = !!sc.filterAdult;
+        const optHg = document.getElementById('optHgRank');
+        if (optHg) optHg.hidden = !!sc.filterAdult;
+        const optJr = document.getElementById('optJavRanking');
+        if (optJr) optJr.hidden = !!sc.filterAdult;
+        const optJb = document.getElementById('optJavBus');
+        if (optJb) optJb.hidden = !!sc.filterAdult;
         document.getElementById('prefMultiThreadBuffer').checked = sc.enableMultiThreadBuffer !== false;
-        document.getElementById('prefRecommendSource').value = sc.recommendSource || 'hot-list';
+        const isAdultRec = sc.recommendSource === 'hg-rank' || sc.recommendSource === 'javranking' || sc.recommendSource === 'javbus';
+        document.getElementById('prefRecommendSource').value = (sc.filterAdult && isAdultRec) ? 'hot-list' : (sc.recommendSource || 'hot-list');
         document.getElementById('prefCustomEpgUrl').value = sc.customEpgUrl || '';
         document.getElementById('prefFallbackProxyUrl').value = sc.fallbackProxyUrl || '';
 
         state.vodSources = (data.vodSources || []).map(s => Object.assign({}, s));
         state.liveSources = (data.liveSources || []).map(s => Object.assign({}, s));
+        state.vodFavorites = data.vodFavorites || [];
         state.watchHistory = data.watchHistory || [];
         state.favoriteChannels = data.favoriteChannels || [];
 
         renderVodList();
         renderLiveList();
+        renderVodFavorites();
         renderHistory();
         renderFavorites();
         if (notify) showToast('已同步设备最新配置');
@@ -764,6 +789,87 @@
         showToast(res.message || '已推送到设备');
         document.getElementById('pushInput').value = '';
         document.getElementById('pushTitle').value = '';
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    function renderVodFavorites() {
+      document.getElementById('vodFavCount').textContent = state.vodFavorites.length;
+      const box = document.getElementById('vodFavContainer');
+      if (!box) return;
+      if (state.vodFavorites.length === 0) {
+        box.innerHTML = '<div class="empty">暂无追剧收藏</div>';
+        return;
+      }
+      box.innerHTML = state.vodFavorites.map((f, i) => {
+        const badges = [];
+        if (f.hasUpdate) {
+          badges.push(`<span class="tag" style="background:rgba(245,158,11,0.22);color:#fbbf24;border-color:rgba(245,158,11,0.45);">${f.newEpisodeCount > 0 ? `+${f.newEpisodeCount}新` : '有更新'}</span>`);
+        }
+        if (f.pinned) {
+          badges.push(`<span class="tag" style="background:rgba(56,189,248,0.18);color:#7dd3fc;">置顶</span>`);
+        }
+        const metaParts = [];
+        if (f.remarks) metaParts.push(f.remarks);
+        else if (f.latestEpisodeName) metaParts.push(f.latestEpisodeName);
+        if (f.lastWatchedEpisodeIndex >= 0) {
+          const watched = f.lastWatchedEpisodeIndex + 1;
+          metaParts.push(f.knownEpisodeCount > 0 ? `已看第${watched}/${f.knownEpisodeCount}集` : `已看第${watched}集`);
+        }
+        if (f.sourceName) metaParts.push(f.sourceName);
+        return `
+          <div class="list-item">
+            <div class="item-main">
+              <div style="font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span>${esc(f.title)}</span>
+                ${badges.join('')}
+              </div>
+              <div style="font-size:11.5px;color:var(--text-2);margin-top:2px;">${esc(metaParts.join(' · ') || '已收藏')}</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" onclick="playVodFavorite(${i})">播放</button>
+              <button class="btn btn-sm" onclick="togglePinVodFavorite(${i})">${f.pinned ? '取消置顶' : '置顶'}</button>
+              <button class="btn btn-danger btn-sm" onclick="removeVodFavorite(${i})">移除</button>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    async function playVodFavorite(idx) {
+      const f = state.vodFavorites[idx];
+      if (!f) return;
+      try {
+        const res = await api('/api/vod-favorites/play', { method: 'POST', body: JSON.stringify({ title: f.title }) });
+        showToast(res.message || `已推送播放《${f.title}》`);
+        await loadConfig(false);
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    async function togglePinVodFavorite(idx) {
+      const f = state.vodFavorites[idx];
+      if (!f) return;
+      try {
+        const res = await api('/api/vod-favorites/pin', { method: 'POST', body: JSON.stringify({ title: f.title }) });
+        showToast(res.message || '已更新置顶状态');
+        await loadConfig(false);
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    async function removeVodFavorite(idx) {
+      const f = state.vodFavorites[idx];
+      if (!f) return;
+      try {
+        await api('/api/vod-favorites/remove', { method: 'POST', body: JSON.stringify({ title: f.title }) });
+        showToast('已移除追剧收藏');
+        await loadConfig(false);
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    async function clearVodFavorites() {
+      if (!confirm('确定要清空设备上的全部追剧收藏吗？')) return;
+      try {
+        await api('/api/vod-favorites/clear', { method: 'POST', body: '{}' });
+        showToast('已清空追剧收藏');
+        await loadConfig(false);
       } catch (err) { showToast(err.message, true); }
     }
 
