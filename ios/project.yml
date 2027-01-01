@@ -29,6 +29,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: LibreTV
+        PRODUCT_MODULE_NAME: LibreTV
         PRODUCT_BUNDLE_IDENTIFIER: com.libretv.ios
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: "NO"
@@ -50,6 +51,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: LibreTV TV
+        PRODUCT_MODULE_NAME: LibreTV
         PRODUCT_BUNDLE_IDENTIFIER: com.libretv.tvos
         TARGETED_DEVICE_FAMILY: "3"
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -64,3 +66,5 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.libretv.ios.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/LibreTV.app/LibreTV"
+        BUNDLE_LOADER: "$(TEST_HOST)"
