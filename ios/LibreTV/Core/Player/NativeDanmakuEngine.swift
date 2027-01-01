@@ -458,7 +458,11 @@ final class NativeDanmakuEngine: @unchecked Sendable {
         }
 
         var collected: [DanmakuItem] = []
-        guard let p1 = await (fetchPart(startPart) ?? (startPart != 1 ? fetchPart(1) : nil)) else { return [] }
+        var firstPart = await fetchPart(startPart)
+        if firstPart == nil && startPart != 1 {
+            firstPart = await fetchPart(1)
+        }
+        guard let p1 = firstPart else { return [] }
         collected.append(contentsOf: p1)
         if !collected.isEmpty { await onProgress(label, downsampleAndSort(collected), false) }
 

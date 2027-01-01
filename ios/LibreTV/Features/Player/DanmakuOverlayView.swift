@@ -47,7 +47,7 @@ struct DanmakuOverlayView: View {
 
                     let textView = Text(dm.text)
                         .font(.system(size: CGFloat(settings.fontSize), weight: .semibold))
-                        .foregroundStyle(color)
+                        .foregroundColor(color)
 
                     let resolved = context.resolve(textView)
                     let textSize = resolved.measure(in: CGSize(width: size.width * 2, height: trackHeight))
@@ -65,7 +65,7 @@ struct DanmakuOverlayView: View {
                     // 轻量黑色描边阴影保证高亮画面下依然清晰
                     let shadowText = Text(dm.text)
                         .font(.system(size: CGFloat(settings.fontSize), weight: .semibold))
-                        .foregroundStyle(Color.black.opacity(settings.opacity * 0.72))
+                        .foregroundColor(Color.black.opacity(settings.opacity * 0.72))
                     context.draw(context.resolve(shadowText), at: CGPoint(x: x + 1, y: y + 1), anchor: .topLeading)
                     context.draw(resolved, at: CGPoint(x: x, y: y), anchor: .topLeading)
                     rendered += 1
