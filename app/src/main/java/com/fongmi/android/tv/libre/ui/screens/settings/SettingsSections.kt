@@ -73,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fongmi.android.tv.libre.data.local.CrashLogStore
 import com.fongmi.android.tv.libre.data.local.SettingsStore
 import com.fongmi.android.tv.libre.data.model.DownloadStatus
 import com.fongmi.android.tv.libre.data.model.LiveSourceConfig
@@ -126,6 +127,8 @@ internal fun SettingsSectionContent(
     var showJsonImportDialog by remember { mutableStateOf(false) }
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
     var showClearCookiesConfirm by remember { mutableStateOf(false) }
+    var showCrashLogDialog by remember { mutableStateOf(false) }
+    var crashLogCount by remember(section, showCrashLogDialog) { mutableStateOf(CrashLogStore.count()) }
     var showRemoveFailedConfirm by remember { mutableStateOf(false) }
     var showClearSubLivesConfirm by remember { mutableStateOf(false) }
     var pendingRemoveGroup by remember { mutableStateOf<Pair<String, List<SourceConfig>>?>(null) }
@@ -328,6 +331,17 @@ internal fun SettingsSectionContent(
             confirmText = "确认清理",
             onConfirm = { vm.clearCloudDriveCookies() },
             onDismiss = { showClearCookiesConfirm = false },
+        )
+    }
+
+    if (showCrashLogDialog) {
+        CrashLogViewerDialog(
+            onToast = { vm.showToast(it) },
+            onLogsChanged = { crashLogCount = CrashLogStore.count() },
+            onDismiss = {
+                crashLogCount = CrashLogStore.count()
+                showCrashLogDialog = false
+            },
         )
     }
 
@@ -1183,7 +1197,25 @@ internal fun SettingsSectionContent(
                         HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("网盘授权与本地数据", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            Text("清理夸克 / UC / 百度 / 阿里等 TVBox 网盘爬虫保存的 Cookie，方便切换账号或解决授权过期。", color = p.textMuted, fontSize = 11.5.sp)
+                            Text("清理夸克 / UC / 百度 / 阿里等 TVBox 网盘爬虫保存的 Cookie，方便切换账号或解决授权过期；也可查看或导出本地闪退日志。", color = p.textMuted, fontSize = 11.5.sp)
+                            LiquidButton(
+                                compact = true,
+                                height = 40.dp,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = {
+                                    crashLogCount = CrashLogStore.count()
+                                    showCrashLogDialog = true
+                                },
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = if (crashLogCount > 0) "查看本地崩溃日志（$crashLogCount 条）" else "查看本地崩溃日志",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                             LiquidButton(
                                 compact = true,
                                 height = 40.dp,

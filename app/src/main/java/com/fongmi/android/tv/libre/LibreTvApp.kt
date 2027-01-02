@@ -7,6 +7,7 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.fongmi.android.tv.libre.cast.MultiProtocolCastManager
 import com.fongmi.android.tv.libre.data.config.AppEndpoints
+import com.fongmi.android.tv.libre.data.local.CrashLogStore
 import com.fongmi.android.tv.libre.data.local.SettingsStore
 import com.fongmi.android.tv.libre.data.model.EpisodeItem
 import com.fongmi.android.tv.libre.data.remote.LibreTvApiClient
@@ -55,6 +56,7 @@ class LibreTvApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLogStore.install(this)
         apiClient = LibreTvApiClient()
         tvBoxSpiderManager = TvBoxSpiderManager(
             context = this,

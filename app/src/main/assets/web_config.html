@@ -183,6 +183,13 @@
       font-size: 12.5px; color: var(--text-2); cursor: pointer; user-select: none;
     }
     .empty { text-align: center; padding: 16px 12px; color: var(--muted); font-size: 12.5px; }
+    .log-pre {
+      margin: 8px 0 0; padding: 10px 12px; border-radius: 12px;
+      background: rgba(2, 6, 23, 0.78); border: 1px solid rgba(255,255,255,.08);
+      color: #cbd5e1; font-size: 11.5px; line-height: 1.48;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      white-space: pre-wrap; word-break: break-all; max-height: 280px; overflow: auto;
+    }
 
     /* Toast */
     .toast {
@@ -384,6 +391,22 @@
           <input class="input" id="prefFallbackProxyUrl" placeholder="https://your-proxy.example.com/?url=" />
         </div>
       </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">本地崩溃日志 <span class="badge" id="crashCountBadge" style="margin-left:6px;padding:3px 9px;">0 条</span></h2>
+            <p class="card-desc">设备闪退或拦截异常爬虫时自动保存在本地（最多 10 条），可直接查看或下载排查。</p>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-sm" id="btnDownloadAllCrash" style="display:none;" onclick="downloadCrashLog('')">全部下载</button>
+            <button class="btn btn-sm btn-danger" id="btnClearCrash" style="display:none;" onclick="clearCrashLogs()">清空</button>
+          </div>
+        </div>
+        <div class="sub-list" id="crashListContainer" style="margin-top:0;">
+          <div class="empty">暂无本地崩溃记录。</div>
+        </div>
+      </div>
     </section>
   </div>
 
@@ -403,6 +426,8 @@
     const state = {
       pin: new URLSearchParams(location.search).get('pin') || sessionStorage.getItem('libretv_pin') || '',
       subscriptions: [],
+      crashLogs: [],
+      crashContentCache: {},
     };
     if (state.pin) sessionStorage.setItem('libretv_pin', state.pin);
 
@@ -479,6 +504,8 @@
 
         state.subscriptions = data.subscriptions || [];
         renderSubscriptions();
+        state.crashLogs = data.crashLogs || [];
+        renderCrashLogs();
         if (notify) showToast('已同步设备状态');
       } catch (err) {
         const badge = document.getElementById('connBadge');
@@ -686,6 +713,78 @@
           body: JSON.stringify({ customEpgUrl, fallbackProxyUrl }),
         });
         showToast(res.message || '网址配置已保存');
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    // ==================== CRASH LOGS ====================
+    function renderCrashLogs() {
+      const list = state.crashLogs || [];
+      const countEl = document.getElementById('crashCountBadge');
+      if (countEl) countEl.textContent = `${list.length} 条`;
+      const btnAll = document.getElementById('btnDownloadAllCrash');
+      const btnClr = document.getElementById('btnClearCrash');
+      if (btnAll) btnAll.style.display = list.length ? '' : 'none';
+      if (btnClr) btnClr.style.display = list.length ? '' : 'none';
+      const box = document.getElementById('crashListContainer');
+      if (!box) return;
+      if (!list.length) {
+        box.innerHTML = '<div class="empty">暂无本地崩溃记录。</div>';
+        return;
+      }
+      box.innerHTML = list.map((item, idx) => {
+        const kb = Math.max(1, Math.round((item.size || 0) / 1024));
+        const tag = item.intercepted ? '已拦截爬虫异常' : '闪退';
+        const tagColor = item.intercepted ? 'var(--warn)' : 'var(--danger)';
+        const cached = state.crashContentCache[item.name];
+        const preHtml = cached ? `<pre class="log-pre">${esc(cached)}</pre>` : '';
+        return `
+          <div class="sub-item" style="flex-direction:column;align-items:stretch;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div class="sub-info">
+                <div class="sub-name"><span style="color:${tagColor};margin-right:6px;">[${tag}]</span>${esc(item.summary || item.name)}</div>
+                <div class="sub-meta">${esc(item.time || '')} · ${kb} KB · ${esc(item.name)}</div>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-sm" onclick="toggleViewCrashLog(${idx})">${cached ? '收起' : '查看'}</button>
+                <button class="btn btn-sm btn-primary" onclick="downloadCrashLog('${esc(item.name)}')">下载</button>
+              </div>
+            </div>
+            ${preHtml}
+          </div>`;
+      }).join('');
+    }
+
+    async function toggleViewCrashLog(idx) {
+      const item = (state.crashLogs || [])[idx];
+      if (!item) return;
+      if (state.crashContentCache[item.name]) {
+        delete state.crashContentCache[item.name];
+        renderCrashLogs();
+        return;
+      }
+      try {
+        const res = await api('/api/crash-logs/view?name=' + encodeURIComponent(item.name));
+        state.crashContentCache[item.name] = res.content || '(空日志)';
+        renderCrashLogs();
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    function downloadCrashLog(name) {
+      const params = [];
+      if (state.pin) params.push('pin=' + encodeURIComponent(state.pin));
+      if (name) params.push('name=' + encodeURIComponent(name));
+      const q = params.length ? ('?' + params.join('&')) : '';
+      window.open('/api/crash-logs/download' + q, '_blank');
+    }
+
+    async function clearCrashLogs() {
+      if (!confirm('确定清空设备上的全部本地崩溃日志吗？')) return;
+      try {
+        const res = await api('/api/crash-logs/clear', { method: 'POST', body: '{}' });
+        state.crashLogs = [];
+        state.crashContentCache = {};
+        renderCrashLogs();
+        showToast(res.message || '已清空崩溃日志');
       } catch (err) { showToast(err.message, true); }
     }
 

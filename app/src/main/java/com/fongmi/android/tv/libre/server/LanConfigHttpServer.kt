@@ -59,6 +59,15 @@ data class LanHttpResponse(
                 bodyBytes = body.toByteArray(Charsets.UTF_8),
                 extraHeaders = mapOf("Content-Disposition" to "attachment; filename=\"$fileName\""),
             )
+
+        fun downloadText(body: String, fileName: String): LanHttpResponse =
+            LanHttpResponse(
+                statusCode = 200,
+                statusText = "OK",
+                contentType = "text/plain; charset=utf-8",
+                bodyBytes = body.toByteArray(Charsets.UTF_8),
+                extraHeaders = mapOf("Content-Disposition" to "attachment; filename=\"$fileName\""),
+            )
     }
 }
 

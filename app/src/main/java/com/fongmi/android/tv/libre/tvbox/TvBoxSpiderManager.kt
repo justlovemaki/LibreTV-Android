@@ -9,6 +9,7 @@ import android.webkit.CookieManager
 import android.widget.Toast
 import com.github.catvod.crawler.Spider
 import com.fongmi.android.tv.libre.data.config.AppEndpoints
+import com.fongmi.android.tv.libre.data.local.CrashLogStore
 import com.fongmi.android.tv.libre.data.model.SearchResultItem
 import com.fongmi.android.tv.libre.data.model.SourceConfig
 import com.fongmi.android.tv.libre.data.model.VideoDetail
@@ -288,6 +289,7 @@ class TvBoxSpiderManager(
                 } catch (t: Throwable) {
                     if (isIsolatedCatVodMainCrash(t)) {
                         Log.e(TAG, "Swallowed uncaught spider main-thread crash", t)
+                        CrashLogStore.record(threadName = "main", throwable = t, intercepted = true)
                         val now = SystemClock.elapsedRealtime()
                         if (now - lastMainCrashToastMs >= 3_000L) {
                             lastMainCrashToastMs = now
@@ -314,6 +316,7 @@ class TvBoxSpiderManager(
             val isMainThread = thread === runCatching { Looper.getMainLooper()?.thread }.getOrNull()
             if (!isMainThread && hasCatVodSpiderFrame(throwable)) {
                 Log.e(TAG, "Swallowed uncaught spider background crash on ${thread.name}", throwable)
+                CrashLogStore.record(threadName = thread.name, throwable = throwable, intercepted = true)
                 return
             }
             delegate?.uncaughtException(thread, throwable)

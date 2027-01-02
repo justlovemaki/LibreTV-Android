@@ -5,6 +5,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import com.fongmi.android.tv.libre.BuildConfig
+import com.fongmi.android.tv.libre.data.local.CrashLogStore
 import com.fongmi.android.tv.libre.data.local.SettingsStore
 import com.fongmi.android.tv.libre.data.model.AdultRecommendPolicy
 import com.fongmi.android.tv.libre.data.model.LiveSourceConfig
@@ -268,6 +269,10 @@ class LanConfigController(
             req.method == "POST" && req.path == "/api/vod-favorites/clear" -> handleClearVodFavorites()
             req.method == "POST" && req.path == "/api/vod-favorites/play" -> handlePlayVodFavorite(req.body)
             req.method == "POST" && req.path == "/api/push/play" -> handlePushPlayOrSearch(req.body)
+            req.method == "GET" && req.path == "/api/crash-logs" -> handleListCrashLogs()
+            req.method == "GET" && req.path == "/api/crash-logs/view" -> handleViewCrashLog(req.queryParams["name"].orEmpty())
+            req.method == "GET" && req.path == "/api/crash-logs/download" -> handleDownloadCrashLog(req.queryParams["name"])
+            req.method == "POST" && req.path == "/api/crash-logs/clear" -> handleClearCrashLogs()
             else -> LanHttpResponse.json("""{"ok":false,"error":"接口不存在: ${req.path}"}""", 404, "Not Found")
         }
     }
@@ -387,8 +392,67 @@ class LanConfigController(
                     })
                 }
             })
+            put("crashLogs", buildJsonArray {
+                CrashLogStore.listLogs().forEach { entry ->
+                    add(buildJsonObject {
+                        put("name", entry.fileName)
+                        put("time", entry.timeText)
+                        put("summary", entry.summary)
+                        put("intercepted", entry.intercepted)
+                        put("size", entry.sizeBytes)
+                    })
+                }
+            })
         }
         return LanHttpResponse.json(root.toString())
+    }
+
+    private fun handleListCrashLogs(): LanHttpResponse {
+        val payload = buildJsonObject {
+            put("ok", true)
+            put("logs", buildJsonArray {
+                CrashLogStore.listLogs().forEach { entry ->
+                    add(buildJsonObject {
+                        put("name", entry.fileName)
+                        put("time", entry.timeText)
+                        put("summary", entry.summary)
+                        put("intercepted", entry.intercepted)
+                        put("size", entry.sizeBytes)
+                    })
+                }
+            })
+        }
+        return LanHttpResponse.json(payload.toString())
+    }
+
+    private fun handleViewCrashLog(name: String): LanHttpResponse {
+        val content = CrashLogStore.readLog(name.trim())
+            ?: return LanHttpResponse.json("""{"ok":false,"error":"日志不存在"}""", 404, "Not Found")
+        val payload = buildJsonObject {
+            put("ok", true)
+            put("name", name.trim())
+            put("content", content)
+        }
+        return LanHttpResponse.json(payload.toString())
+    }
+
+    private fun handleDownloadCrashLog(name: String?): LanHttpResponse {
+        val trimmed = name?.trim().orEmpty()
+        if (trimmed.isNotEmpty()) {
+            val content = CrashLogStore.readLog(trimmed)
+                ?: return LanHttpResponse.json("""{"ok":false,"error":"日志不存在"}""", 404, "Not Found")
+            recordActivity("已下载崩溃日志 $trimmed", toast = false)
+            return LanHttpResponse.downloadText(content, trimmed)
+        }
+        val combined = CrashLogStore.exportAllText()
+        recordActivity("已导出全部崩溃日志", toast = false)
+        return LanHttpResponse.downloadText(combined, "libretv-crash-logs.txt")
+    }
+
+    private fun handleClearCrashLogs(): LanHttpResponse {
+        val removed = CrashLogStore.clearAll()
+        recordActivity("已清空本地崩溃日志（$removed 条）", toast = false)
+        return okJson("已清空 $removed 条崩溃日志")
     }
 
     private suspend fun handleExportConfig(): LanHttpResponse {

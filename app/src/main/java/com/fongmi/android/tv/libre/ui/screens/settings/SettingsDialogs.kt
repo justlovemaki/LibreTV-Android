@@ -3,12 +3,22 @@ package com.fongmi.android.tv.libre.ui.screens.settings
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,10 +27,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fongmi.android.tv.libre.data.local.CrashLogStore
 import com.fongmi.android.tv.libre.data.local.SettingsStore
 import com.fongmi.android.tv.libre.data.model.LiveSourceConfig
 import com.fongmi.android.tv.libre.data.model.SavedSubscription
@@ -28,6 +43,7 @@ import com.fongmi.android.tv.libre.data.model.SourceConfig
 import com.fongmi.android.tv.libre.ui.theme.GlassModalDialog
 import com.fongmi.android.tv.libre.ui.theme.GlassTextField
 import com.fongmi.android.tv.libre.ui.theme.LiquidButton
+import com.fongmi.android.tv.libre.ui.theme.LiquidGlassBox
 import com.fongmi.android.tv.libre.ui.theme.LocalGlassPalette
 
 internal object ClipboardHelper {
@@ -336,6 +352,156 @@ internal fun DeleteSubscriptionDialog(
                 },
             ) {
                 Text("确认删除", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/** 本地崩溃日志查看弹窗（支持手机与 TV 遥控器浏览、一键复制堆栈及清空；也可在局域网网页控制台直接下载） */
+@Composable
+internal fun CrashLogViewerDialog(
+    onToast: (String) -> Unit,
+    onLogsChanged: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalGlassPalette.current
+    val context = LocalContext.current
+    var logs by remember { mutableStateOf(CrashLogStore.listLogs()) }
+    var selectedFileName by remember(logs) {
+        mutableStateOf(logs.firstOrNull()?.fileName)
+    }
+    val selectedContent = remember(selectedFileName, logs) {
+        selectedFileName?.let { CrashLogStore.readLog(it) }.orEmpty()
+    }
+
+    GlassModalDialog(
+        title = "本地崩溃日志 (${logs.size})",
+        onDismiss = onDismiss,
+        scrollable = false,
+    ) {
+        Text(
+            text = "App 闪退或拦截异常爬虫时自动记录到本地（最多保留 10 条）。也可在「设置 → 网页推送」的浏览器页面直接下载 .txt 日志。",
+            color = p.textMuted,
+            fontSize = 11.5.sp,
+        )
+
+        if (logs.isEmpty()) {
+            Text(
+                text = "暂无本地崩溃记录。",
+                color = p.textSecondary,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(vertical = 18.dp),
+            )
+            LiquidButton(
+                compact = true,
+                height = 38.dp,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onDismiss,
+            ) {
+                Text("关闭", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 156.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                logs.forEach { entry ->
+                    val isSelected = entry.fileName == selectedFileName
+                    val tag = if (entry.intercepted) "[已拦截]" else "[闪退]"
+                    LiquidGlassBox(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        selected = isSelected,
+                        subtle = !isSelected,
+                        onClick = { selectedFileName = entry.fileName },
+                        focusScale = 1f,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "$tag ${entry.summary}",
+                                color = if (entry.intercepted) p.warning else p.danger,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${entry.timeText} · ${((entry.sizeBytes + 1023L) / 1024L).coerceAtLeast(1L)} KB",
+                                color = p.textMuted,
+                                fontSize = 10.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (selectedContent.isNotBlank()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 210.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (p.isDark) Color(0xCC020617) else Color(0x140F172A))
+                        .verticalScroll(rememberScrollState())
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = selectedContent,
+                        color = p.textSecondary,
+                        fontSize = 10.5.sp,
+                        lineHeight = 14.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LiquidButton(
+                    primary = true,
+                    compact = true,
+                    height = 38.dp,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val copyText = selectedContent.ifBlank { CrashLogStore.exportAllText() }
+                        ClipboardHelper.writeText(context, "LibreTV Crash Log", copyText)
+                        onToast("已复制当前崩溃日志到剪贴板")
+                    },
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Text("复制日志", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                LiquidButton(
+                    danger = true,
+                    compact = true,
+                    height = 38.dp,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val removed = CrashLogStore.clearAll()
+                        logs = emptyList()
+                        selectedFileName = null
+                        onLogsChanged()
+                        onToast("已清空 $removed 条崩溃日志")
+                    },
+                ) {
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Text("清空", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                LiquidButton(
+                    compact = true,
+                    height = 38.dp,
+                    onClick = onDismiss,
+                ) {
+                    Text("关闭", fontSize = 12.sp)
+                }
             }
         }
     }
