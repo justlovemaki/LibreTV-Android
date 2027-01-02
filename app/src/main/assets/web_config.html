@@ -3,119 +3,126 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1" />
-  <title>LibreTV 网页配置推送台</title>
+  <title>LibreTV 网页推送台</title>
   <style>
     :root {
       --bg: #070b14;
       --bg-grad: radial-gradient(circle at 12% 10%, rgba(56,189,248,.16), transparent 42%),
                  radial-gradient(circle at 88% 18%, rgba(129,140,248,.16), transparent 40%),
                  radial-gradient(circle at 50% 95%, rgba(16,185,129,.10), transparent 45%);
-      --glass: rgba(17, 24, 39, 0.72);
-      --glass-strong: rgba(15, 23, 42, 0.88);
-      --glass-subtle: rgba(255, 255, 255, 0.05);
+      --glass: rgba(17, 24, 39, 0.74);
+      --glass-strong: rgba(15, 23, 42, 0.90);
+      --glass-subtle: rgba(255, 255, 255, 0.045);
       --border: rgba(255, 255, 255, 0.09);
       --shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
       --text: #f1f5f9;
       --text-2: #cbd5e1;
       --muted: #94a3b8;
       --accent: #38bdf8;
-      --accent-bg: rgba(56, 189, 248, 0.16);
       --ok: #34d399;
       --danger: #f87171;
       --warn: #fbbf24;
-      --radius: 16px;
     }
     * { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif; min-height: 100vh; }
+    html, body {
+      margin: 0; padding: 0; min-height: 100vh;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
     body { background-image: var(--bg-grad); background-attachment: fixed; }
 
-    .wrap { max-width: 1080px; margin: 0 auto; padding: 20px 16px 64px; }
+    .wrap { max-width: 820px; margin: 0 auto; padding: 18px 14px 56px; }
+
+    /* Topbar */
     .topbar {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-      padding: 16px 20px; border-radius: 20px; background: var(--glass); backdrop-filter: blur(18px);
-      box-shadow: var(--shadow); margin-bottom: 18px;
+      padding: 15px 18px; border-radius: 20px; background: var(--glass);
+      border: 1px solid var(--border); backdrop-filter: blur(18px);
+      box-shadow: var(--shadow); margin-bottom: 14px;
     }
-    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
     .logo {
-      width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center;
-      background: linear-gradient(135deg, #0ea5e9, #6366f1); font-weight: 800; font-size: 18px; color: #fff;
-      box-shadow: 0 6px 18px rgba(14,165,233,.35);
+      width: 40px; height: 40px; border-radius: 12px; flex: 0 0 auto;
+      display: grid; place-items: center;
+      background: linear-gradient(135deg, #0ea5e9, #6366f1);
+      font-weight: 800; font-size: 16px; color: #fff;
+      box-shadow: 0 6px 18px rgba(14,165,233,.32);
     }
-    .brand h1 { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: .2px; }
-    .brand .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .brand h1 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: .2px; }
+    .brand .sub { font-size: 12px; color: var(--muted); margin-top: 2px; word-break: break-word; }
     .status-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .badge {
-      display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
+      display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px;
       font-size: 12px; font-weight: 600; background: var(--glass-subtle); color: var(--text-2);
     }
     .badge.ok { background: rgba(52,211,153,.14); color: var(--ok); }
     .badge.warn { background: rgba(251,191,36,.14); color: var(--warn); }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 
-    .tabs {
-      display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 10px; margin-bottom: 10px;
-      scrollbar-width: none;
-    }
-    .tabs::-webkit-scrollbar { display: none; }
+    /* Tabs */
+    .tabs { display: flex; gap: 8px; padding: 2px 0 12px; }
     .tab-btn {
-      flex: 0 0 auto; border: 0; cursor: pointer; padding: 10px 16px; border-radius: 999px;
+      flex: 0 0 auto; border: 1px solid var(--border); cursor: pointer;
+      padding: 9px 18px; border-radius: 999px;
       background: var(--glass); color: var(--text-2); font-size: 13.5px; font-weight: 600;
-      box-shadow: 0 4px 14px rgba(0,0,0,.28); transition: all .18s ease;
+      box-shadow: 0 4px 12px rgba(0,0,0,.22); transition: all .18s ease;
     }
     .tab-btn:hover { color: #fff; background: rgba(30,41,59,.9); }
     .tab-btn.active {
-      background: linear-gradient(135deg, rgba(14,165,233,.32), rgba(99,102,241,.28));
-      color: #fff; box-shadow: 0 6px 20px rgba(56,189,248,.28);
+      border-color: rgba(56,189,248,.45);
+      background: linear-gradient(135deg, rgba(14,165,233,.30), rgba(99,102,241,.26));
+      color: #fff; box-shadow: 0 6px 18px rgba(56,189,248,.24);
     }
 
-    .panel { display: none; animation: fadeIn .18s ease; }
+    .panel { display: none; animation: fadeIn .16s ease; }
     .panel.active { display: block; }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
+    /* Cards */
     .card {
-      background: var(--glass); backdrop-filter: blur(18px); border-radius: 20px;
-      padding: 20px; box-shadow: var(--shadow); margin-bottom: 16px;
+      background: var(--glass); border: 1px solid var(--border);
+      backdrop-filter: blur(18px); border-radius: 20px;
+      padding: 18px; box-shadow: var(--shadow); margin-bottom: 14px;
     }
-    .card-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
-    .card-title { margin: 0; font-size: 16px; font-weight: 700; }
+    .card-header {
+      display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;
+      gap: 10px; margin-bottom: 14px;
+    }
+    .card-title { margin: 0; font-size: 15.5px; font-weight: 700; }
     .card-desc { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+    .divider { height: 1px; background: var(--border); margin: 16px 0; }
 
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+    /* Form Controls */
+    .row-action { display: flex; gap: 8px; flex-wrap: wrap; align-items: stretch; }
+    .row-action .input { flex: 1 1 220px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .grid-3 { display: grid; grid-template-columns: 160px minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+    @media (max-width: 640px) {
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .card { padding: 16px 14px; }
+    }
+
     .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+    .field:last-child { margin-bottom: 0; }
     .field label { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
-    .input, textarea, select {
+    .input, textarea {
       width: 100%; border: 1px solid var(--border); outline: none; border-radius: 12px;
       padding: 10px 13px; background: rgba(7,11,20,.65); color: var(--text); font-size: 13.5px;
       transition: border-color .15s ease, box-shadow .15s ease; font-family: inherit;
     }
-    .input:focus, textarea:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56,189,248,.16); }
-    textarea { min-height: 110px; resize: vertical; line-height: 1.5; }
+    .input:focus, textarea:focus {
+      border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56,189,248,.16);
+    }
+    textarea { min-height: 96px; resize: vertical; line-height: 1.5; }
 
-    .switch-row {
-      display: flex; align-items: center; justify-content: space-between; gap: 14px;
-      padding: 12px 14px; border-radius: 14px; background: var(--glass-subtle); margin-bottom: 10px;
-    }
-    .switch-row .s-title { font-size: 14px; font-weight: 600; }
-    .switch-row .s-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
-    .toggle {
-      position: relative; width: 46px; height: 26px; flex: 0 0 auto; cursor: pointer;
-    }
-    .toggle input { opacity: 0; width: 0; height: 0; }
-    .toggle span {
-      position: absolute; inset: 0; border-radius: 999px; background: rgba(148,163,184,.28); transition: .2s;
-    }
-    .toggle span:before {
-      content: ""; position: absolute; width: 20px; height: 20px; left: 3px; top: 3px;
-      border-radius: 50%; background: #fff; transition: .2s;
-    }
-    .toggle input:checked + span { background: var(--accent); }
-    .toggle input:checked + span:before { transform: translateX(20px); }
-
+    /* Buttons */
     .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .btn {
-      border: 0; cursor: pointer; padding: 9px 16px; border-radius: 12px; font-size: 13px; font-weight: 600;
+      border: 0; cursor: pointer; padding: 9px 15px; border-radius: 12px;
+      font-size: 13px; font-weight: 600; white-space: nowrap;
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      background: rgba(255,255,255,.09); color: var(--text); box-shadow: 0 4px 12px rgba(0,0,0,.25);
+      background: rgba(255,255,255,.09); color: var(--text);
+      box-shadow: 0 4px 12px rgba(0,0,0,.22);
       transition: transform .12s ease, background .15s ease, opacity .15s ease;
     }
     .btn:hover { background: rgba(255,255,255,.16); }
@@ -127,44 +134,66 @@
     .btn-danger:hover { background: rgba(248,113,113,.26); }
     .btn-sm { padding: 6px 11px; font-size: 12px; border-radius: 10px; }
 
-    .list-item {
-      display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
-      padding: 11px 13px; border-radius: 14px; background: var(--glass-subtle); margin-bottom: 8px;
+    /* Segment switch inside card */
+    .seg-bar {
+      display: inline-flex; padding: 3px; border-radius: 11px;
+      background: rgba(7,11,20,.55); border: 1px solid var(--border);
     }
-    .list-item.readonly { opacity: .82; }
-    .item-main { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-    .item-inputs { display: grid; grid-template-columns: 160px 1fr; gap: 8px; }
-    .item-inputs-3 { display: grid; grid-template-columns: 150px 1fr 1fr; gap: 8px; }
-    @media (max-width: 680px) {
-      .item-inputs, .item-inputs-3 { grid-template-columns: 1fr; }
+    .seg-btn {
+      border: 0; background: transparent; color: var(--muted); cursor: pointer;
+      padding: 5px 12px; border-radius: 8px; font-size: 12px; font-weight: 600;
+      transition: all .15s ease;
     }
-    .tag {
-      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
-      background: rgba(148,163,184,.16); color: var(--text-2);
-    }
-    .tag.server { background: rgba(56,189,248,.16); color: var(--accent); }
-    .tag.adult { background: rgba(248,113,113,.20); color: var(--danger); cursor: pointer; }
-    .tag.normal { background: rgba(52,211,153,.14); color: var(--ok); cursor: pointer; }
+    .seg-btn.active { background: rgba(56,189,248,.20); color: #fff; }
 
-    .dropzone {
-      border: 1.5px dashed rgba(56,189,248,.45); border-radius: 16px; padding: 24px 16px; text-align: center;
-      background: rgba(56,189,248,.05); cursor: pointer; transition: .18s;
+    /* Subscription rows */
+    .sub-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+    .sub-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 11px 13px; border-radius: 14px;
+      background: var(--glass-subtle); border: 1px solid rgba(255,255,255,.06);
     }
-    .dropzone.dragover { background: rgba(56,189,248,.16); border-color: var(--accent); }
-    .dropzone strong { display: block; font-size: 14.5px; margin-bottom: 4px; }
+    .sub-info { min-width: 0; flex: 1; }
+    .sub-name {
+      font-weight: 700; font-size: 13.5px; color: var(--text);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .sub-url {
+      font-size: 11.5px; color: var(--muted); margin-top: 2px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .sub-meta { font-size: 11.5px; color: var(--text-2); opacity: .82; margin-top: 4px; }
+    .sub-err { font-size: 11.5px; color: var(--danger); margin-top: 3px; }
+    @media (max-width: 520px) {
+      .sub-item { flex-direction: column; align-items: stretch; }
+      .sub-item .btn-row { justify-content: flex-end; }
+    }
+
+    /* Dropzone */
+    .dropzone {
+      border: 1.5px dashed rgba(56,189,248,.42); border-radius: 15px; padding: 20px 16px;
+      text-align: center; background: rgba(56,189,248,.045); cursor: pointer; transition: .18s;
+    }
+    .dropzone.dragover { background: rgba(56,189,248,.14); border-color: var(--accent); }
+    .dropzone strong { display: block; font-size: 14px; margin-bottom: 4px; }
     .dropzone span { font-size: 12px; color: var(--muted); }
 
-    .empty { text-align: center; padding: 24px; color: var(--muted); font-size: 13px; }
+    .check-label {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12.5px; color: var(--text-2); cursor: pointer; user-select: none;
+    }
+    .empty { text-align: center; padding: 16px 12px; color: var(--muted); font-size: 12.5px; }
 
     /* Toast */
     .toast {
       position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px);
-      background: rgba(15, 23, 42, 0.94); color: #fff; padding: 10px 18px; border-radius: 999px;
+      background: rgba(15, 23, 42, 0.96); color: #fff; padding: 10px 18px; border-radius: 999px;
       font-size: 13px; font-weight: 600; box-shadow: 0 10px 28px rgba(0,0,0,.5);
+      border: 1px solid var(--border);
       opacity: 0; pointer-events: none; transition: all .22s ease; z-index: 999; max-width: 92vw;
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-    .toast.err { background: rgba(127, 29, 29, 0.95); }
+    .toast.err { background: rgba(127, 29, 29, 0.96); }
 
     /* PIN Modal */
     .modal-mask {
@@ -173,7 +202,8 @@
     }
     .modal-mask.show { display: grid; }
     .modal-box {
-      width: 100%; max-width: 360px; background: var(--glass-strong); border-radius: 22px;
+      width: 100%; max-width: 350px; background: var(--glass-strong);
+      border: 1px solid var(--border); border-radius: 22px;
       padding: 24px; box-shadow: 0 20px 50px rgba(0,0,0,.6); text-align: center;
     }
     .modal-box h2 { margin: 0 0 6px; font-size: 18px; }
@@ -190,226 +220,39 @@
       <div class="brand">
         <div class="logo">LT</div>
         <div>
-          <h1>LibreTV 网页配置推送台</h1>
+          <h1>LibreTV 网页推送台</h1>
           <div class="sub" id="deviceSubtitle">正在连接设备...</div>
         </div>
       </div>
       <div class="status-group">
         <span class="badge ok" id="connBadge"><span class="dot"></span>已连接</span>
-        <button class="btn btn-sm" onclick="loadConfig(true)">刷新状态</button>
+        <button class="btn btn-sm" onclick="loadConfig(true)">刷新</button>
         <button class="btn btn-sm" onclick="downloadExport()">导出备份</button>
       </div>
     </header>
 
     <nav class="tabs" id="tabBar">
-      <button class="tab-btn active" data-tab="vod">点播源 (<span id="vodCount">0</span>)</button>
-      <button class="tab-btn" data-tab="live">直播源 (<span id="liveCount">0</span>)</button>
-      <button class="tab-btn" data-tab="import">导入与备份</button>
-      <button class="tab-btn" data-tab="prefs">外观与偏好</button>
-      <button class="tab-btn" data-tab="push">快捷推送与记录</button>
+      <button class="tab-btn active" data-tab="push">推送与导入</button>
+      <button class="tab-btn" data-tab="sources">加源与网址</button>
     </nav>
 
-    <!-- 1. 导入与备份 -->
-    <section class="panel" id="panel-import">
+    <!-- Tab 1: 推送与导入 -->
+    <section class="panel active" id="panel-push">
       <div class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">上传本地文件到 App</h2>
-            <p class="card-desc">直接选择电脑上的 .json（LibreTV 导出 / TVBOX）或 .m3u / .m3u8 直播列表文件推送持久化。</p>
-          </div>
-          <button class="btn btn-sm" onclick="downloadExport()">下载 App 当前配置 JSON</button>
-        </div>
-        <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
-          <strong>点击选择文件，或将 .json / .m3u / .m3u8 拖放到此处</strong>
-          <span>支持最大 10 MB · 本地 M3U 会持久化到 App 私有目录，重启不丢失</span>
-          <input type="file" id="fileInput" accept=".json,.txt,.m3u,.m3u8,*/*" style="display:none;" onchange="handleFileSelect(this.files)" />
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">远程订阅链接导入</h2>
-            <p class="card-desc">支持 LibreTV-SourceList JSON 与 TVBOX 订阅 URL，自动去重合并到 App。</p>
+            <h2 class="card-title">快捷推送播放 / 搜片</h2>
+            <p class="card-desc">输入片名立即在设备全源搜索；粘贴视频或直播直链（http/m3u8/mp4/rtsp/rtmp）立即播放。</p>
           </div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <input class="input" id="subUrlInput" style="flex:1 1 260px;" placeholder="https://example.com/sources.json" />
-          <button class="btn btn-primary" onclick="importSubscription()">一键推送导入</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">直接粘贴 JSON / M3U 文本推送</h2>
-            <p class="card-desc">兼容 LibreTV-Settings v2.0.0 完整配置、SourceList、TVBOX JSON 以及 #EXTM3U 文本。</p>
-          </div>
-          <button class="btn btn-primary" onclick="importRawText()">推送解析导入</button>
-        </div>
-        <textarea id="rawImportText" placeholder="在此粘贴完整 JSON 配置或 #EXTM3U 内容..."></textarea>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">默认 XMLTV EPG 地址</h2>
-            <p class="card-desc">支持 .xml / .xml.gz 格式，本地解析并自动按频道名模糊匹配节目单。</p>
-          </div>
-          <button class="btn btn-primary btn-sm" onclick="savePrefs()">保存 EPG</button>
-        </div>
-        <input class="input" id="prefCustomEpgUrl" placeholder="https://epg.example.com/e.xml.gz" />
-      </div>
-    </section>
-
-    <!-- 3. 直播源 -->
-    <section class="panel" id="panel-live">
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">IPTV 直播源管理 (M3U / M3U8)</h2>
-            <p class="card-desc">管理远程 M3U 订阅与本地推送的 M3U 列表；支持自定义每个源的专属 EPG 地址。</p>
-          </div>
-          <div class="btn-row">
-            <button class="btn btn-sm" onclick="toggleBox('liveAddBox')">+ 新增直播源</button>
-            <button class="btn btn-primary" onclick="saveLiveSources()">推送保存直播源</button>
-          </div>
-        </div>
-
-        <div id="liveAddBox" style="display:none;padding:14px;border-radius:14px;background:rgba(56,189,248,.08);margin-bottom:12px;">
-          <div class="item-inputs-3" style="margin-bottom:10px;">
-            <input class="input" id="newLiveName" placeholder="直播源名称" />
-            <input class="input" id="newLiveUrl" placeholder="M3U 地址 (http/https)" />
-            <input class="input" id="newLiveEpg" placeholder="EPG 地址（可选）" />
-          </div>
-          <button class="btn btn-primary btn-sm" onclick="addSingleLive()">加入列表</button>
-        </div>
-
-        <div id="liveListContainer"></div>
-      </div>
-    </section>
-
-    <!-- 4. 点播源 -->
-    <section class="panel active" id="panel-vod">
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">点播源管理 (Apple CMS V10)</h2>
-            <p class="card-desc">可在线勾选启用/禁用、切换 18+ 标记、编辑地址或新增/删除源，完成后点「推送保存点播源」。</p>
-          </div>
-          <div class="btn-row">
-            <button class="btn btn-sm" onclick="toggleAllVod(true)">全选</button>
-            <button class="btn btn-sm" onclick="toggleAllVod(false)">全不选</button>
-            <button class="btn btn-primary" onclick="saveVodSources()">推送保存点播源</button>
-          </div>
-        </div>
-
         <div class="grid-2" style="margin-bottom:12px;">
           <div class="field" style="margin-bottom:0;">
-            <input class="input" id="vodFilterInput" placeholder="搜索过滤点播源名称或地址..." oninput="renderVodList()" />
+            <label for="pushInput">片名 或 视频直链</label>
+            <input class="input" id="pushInput" placeholder="如 庆余年 或 https://.../live.m3u8" onkeydown="if(event.key==='Enter')pushPlayOrSearch()" />
           </div>
-          <div class="btn-row" style="justify-content:flex-end;">
-            <button class="btn btn-sm" onclick="toggleBox('vodAddBox')">+ 新增单个源</button>
-            <button class="btn btn-sm" onclick="toggleBox('vodBatchBox')">+ 批量粘贴添加</button>
-          </div>
-        </div>
-
-        <div id="vodAddBox" style="display:none;padding:14px;border-radius:14px;background:rgba(56,189,248,.08);margin-bottom:12px;">
-          <div class="item-inputs" style="margin-bottom:10px;">
-            <input class="input" id="newVodName" placeholder="片源名称（如 量子资源）" />
-            <input class="input" id="newVodUrl" placeholder="API 地址（如 https://cj.lziapi.com/api.php/provide/vod）" />
-          </div>
-          <div class="btn-row">
-            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;">
-              <input type="checkbox" id="newVodAdult" /> 标记为 18+ 成人源
-            </label>
-            <button class="btn btn-primary btn-sm" onclick="addSingleVod()">加入列表</button>
-          </div>
-        </div>
-
-        <div id="vodBatchBox" style="display:none;padding:14px;border-radius:14px;background:rgba(99,102,241,.08);margin-bottom:12px;">
-          <textarea id="batchVodText" placeholder="每行一个，支持：&#10;量子资源,https://cj.lziapi.com/api.php/provide/vod&#10;或者直接每行一个 https://... 地址"></textarea>
-          <div class="btn-row" style="margin-top:8px;">
-            <button class="btn btn-primary btn-sm" onclick="addBatchVod()">解析并加入列表</button>
-          </div>
-        </div>
-
-        <div id="vodListContainer"></div>
-      </div>
-    </section>
-
-    <!-- 5. 外观与偏好 -->
-    <section class="panel" id="panel-prefs">
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">外观与播放偏好</h2>
-            <p class="card-desc">修改后点击「推送并生效」，App 界面与播放策略将即时更新。</p>
-          </div>
-          <button class="btn btn-primary" onclick="savePrefs()">推送并生效</button>
-        </div>
-
-        <div class="switch-row">
-          <div>
-            <div class="s-title">深色影院玻璃主题</div>
-            <div class="s-sub">切换 App 深色 / 浅色液态玻璃主题</div>
-          </div>
-          <label class="toggle"><input type="checkbox" id="prefDarkTheme" /><span></span></label>
-        </div>
-
-        <div class="switch-row">
-          <div>
-            <div class="s-title">过滤成人分类</div>
-            <div class="s-sub">点播搜索时自动跳过标记为 18+ 的源与成人分类</div>
-          </div>
-          <label class="toggle"><input type="checkbox" id="prefFilterAdult" /><span></span></label>
-        </div>
-
-        <div class="switch-row">
-          <div>
-            <div class="s-title">多线程预缓冲加速</div>
-            <div class="s-sub">点播 HLS 后台并发预拉取后续分片，减少起播与拖动卡顿</div>
-          </div>
-          <label class="toggle"><input type="checkbox" id="prefMultiThreadBuffer" /><span></span></label>
-        </div>
-
-        <div class="field" style="margin-top:14px;">
-          <label for="prefRecommendSource">首页默认推荐源</label>
-          <select id="prefRecommendSource">
-            <option value="hot-list">影视热榜（豆瓣周榜 + 百度热播）</option>
-            <option value="douban">豆瓣精选（电影 / 剧集分类）</option>
-            <option value="bangumi">每日新番（Bangumi 放送表）</option>
-            <option value="hongguo">红果短剧（综合 / 真人 / 漫剧 / AI 热播榜）</option>
-            <option value="hg-rank" id="optHgRank">黄果榜单（关闭成人过滤时显示）</option>
-            <option value="javranking" id="optJavRanking">JavRank 综合总榜（关闭成人过滤时显示）</option>
-            <option value="javbus" id="optJavBus">JavBus 最新目录（关闭成人过滤时显示）</option>
-          </select>
-        </div>
-
-        <div class="field">
-          <label for="prefFallbackProxyUrl">自定义回退代理前缀（可选）</label>
-          <input class="input" id="prefFallbackProxyUrl" placeholder="如 https://your-proxy.example.com/?url= （支持 {url} 占位符）" />
-        </div>
-      </div>
-    </section>
-
-    <!-- 6. 快捷推送与记录 -->
-    <section class="panel" id="panel-push">
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">快捷推送到设备播放 / 搜索</h2>
-            <p class="card-desc">输入视频/直播流直链（支持 http/https/m3u8/mp4/rtsp/rtmp）立即在设备上播放；输入片名则立即在 App 全源搜索。</p>
-          </div>
-        </div>
-        <div class="grid-2">
-          <div class="field">
-            <label for="pushInput">片名 或 视频/直播流直链</label>
-            <input class="input" id="pushInput" placeholder="输入片名（如 庆余年）或直链（如 https://.../live.m3u8）" />
-          </div>
-          <div class="field">
-            <label for="pushTitle">自定义标题（仅推送直链时生效，可选）</label>
-            <input class="input" id="pushTitle" placeholder="如 CCTV-1 综合" />
+          <div class="field" style="margin-bottom:0;">
+            <label for="pushTitle">自定义标题（推直链可选）</label>
+            <input class="input" id="pushTitle" placeholder="如 CCTV-1 综合" onkeydown="if(event.key==='Enter')pushPlayOrSearch()" />
           </div>
         </div>
         <button class="btn btn-primary" onclick="pushPlayOrSearch()">立即推送到设备</button>
@@ -418,35 +261,127 @@
       <div class="card">
         <div class="card-header">
           <div>
-            <h2 class="card-title">追剧收藏 (<span id="vodFavCount">0</span>)</h2>
-            <p class="card-desc">查看追更状态与已看进度，支持置顶、一键推送到设备续播或清理</p>
+            <h2 class="card-title">远程订阅链接</h2>
+            <p class="card-desc">支持 LibreTV JSON 与 TVBox 订阅 URL，导入后可随时一键刷新同步。</p>
           </div>
-          <button class="btn btn-danger btn-sm" onclick="clearVodFavorites()">清空追剧</button>
+          <button class="btn btn-sm" id="btnRefreshAllSubs" style="display:none;" onclick="refreshAllSubscriptions()">全部刷新</button>
         </div>
-        <div id="vodFavContainer"></div>
+        <div class="row-action">
+          <input class="input" id="subUrlInput" placeholder="https://example.com/sources.json" onkeydown="if(event.key==='Enter')importSubscription()" />
+          <button class="btn btn-primary" onclick="importSubscription()">一键导入</button>
+        </div>
+        <div class="sub-list" id="subListContainer"></div>
       </div>
 
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title">观看历史 (<span id="histCount">0</span>)</h2>
-              <p class="card-desc">管理设备上的继续观看记录</p>
-            </div>
-            <button class="btn btn-danger btn-sm" onclick="clearHistory()">清空全部</button>
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">文件与文本导入</h2>
+            <p class="card-desc">上传本地 .json（LibreTV 备份 / TVBox）或 .m3u / .m3u8 文件，或直接粘贴文本推送。</p>
           </div>
-          <div id="historyContainer"></div>
+        </div>
+        <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
+          <strong>点击选择文件，或拖放 .json / .m3u / .m3u8 到此处</strong>
+          <span>本地 M3U 会持久化到 App 目录，重启不丢失</span>
+          <input type="file" id="fileInput" accept=".json,.txt,.m3u,.m3u8,*/*" style="display:none;" onchange="handleFileSelect(this.files)" />
+        </div>
+        <div class="divider"></div>
+        <div class="field">
+          <label for="rawImportText">或直接粘贴 JSON / #EXTM3U 文本</label>
+          <textarea id="rawImportText" placeholder="在此粘贴完整 JSON 配置或 #EXTM3U 直播列表..."></textarea>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" onclick="importRawText()">推送解析导入</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: 加源与网址 -->
+    <section class="panel" id="panel-sources">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">添加点播源 (Apple CMS)</h2>
+            <p class="card-desc">仅向 App 追加去重，不会覆盖或修改你已有的片源列表与排序。</p>
+          </div>
+          <div class="seg-bar">
+            <button class="seg-btn active" id="segVodSingle" onclick="switchVodAddMode('single')">单条添加</button>
+            <button class="seg-btn" id="segVodBatch" onclick="switchVodAddMode('batch')">批量粘贴</button>
+          </div>
         </div>
 
-        <div class="card">
-          <div class="card-header">
-            <div>
-              <h2 class="card-title">直播频道收藏 (<span id="favCount">0</span>)</h2>
-              <p class="card-desc">管理已收藏的 IPTV 频道地址</p>
+        <div id="vodSinglePane">
+          <div class="grid-2" style="margin-bottom:12px;">
+            <div class="field" style="margin-bottom:0;">
+              <label for="newVodName">片源名称</label>
+              <input class="input" id="newVodName" placeholder="如 量子资源" />
             </div>
-            <button class="btn btn-danger btn-sm" onclick="clearFavorites()">清空收藏</button>
+            <div class="field" style="margin-bottom:0;">
+              <label for="newVodUrl">API 地址</label>
+              <input class="input" id="newVodUrl" placeholder="https://example.com/api.php/provide/vod" onkeydown="if(event.key==='Enter')appendSingleVod()" />
+            </div>
           </div>
-          <div id="favContainer"></div>
+          <div class="btn-row" style="justify-content:space-between;">
+            <label class="check-label">
+              <input type="checkbox" id="newVodAdult" /> 标记为 18+ 成人源
+            </label>
+            <button class="btn btn-primary" onclick="appendSingleVod()">推送添加</button>
+          </div>
+        </div>
+
+        <div id="vodBatchPane" style="display:none;">
+          <div class="field">
+            <label for="batchVodText">每行一条（支持「名称,地址」或纯地址）</label>
+            <textarea id="batchVodText" placeholder="量子资源,https://cj.lziapi.com/api.php/provide/vod&#10;https://example.com/api.php/provide/vod"></textarea>
+          </div>
+          <div class="btn-row" style="justify-content:space-between;">
+            <label class="check-label">
+              <input type="checkbox" id="batchVodAdult" /> 批量标记为 18+ 成人源
+            </label>
+            <button class="btn btn-primary" onclick="appendBatchVod()">批量追加</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">添加直播源 (M3U / M3U8)</h2>
+            <p class="card-desc">追加一条远程 M3U 直播源到 App，不影响已有直播源。</p>
+          </div>
+        </div>
+        <div class="grid-3" style="margin-bottom:12px;">
+          <div class="field" style="margin-bottom:0;">
+            <label for="newLiveName">直播源名称</label>
+            <input class="input" id="newLiveName" placeholder="如 我的直播" />
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label for="newLiveUrl">M3U 地址</label>
+            <input class="input" id="newLiveUrl" placeholder="https://example.com/live.m3u" onkeydown="if(event.key==='Enter')appendSingleLive()" />
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label for="newLiveEpg">专属 EPG（可选）</label>
+            <input class="input" id="newLiveEpg" placeholder="https://epg.example.com/e.xml.gz" onkeydown="if(event.key==='Enter')appendSingleLive()" />
+          </div>
+        </div>
+        <button class="btn btn-primary" onclick="appendSingleLive()">推送添加</button>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">高级网址配置</h2>
+            <p class="card-desc">填写不便在电视遥控器上输入的长地址，留空即清除。</p>
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="saveUrlPrefs()">保存网址</button>
+        </div>
+        <div class="field">
+          <label for="prefCustomEpgUrl">默认 XMLTV EPG 地址（支持 .xml / .xml.gz）</label>
+          <input class="input" id="prefCustomEpgUrl" placeholder="https://epg.example.com/e.xml.gz" />
+        </div>
+        <div class="field">
+          <label for="prefFallbackProxyUrl">自定义回退代理前缀（可选，支持 {url} 占位符）</label>
+          <input class="input" id="prefFallbackProxyUrl" placeholder="https://your-proxy.example.com/?url=" />
         </div>
       </div>
     </section>
@@ -458,7 +393,7 @@
       <h2>输入设备访问码</h2>
       <p>请查看 App「设置 → 网页推送」页面显示的 4 位数字访问码</p>
       <input class="input pin-input" id="pinInput" maxlength="6" inputmode="numeric" placeholder="••••" onkeydown="if(event.key==='Enter')submitPin()" />
-      <button class="btn btn-primary" style="width:100%;" onclick="submitPin()">解锁配置台</button>
+      <button class="btn btn-primary" style="width:100%;" onclick="submitPin()">解锁推送台</button>
     </div>
   </div>
 
@@ -467,11 +402,7 @@
   <script>
     const state = {
       pin: new URLSearchParams(location.search).get('pin') || sessionStorage.getItem('libretv_pin') || '',
-      vodSources: [],
-      liveSources: [],
-      vodFavorites: [],
-      watchHistory: [],
-      favoriteChannels: [],
+      subscriptions: [],
     };
     if (state.pin) sessionStorage.setItem('libretv_pin', state.pin);
 
@@ -485,9 +416,12 @@
       document.getElementById('panel-' + btn.dataset.tab).classList.add('active');
     });
 
-    function toggleBox(id) {
-      const el = document.getElementById(id);
-      el.style.display = el.style.display === 'none' ? 'block' : 'none';
+    function switchVodAddMode(mode) {
+      const isSingle = mode === 'single';
+      document.getElementById('segVodSingle').classList.toggle('active', isSingle);
+      document.getElementById('segVodBatch').classList.toggle('active', !isSingle);
+      document.getElementById('vodSinglePane').style.display = isSingle ? '' : 'none';
+      document.getElementById('vodBatchPane').style.display = isSingle ? 'none' : '';
     }
 
     let toastTimer = null;
@@ -499,6 +433,10 @@
       toastTimer = setTimeout(() => el.classList.remove('show'), 3000);
     }
 
+    function esc(str) {
+      return String(str ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+    }
+
     async function api(path, options = {}) {
       const headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers || {});
       if (state.pin) headers['X-Config-Pin'] = state.pin;
@@ -506,14 +444,11 @@
       const text = await res.text();
       let data = {};
       try { data = JSON.parse(text); } catch { data = { ok: false, error: text || ('HTTP ' + res.status) }; }
-      if (res.status === 401) {
+      if (res.status === 401 || data.code === 'UNAUTHORIZED') {
         document.getElementById('pinModal').classList.add('show');
-        document.getElementById('pinInput').focus();
-        throw new Error(data.error || '需要访问码');
+        throw new Error(data.error || '请输入 4 位访问码');
       }
-      if (!res.ok || data.ok === false) {
-        throw new Error(data.error || ('请求失败 (HTTP ' + res.status + ')'));
-      }
+      if (!res.ok || data.ok === false) throw new Error(data.error || ('请求失败: ' + res.status));
       return data;
     }
 
@@ -522,12 +457,7 @@
       if (!val) return showToast('请输入访问码', true);
       state.pin = val;
       sessionStorage.setItem('libretv_pin', val);
-      document.getElementById('pinModal').classList.remove('show');
       loadConfig(true);
-    }
-
-    function esc(str) {
-      return String(str ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
     }
 
     async function loadConfig(notify = false) {
@@ -541,206 +471,111 @@
 
         const badge = document.getElementById('connBadge');
         badge.className = 'badge ok';
-        badge.innerHTML = '<span class="dot"></span>已连接设备';
+        badge.innerHTML = '<span class="dot"></span>已连接';
 
         const sc = data.serverConfig || {};
-        document.getElementById('prefDarkTheme').checked = !!sc.darkTheme;
-        document.getElementById('prefFilterAdult').checked = !!sc.filterAdult;
-        const optHg = document.getElementById('optHgRank');
-        if (optHg) optHg.hidden = !!sc.filterAdult;
-        const optJr = document.getElementById('optJavRanking');
-        if (optJr) optJr.hidden = !!sc.filterAdult;
-        const optJb = document.getElementById('optJavBus');
-        if (optJb) optJb.hidden = !!sc.filterAdult;
-        document.getElementById('prefMultiThreadBuffer').checked = sc.enableMultiThreadBuffer !== false;
-        const isAdultRec = sc.recommendSource === 'hg-rank' || sc.recommendSource === 'javranking' || sc.recommendSource === 'javbus';
-        document.getElementById('prefRecommendSource').value = (sc.filterAdult && isAdultRec) ? 'hot-list' : (sc.recommendSource || 'hot-list');
         document.getElementById('prefCustomEpgUrl').value = sc.customEpgUrl || '';
         document.getElementById('prefFallbackProxyUrl').value = sc.fallbackProxyUrl || '';
 
-        state.vodSources = (data.vodSources || []).map(s => Object.assign({}, s));
-        state.liveSources = (data.liveSources || []).map(s => Object.assign({}, s));
-        state.vodFavorites = data.vodFavorites || [];
-        state.watchHistory = data.watchHistory || [];
-        state.favoriteChannels = data.favoriteChannels || [];
-
-        renderVodList();
-        renderLiveList();
-        renderVodFavorites();
-        renderHistory();
-        renderFavorites();
-        if (notify) showToast('已同步设备最新配置');
+        state.subscriptions = data.subscriptions || [];
+        renderSubscriptions();
+        if (notify) showToast('已同步设备状态');
       } catch (err) {
         const badge = document.getElementById('connBadge');
         badge.className = 'badge warn';
-        badge.innerHTML = '<span class="dot"></span>未解锁 / 未连接';
+        badge.innerHTML = '<span class="dot"></span>未解锁';
         if (notify) showToast(err.message, true);
       }
     }
 
-    async function savePrefs() {
+    // ==================== PUSH PLAY / SEARCH ====================
+    async function pushPlayOrSearch() {
+      const input = document.getElementById('pushInput').value.trim();
+      const title = document.getElementById('pushTitle').value.trim();
+      if (!input) return showToast('请输入片名或视频直链', true);
       try {
-        const payload = {
-          darkTheme: document.getElementById('prefDarkTheme').checked,
-          filterAdult: document.getElementById('prefFilterAdult').checked,
-          enableMultiThreadBuffer: document.getElementById('prefMultiThreadBuffer').checked,
-          recommendSource: document.getElementById('prefRecommendSource').value,
-          customEpgUrl: document.getElementById('prefCustomEpgUrl').value.trim(),
-          fallbackProxyUrl: document.getElementById('prefFallbackProxyUrl').value.trim(),
-        };
-        const res = await api('/api/prefs', { method: 'POST', body: JSON.stringify(payload) });
-        showToast(res.message || '已保存并实时生效');
+        const res = await api('/api/push/play', { method: 'POST', body: JSON.stringify({ input, title }) });
+        showToast(res.message || '已推送到设备');
+        document.getElementById('pushInput').value = '';
+        document.getElementById('pushTitle').value = '';
       } catch (err) { showToast(err.message, true); }
     }
 
-    // ==================== VOD ====================
-    function renderVodList() {
-      const q = (document.getElementById('vodFilterInput').value || '').trim().toLowerCase();
-      document.getElementById('vodCount').textContent = state.vodSources.length;
-      const box = document.getElementById('vodListContainer');
-      const filtered = state.vodSources
-        .map((s, idx) => ({ s, idx }))
-        .filter(({ s }) => !q || (s.name || '').toLowerCase().includes(q) || (s.url || '').toLowerCase().includes(q));
-
-      if (filtered.length === 0) {
-        box.innerHTML = '<div class="empty">暂无匹配的点播源，可点击上方新增或去「订阅与文件推送」批量导入。</div>';
-        return;
-      }
-
-      box.innerHTML = filtered.map(({ s, idx }) => {
-        const isServer = s.origin === 'server';
-        return `
-          <div class="list-item ${isServer ? 'readonly' : ''}">
-            <input type="checkbox" ${s.enabled ? 'checked' : ''} onchange="state.vodSources[${idx}].enabled=this.checked" style="width:18px;height:18px;accent-color:var(--accent);cursor:pointer;" />
-            <div class="item-main">
-              ${isServer
-                ? `<div style="font-weight:700;font-size:13.5px;">${esc(s.name)} <span class="tag server">服务端同步</span></div>
-                   <div style="font-size:11.5px;color:var(--muted);word-break:break-all;">${esc(s.url)}</div>`
-                : `<div class="item-inputs">
-                     <input class="input" value="${esc(s.name)}" oninput="state.vodSources[${idx}].name=this.value" placeholder="名称" />
-                     <input class="input" value="${esc(s.url)}" oninput="state.vodSources[${idx}].url=this.value" placeholder="API 地址" />
-                   </div>`
-              }
-            </div>
-            <div class="btn-row">
-              ${isServer
-                ? (s.isAdult ? '<span class="tag adult">18+</span>' : '')
-                : `<span class="tag ${s.isAdult ? 'adult' : 'normal'}" onclick="state.vodSources[${idx}].isAdult=!state.vodSources[${idx}].isAdult;renderVodList()">${s.isAdult ? '18+' : '常规'}</span>
-                   <button class="btn btn-danger btn-sm" onclick="state.vodSources.splice(${idx},1);renderVodList()">删除</button>`
-              }
-            </div>
-          </div>`;
-      }).join('');
-    }
-
-    function toggleAllVod(enabled) {
-      state.vodSources.forEach(s => s.enabled = enabled);
-      renderVodList();
-    }
-
-    function addSingleVod() {
-      const name = document.getElementById('newVodName').value.trim();
-      const url = document.getElementById('newVodUrl').value.trim();
-      const isAdult = document.getElementById('newVodAdult').checked;
-      if (!url.startsWith('http')) return showToast('请输入有效的 http(s) 点播 API 地址', true);
-      state.vodSources.unshift({ key: 'web_vod_' + Date.now(), name: name || url, url, isAdult, origin: 'custom', enabled: true });
-      document.getElementById('newVodName').value = '';
-      document.getElementById('newVodUrl').value = '';
-      document.getElementById('newVodAdult').checked = false;
-      renderVodList();
-      showToast('已加入列表，请点「推送保存点播源」生效');
-    }
-
-    function addBatchVod() {
-      const lines = document.getElementById('batchVodText').value.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-      let added = 0;
-      lines.forEach((line, i) => {
-        const parts = line.split(/[,，\t]/).map(p => p.trim()).filter(Boolean);
-        let name = '', url = '';
-        if (parts.length >= 2 && parts[1].startsWith('http')) { name = parts[0]; url = parts[1]; }
-        else if (parts[0].startsWith('http')) { url = parts[0]; name = url; }
-        if (url) {
-          state.vodSources.unshift({ key: 'web_vod_' + Date.now() + '_' + i, name, url, isAdult: false, origin: 'custom', enabled: true });
-          added++;
-        }
-      });
-      if (added === 0) return showToast('未识别到有效 http(s) 地址', true);
-      document.getElementById('batchVodText').value = '';
-      renderVodList();
-      showToast(`已解析 ${added} 个点播源，请点「推送保存点播源」生效`);
-    }
-
-    async function saveVodSources() {
-      try {
-        const res = await api('/api/vod/save', { method: 'POST', body: JSON.stringify({ sources: state.vodSources }) });
-        showToast(res.message || '点播源已推送保存');
-        await loadConfig(false);
-      } catch (err) { showToast(err.message, true); }
-    }
-
-    // ==================== LIVE ====================
-    function renderLiveList() {
-      document.getElementById('liveCount').textContent = state.liveSources.length;
-      const box = document.getElementById('liveListContainer');
-      if (state.liveSources.length === 0) {
-        box.innerHTML = '<div class="empty">暂无直播源</div>';
-        return;
-      }
-      box.innerHTML = state.liveSources.map((s, idx) => {
-        const readonly = s.origin === 'server' || s.origin === 'default';
-        const originText = s.origin === 'server' ? '服务端' : (s.origin === 'default' ? '内置默认' : (s.isLocalM3u ? '本地 M3U' : '自定义'));
-        return `
-          <div class="list-item ${readonly ? 'readonly' : ''}">
-            <div class="item-main">
-              ${readonly
-                ? `<div style="font-weight:700;font-size:13.5px;">${esc(s.name)} <span class="tag server">${originText}</span></div>
-                   <div style="font-size:11.5px;color:var(--muted);word-break:break-all;">${esc(s.url)}</div>`
-                : `<div class="item-inputs-3">
-                     <input class="input" value="${esc(s.name)}" oninput="state.liveSources[${idx}].name=this.value" placeholder="名称" />
-                     <input class="input" value="${esc(s.url)}" ${s.isLocalM3u ? 'disabled' : ''} oninput="state.liveSources[${idx}].url=this.value" placeholder="M3U 地址" />
-                     <input class="input" value="${esc(s.epg || '')}" oninput="state.liveSources[${idx}].epg=this.value" placeholder="EPG 地址（可选）" />
-                   </div>`
-              }
-            </div>
-            ${readonly ? '' : `<button class="btn btn-danger btn-sm" onclick="state.liveSources.splice(${idx},1);renderLiveList()">删除</button>`}
-          </div>`;
-      }).join('');
-    }
-
-    function addSingleLive() {
-      const name = document.getElementById('newLiveName').value.trim();
-      const url = document.getElementById('newLiveUrl').value.trim();
-      const epg = document.getElementById('newLiveEpg').value.trim();
-      if (!url.startsWith('http')) return showToast('请输入有效的 http(s) M3U 直播源地址', true);
-      state.liveSources.unshift({ key: 'web_live_' + Date.now(), name: name || url, url, epg, origin: 'custom', isLocalM3u: false });
-      document.getElementById('newLiveName').value = '';
-      document.getElementById('newLiveUrl').value = '';
-      document.getElementById('newLiveEpg').value = '';
-      renderLiveList();
-      showToast('已加入列表，请点「推送保存直播源」生效');
-    }
-
-    async function saveLiveSources() {
-      try {
-        const res = await api('/api/live/save', { method: 'POST', body: JSON.stringify({ sources: state.liveSources }) });
-        showToast(res.message || '直播源已推送保存');
-        await loadConfig(false);
-      } catch (err) { showToast(err.message, true); }
-    }
-
-    // ==================== IMPORT / EXPORT ====================
-    async function importSubscription(overrideUrl) {
-      const url = (overrideUrl || document.getElementById('subUrlInput').value).trim();
+    // ==================== SUBSCRIPTIONS ====================
+    async function importSubscription() {
+      const url = document.getElementById('subUrlInput').value.trim();
       if (!url.startsWith('http')) return showToast('请输入有效的 http(s) 订阅链接', true);
       try {
         showToast('正在解析并推送订阅...');
         const res = await api('/api/import/subscription', { method: 'POST', body: JSON.stringify({ url }) });
-        if (!overrideUrl) document.getElementById('subUrlInput').value = '';
-        showToast(res.message || '导入成功');
+        document.getElementById('subUrlInput').value = '';
+        showToast(res.message || '订阅导入成功');
         await loadConfig(false);
       } catch (err) { showToast(err.message, true); }
     }
 
+    function renderSubscriptions() {
+      const list = state.subscriptions || [];
+      const btnAll = document.getElementById('btnRefreshAllSubs');
+      if (btnAll) btnAll.style.display = list.length >= 2 ? '' : 'none';
+      const box = document.getElementById('subListContainer');
+      if (!list.length) {
+        box.innerHTML = '<div class="empty">暂无已保存的远程订阅，粘贴上方链接即可一键导入。</div>';
+        return;
+      }
+      box.innerHTML = list.map(sub => {
+        const synced = sub.lastSyncedAt ? new Date(sub.lastSyncedAt).toLocaleString() : '未同步';
+        const errHtml = sub.lastError ? `<div class="sub-err">上次刷新失败：${esc(sub.lastError)}</div>` : '';
+        return `
+          <div class="sub-item">
+            <div class="sub-info">
+              <div class="sub-name">${esc(sub.name || '未命名订阅')}</div>
+              <div class="sub-url">${esc(sub.url || '')}</div>
+              <div class="sub-meta">点播 ${sub.vodCount || 0}${sub.liveCount ? ' · 直播 ' + sub.liveCount : ''} · 更新于 ${esc(synced)}</div>
+              ${errHtml}
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-sm btn-primary" onclick="refreshSubscription('${esc(sub.id)}')">刷新</button>
+              <button class="btn btn-sm btn-danger" onclick="removeSubscription('${esc(sub.id)}','${esc(sub.name || '')}')">删除</button>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    async function refreshSubscription(id) {
+      try {
+        showToast('正在刷新订阅...');
+        const res = await api('/api/subscriptions/refresh', { method: 'POST', body: JSON.stringify({ id }) });
+        showToast(res.message || '订阅已刷新');
+        await loadConfig(false);
+      } catch (err) {
+        showToast(err.message, true);
+        await loadConfig(false);
+      }
+    }
+
+    async function refreshAllSubscriptions() {
+      try {
+        showToast('正在刷新全部订阅...');
+        const res = await api('/api/subscriptions/refresh', { method: 'POST', body: JSON.stringify({ all: true }) });
+        showToast(res.message || '全部订阅已刷新');
+        await loadConfig(false);
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    async function removeSubscription(id, name) {
+      if (!confirm(`确定删除订阅「${name}」并同步清理其独占导入的片源吗？`)) return;
+      try {
+        const res = await api('/api/subscriptions/remove', {
+          method: 'POST',
+          body: JSON.stringify({ id, deleteOwnedSources: true }),
+        });
+        showToast(res.message || '已删除订阅');
+        await loadConfig(false);
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    // ==================== FILE & RAW TEXT IMPORT / EXPORT ====================
     async function pushRawContent(content, fileName = '') {
       try {
         showToast('正在推送到设备...');
@@ -752,7 +587,7 @@
 
     function importRawText() {
       const content = document.getElementById('rawImportText').value.trim();
-      if (!content) return showToast('请先粘贴配置内容', true);
+      if (!content) return showToast('请先粘贴配置或 M3U 内容', true);
       pushRawContent(content).then(() => { document.getElementById('rawImportText').value = ''; });
     }
 
@@ -779,175 +614,95 @@
       window.open('/api/export' + q, '_blank');
     }
 
-    // ==================== PUSH / HISTORY / FAVORITES ====================
-    async function pushPlayOrSearch() {
-      const input = document.getElementById('pushInput').value.trim();
-      const title = document.getElementById('pushTitle').value.trim();
-      if (!input) return showToast('请输入片名或视频直链', true);
+    // ==================== APPEND SOURCES & URL PREFS ====================
+    async function appendSingleVod() {
+      const name = document.getElementById('newVodName').value.trim();
+      const url = document.getElementById('newVodUrl').value.trim();
+      const isAdult = document.getElementById('newVodAdult').checked;
+      if (!url.startsWith('http')) return showToast('请输入有效的 http(s) 点播源地址', true);
       try {
-        const res = await api('/api/push/play', { method: 'POST', body: JSON.stringify({ input, title }) });
-        showToast(res.message || '已推送到设备');
-        document.getElementById('pushInput').value = '';
-        document.getElementById('pushTitle').value = '';
+        const res = await api('/api/vod/append', {
+          method: 'POST',
+          body: JSON.stringify({ sources: [{ name: name || url, url, isAdult }] }),
+        });
+        document.getElementById('newVodName').value = '';
+        document.getElementById('newVodUrl').value = '';
+        document.getElementById('newVodAdult').checked = false;
+        showToast(res.message || '已添加点播源');
       } catch (err) { showToast(err.message, true); }
     }
 
-    function renderVodFavorites() {
-      document.getElementById('vodFavCount').textContent = state.vodFavorites.length;
-      const box = document.getElementById('vodFavContainer');
-      if (!box) return;
-      if (state.vodFavorites.length === 0) {
-        box.innerHTML = '<div class="empty">暂无追剧收藏</div>';
-        return;
-      }
-      box.innerHTML = state.vodFavorites.map((f, i) => {
-        const badges = [];
-        if (f.hasUpdate) {
-          badges.push(`<span class="tag" style="background:rgba(245,158,11,0.22);color:#fbbf24;border-color:rgba(245,158,11,0.45);">${f.newEpisodeCount > 0 ? `+${f.newEpisodeCount}新` : '有更新'}</span>`);
+    async function appendBatchVod() {
+      const raw = document.getElementById('batchVodText').value.trim();
+      const isAdult = document.getElementById('batchVodAdult').checked;
+      if (!raw) return showToast('请输入要追加的点播源列表', true);
+      const sources = [];
+      raw.split(/\r?\n/).forEach(line => {
+        const t = line.trim();
+        if (!t) return;
+        let name = '', url = '';
+        const comma = t.indexOf(',');
+        if (comma > 0 && t.slice(comma + 1).trim().startsWith('http')) {
+          name = t.slice(0, comma).trim();
+          url = t.slice(comma + 1).trim();
+        } else if (t.startsWith('http')) {
+          url = t;
+          try { name = new URL(t).hostname; } catch { name = t; }
         }
-        if (f.pinned) {
-          badges.push(`<span class="tag" style="background:rgba(56,189,248,0.18);color:#7dd3fc;">置顶</span>`);
+        if (url) sources.push({ name: name || url, url, isAdult });
+      });
+      if (!sources.length) return showToast('未识别到有效的 http(s) 地址', true);
+      try {
+        const res = await api('/api/vod/append', { method: 'POST', body: JSON.stringify({ sources }) });
+        document.getElementById('batchVodText').value = '';
+        document.getElementById('batchVodAdult').checked = false;
+        showToast(res.message || '已批量添加点播源');
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    async function appendSingleLive() {
+      const name = document.getElementById('newLiveName').value.trim();
+      const url = document.getElementById('newLiveUrl').value.trim();
+      const epg = document.getElementById('newLiveEpg').value.trim();
+      if (!url.startsWith('http')) return showToast('请输入有效的 http(s) M3U 直播源地址', true);
+      try {
+        const res = await api('/api/live/append', {
+          method: 'POST',
+          body: JSON.stringify({ name: name || url, url, epg }),
+        });
+        document.getElementById('newLiveName').value = '';
+        document.getElementById('newLiveUrl').value = '';
+        document.getElementById('newLiveEpg').value = '';
+        showToast(res.message || '已添加直播源');
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    async function saveUrlPrefs() {
+      const customEpgUrl = document.getElementById('prefCustomEpgUrl').value.trim();
+      const fallbackProxyUrl = document.getElementById('prefFallbackProxyUrl').value.trim();
+      try {
+        const res = await api('/api/prefs', {
+          method: 'POST',
+          body: JSON.stringify({ customEpgUrl, fallbackProxyUrl }),
+        });
+        showToast(res.message || '网址配置已保存');
+      } catch (err) { showToast(err.message, true); }
+    }
+
+    // Boot
+    (async function init() {
+      try {
+        const ping = await fetch('/api/ping').then(r => r.json());
+        if (ping.device) {
+          document.getElementById('deviceSubtitle').textContent = `${ping.device} · v${ping.appVersion || ''}`;
         }
-        const metaParts = [];
-        if (f.remarks) metaParts.push(f.remarks);
-        else if (f.latestEpisodeName) metaParts.push(f.latestEpisodeName);
-        if (f.lastWatchedEpisodeIndex >= 0) {
-          const watched = f.lastWatchedEpisodeIndex + 1;
-          metaParts.push(f.knownEpisodeCount > 0 ? `已看第${watched}/${f.knownEpisodeCount}集` : `已看第${watched}集`);
+        if (ping.requirePin && !state.pin) {
+          document.getElementById('pinModal').classList.add('show');
+          return;
         }
-        if (f.sourceName) metaParts.push(f.sourceName);
-        return `
-          <div class="list-item">
-            <div class="item-main">
-              <div style="font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <span>${esc(f.title)}</span>
-                ${badges.join('')}
-              </div>
-              <div style="font-size:11.5px;color:var(--text-2);margin-top:2px;">${esc(metaParts.join(' · ') || '已收藏')}</div>
-            </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button class="btn btn-primary btn-sm" onclick="playVodFavorite(${i})">播放</button>
-              <button class="btn btn-sm" onclick="togglePinVodFavorite(${i})">${f.pinned ? '取消置顶' : '置顶'}</button>
-              <button class="btn btn-danger btn-sm" onclick="removeVodFavorite(${i})">移除</button>
-            </div>
-          </div>`;
-      }).join('');
-    }
-
-    async function playVodFavorite(idx) {
-      const f = state.vodFavorites[idx];
-      if (!f) return;
-      try {
-        const res = await api('/api/vod-favorites/play', { method: 'POST', body: JSON.stringify({ title: f.title }) });
-        showToast(res.message || `已推送播放《${f.title}》`);
-        await loadConfig(false);
-      } catch (err) { showToast(err.message, true); }
-    }
-
-    async function togglePinVodFavorite(idx) {
-      const f = state.vodFavorites[idx];
-      if (!f) return;
-      try {
-        const res = await api('/api/vod-favorites/pin', { method: 'POST', body: JSON.stringify({ title: f.title }) });
-        showToast(res.message || '已更新置顶状态');
-        await loadConfig(false);
-      } catch (err) { showToast(err.message, true); }
-    }
-
-    async function removeVodFavorite(idx) {
-      const f = state.vodFavorites[idx];
-      if (!f) return;
-      try {
-        await api('/api/vod-favorites/remove', { method: 'POST', body: JSON.stringify({ title: f.title }) });
-        showToast('已移除追剧收藏');
-        await loadConfig(false);
-      } catch (err) { showToast(err.message, true); }
-    }
-
-    async function clearVodFavorites() {
-      if (!confirm('确定要清空设备上的全部追剧收藏吗？')) return;
-      try {
-        await api('/api/vod-favorites/clear', { method: 'POST', body: '{}' });
-        showToast('已清空追剧收藏');
-        await loadConfig(false);
-      } catch (err) { showToast(err.message, true); }
-    }
-
-    function renderHistory() {
-      document.getElementById('histCount').textContent = state.watchHistory.length;
-      const box = document.getElementById('historyContainer');
-      if (state.watchHistory.length === 0) {
-        box.innerHTML = '<div class="empty">暂无观看历史</div>';
-        return;
-      }
-      box.innerHTML = state.watchHistory.map((h, i) => {
-        const sec = Math.floor((h.positionMs || 0) / 1000);
-        const mm = String(Math.floor(sec / 60)).padStart(2, '0');
-        const ss = String(sec % 60).padStart(2, '0');
-        const prog = sec > 3 ? `${h.episodeName || ''} · ${mm}:${ss}` : (h.episodeName || '');
-        return `
-          <div class="list-item">
-            <div class="item-main">
-              <div style="font-weight:700;font-size:13.5px;">${esc(h.title)}</div>
-              <div style="font-size:11.5px;color:var(--accent);">${esc(prog)} · ${esc(h.sourceName)}</div>
-            </div>
-            <button class="btn btn-danger btn-sm" onclick="removeHistory(${i})">删除</button>
-          </div>`;
-      }).join('');
-    }
-
-    async function removeHistory(idx) {
-      const h = state.watchHistory[idx];
-      if (!h) return;
-      try {
-        await api('/api/history/remove', { method: 'POST', body: JSON.stringify({ sourceKey: h.sourceKey, vodId: h.vodId, title: h.title }) });
-        showToast('已删除该条记录');
-        await loadConfig(false);
-      } catch (err) { showToast(err.message, true); }
-    }
-
-    async function clearHistory() {
-      try {
-        await api('/api/history/clear', { method: 'POST', body: '{}' });
-        showToast('已清空观看历史');
-        await loadConfig(false);
-      } catch (err) { showToast(err.message, true); }
-    }
-
-    function renderFavorites() {
-      document.getElementById('favCount').textContent = state.favoriteChannels.length;
-      const box = document.getElementById('favContainer');
-      if (state.favoriteChannels.length === 0) {
-        box.innerHTML = '<div class="empty">暂无收藏频道</div>';
-        return;
-      }
-      box.innerHTML = state.favoriteChannels.map((u, i) => `
-        <div class="list-item">
-          <div class="item-main" style="font-size:12px;color:var(--text-2);word-break:break-all;">${esc(u)}</div>
-          <button class="btn btn-danger btn-sm" onclick="removeFavorite(${i})">移除</button>
-        </div>`).join('');
-    }
-
-    async function removeFavorite(idx) {
-      const url = state.favoriteChannels[idx];
-      if (!url) return;
-      try {
-        await api('/api/favorites/remove', { method: 'POST', body: JSON.stringify({ url }) });
-        showToast('已移除收藏');
-        await loadConfig(false);
-      } catch (err) { showToast(err.message, true); }
-    }
-
-    async function clearFavorites() {
-      try {
-        await api('/api/favorites/clear', { method: 'POST', body: '{}' });
-        showToast('已清空收藏');
-        await loadConfig(false);
-      } catch (err) { showToast(err.message, true); }
-    }
-
-    // 启动初始化
-    loadConfig(false);
+      } catch {}
+      loadConfig(false);
+    })();
   </script>
 </body>
 </html>

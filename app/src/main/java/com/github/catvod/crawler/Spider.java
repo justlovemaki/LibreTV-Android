@@ -75,7 +75,7 @@ public abstract class Spider {
     public void destroy() {
     }
 
-    public Dns safeDns() {
+    public static Dns safeDns() {
         return Dns.SYSTEM;
     }
 }

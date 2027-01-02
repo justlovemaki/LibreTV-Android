@@ -90,7 +90,7 @@
 基于 **Kotlin + Jetpack Compose + Material 3 + Media3 ExoPlayer + Coroutines/Flow + DataStore** 构建，按职责拆分为清晰模块：
 
 ```text
-app/src/main/java/com/libretv/android/
+app/src/main/java/com/fongmi/android/tv/libre/
 ├── data/
 │   ├── config/        # 统一端点配置 (AppEndpoints)
 │   ├── local/         # DataStore 持久化与内置源定义 (SettingsStore)

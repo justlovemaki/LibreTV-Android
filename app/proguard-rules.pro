@@ -4,26 +4,33 @@
 -renamesourcefileattribute SourceFile
 
 # 1. Data Models & kotlinx.serialization
--keep class com.libretv.android.data.model.** { *; }
+-keep class com.fongmi.android.tv.libre.data.model.** { *; }
 -keepattributes RuntimeVisibleAnnotations,AnnotationDefault
 -keepclassmembers class * {
     @kotlinx.serialization.SerialName <fields>;
 }
--keep,includedescriptorclasses class com.libretv.android.**$$serializer { *; }
--keepclassmembers class com.libretv.android.** {
+-keep,includedescriptorclasses class com.fongmi.android.tv.libre.**$$serializer { *; }
+-keepclassmembers class com.fongmi.android.tv.libre.** {
     *** Companion;
 }
--keepclasseswithmembers class com.libretv.android.** {
+-keepclasseswithmembers class com.fongmi.android.tv.libre.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# 2. TVBox CatVod DEX Spider Reflection Bridge (MUST KEEP)
+# 2. TVBox CatVod DEX Spider Reflection Bridge & QuickJS / Chaquopy Runtimes (MUST KEEP)
 -keep class com.github.catvod.** { *; }
--keep class com.libretv.android.tvbox.** { *; }
-# 外部 spider.jar 运行时会调用宿主提供的 OkHttp / Gson 公开 API
--keep class okhttp3.** { public *; }
--keep class okio.** { public *; }
+-keep class com.fongmi.android.tv.libre.tvbox.** { *; }
+-keep class com.whl.quickjs.** { *; }
+-keep class com.chaquo.python.** { *; }
+# 外部 spider.jar 运行时会调用宿主提供的 OkHttp / Gson / Jsoup / ZXing / AndroidX Core 公开 API（含网盘扫码二维码生成）
+-keep class okhttp3.** { *; }
+-keep class okio.** { *; }
 -keep class com.google.gson.** { *; }
+-keep class org.jsoup.** { *; }
+-keep class com.google.zxing.** { *; }
+-keep class androidx.core.content.ContextCompat { *; }
+-keep class androidx.core.content.FileProvider { *; }
+-keep class androidx.core.graphics.drawable.DrawableCompat { *; }
 
 # 3. Media3 ExoPlayer & Jellyfin FFmpeg Soft Decoder (JNI Native)
 -keep class androidx.media3.** { *; }
@@ -47,4 +54,5 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 -dontwarn org.codehaus.mojo.animal_sniffer.**
+-dontwarn org.jspecify.annotations.**
 -dontwarn sun.misc.Unsafe

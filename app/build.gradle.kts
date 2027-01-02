@@ -3,22 +3,27 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+    id("com.chaquo.python")
 }
 
 android {
-    namespace = "com.libretv.android"
+    namespace = "com.fongmi.android.tv.libre"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.libretv.android"
-        minSdk = 21
+        applicationId = "com.fongmi.android.tv.libre"
+        minSdk = 24
         targetSdk = 35
         versionCode = (findProperty("versionCode") as String?)?.toIntOrNull()
             ?: System.getenv("APP_VERSION_CODE")?.toIntOrNull()
-            ?: 3
+            ?: 4
         versionName = (findProperty("versionName") as String?)?.takeIf { it.isNotBlank() }
             ?: System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
-            ?: "1.2.0"
+            ?: "1.3.0"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
 
         vectorDrawables {
             useSupportLibrary = true
@@ -70,8 +75,24 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = "3.12"
+        pip {
+            install("requests")
+            install("lxml")
+            install("pyquery")
+            install("beautifulsoup4")
+            install("pycryptodome")
         }
     }
 }
@@ -115,6 +136,10 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("com.google.zxing:core:3.5.3")
+
+    // QuickJS JavaScript Engine (DRPY / CatVodJS + com.whl.quickjs bridge) & Jsoup HTML Parser
+    implementation("wang.harlon.quickjs:wrapper-android:3.2.3")
+    implementation("org.jsoup:jsoup:1.18.3")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
