@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -30,14 +32,26 @@ android {
         }
     }
 
+    val localProps = Properties().apply {
+        val localFile = rootProject.file("local.properties")
+        if (localFile.exists()) {
+            localFile.inputStream().use { load(it) }
+        }
+    }
+    fun resolveSigningProp(envKey: String, localKey: String): String? =
+        System.getenv(envKey)?.takeIf { it.isNotBlank() }
+            ?: localProps.getProperty(localKey)?.takeIf { it.isNotBlank() }
+
+    val resolvedKeystorePath = resolveSigningProp("KEYSTORE_PATH", "signing.keystorePath")
+    val resolvedKeystoreFile = resolvedKeystorePath?.let { file(it) }?.takeIf { it.exists() }
+
     signingConfigs {
         create("release") {
-            val keystorePath = System.getenv("KEYSTORE_PATH")
-            if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
-                storeFile = file(keystorePath)
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
+            if (resolvedKeystoreFile != null) {
+                storeFile = resolvedKeystoreFile
+                storePassword = resolveSigningProp("KEYSTORE_PASSWORD", "signing.keystorePassword")
+                keyAlias = resolveSigningProp("KEY_ALIAS", "signing.keyAlias")
+                keyPassword = resolveSigningProp("KEY_PASSWORD", "signing.keyPassword")
             }
         }
     }
@@ -50,8 +64,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            val releaseKeystore = System.getenv("KEYSTORE_PATH")
-            signingConfig = if (!releaseKeystore.isNullOrBlank() && file(releaseKeystore).exists()) {
+            signingConfig = if (resolvedKeystoreFile != null) {
                 signingConfigs.getByName("release")
             } else {
                 // 未配置正式签名 Keystore 时自动回退调试签名，确保 CI 产出的 Release APK 可直接安装
