@@ -29,11 +29,13 @@ import com.fongmi.android.tv.libre.data.model.SourceConfig
 import com.fongmi.android.tv.libre.data.model.VideoDetail
 import com.fongmi.android.tv.libre.data.model.VodFavoriteItem
 import com.fongmi.android.tv.libre.data.model.VodGroup
+import com.fongmi.android.tv.libre.data.model.VodOrderPreference
 import com.fongmi.android.tv.libre.data.model.VodSourceHealthOutcome
 import com.fongmi.android.tv.libre.data.model.VodSourceSpeedOutcome
 import com.fongmi.android.tv.libre.data.model.WatchHistoryItem
 import com.fongmi.android.tv.libre.domain.PinyinMatcher
 import com.fongmi.android.tv.libre.domain.VodAggregator
+import com.fongmi.android.tv.libre.domain.VodPreferenceResolver
 import com.fongmi.android.tv.libre.player.PlaybackEngine
 import com.fongmi.android.tv.libre.server.LanConfigController
 import com.fongmi.android.tv.libre.server.WebPushState
@@ -381,10 +383,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val favoriteChannels: StateFlow<Set<String>> = store.favoriteChannelsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
-    /** 点播收藏 / 追剧清单（按标准化片名去重，按有更新 > 置顶 > 最近更新/收藏排序） */
+    /** 点播收藏 / 追剧清单（按精确 `(sourceKey::vodId)` 去重，支持同时收藏同名不同片；按有更新 > 置顶 > 最近更新/收藏排序） */
     val vodFavorites: StateFlow<List<VodFavoriteItem>> = store.vodFavoritesFlow
         .map { list ->
-            list.distinctBy { VodAggregator.normalizeTitle(it.title) }
+            list.distinctBy { it.identityKey() }
                 .sortedWith(
                     compareByDescending<VodFavoriteItem> { it.hasUpdate }
                         .thenByDescending { it.pinned }
@@ -393,12 +395,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    /** 每部影片独立的「跳过片头秒数」（按标准化片名持久化） */
+    /** 每部影片独立的「跳过片头秒数」（按精确 `(sourceKey::vodId)` 持久化，兼容旧片名键） */
     val vodSkipIntros: StateFlow<Map<String, Int>> = store.vodSkipIntrosFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
-    /** 每部影片独立的「跳过片尾剩余秒数」（按标准化片名持久化） */
+    /** 每部影片独立的「跳过片尾剩余秒数」（按精确 `(sourceKey::vodId)` 持久化，兼容旧片名键） */
     val vodSkipOutros: StateFlow<Map<String, Int>> = store.vodSkipOutrosFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** 每部影片（精确到片源+影片ID）独立的「选集正/倒序 + 连播方向」偏好 */
+    private val vodOrderPrefs: StateFlow<Map<String, VodOrderPreference>> = store.vodOrderPrefsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     private val lastLivePlayback: StateFlow<LastLivePlayback?> = store.lastLivePlaybackFlow
@@ -643,8 +649,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         serverConfig = cfg,
                         hasAdultVodSource = hasAdultVod,
                         recommendSource = sanitizedSource,
-                        episodeDescending = cfg.episodeDescending,
-                        playOrderReverse = cfg.playOrderReverse,
                     )
                 }
                 if (!initialLoaded) {
@@ -776,9 +780,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleCurrentVodFavorite() = favoritesCoordinator.toggleCurrentVodFavorite()
 
-    fun removeVodFavorite(title: String) = favoritesCoordinator.removeVodFavorite(title)
+    fun removeVodFavorite(fav: VodFavoriteItem) = favoritesCoordinator.removeVodFavorite(fav.identityKey(), fav.title)
 
-    fun togglePinVodFavorite(title: String) = favoritesCoordinator.togglePinVodFavorite(title)
+    fun togglePinVodFavorite(fav: VodFavoriteItem) = favoritesCoordinator.togglePinVodFavorite(fav.identityKey(), fav.title)
 
     fun clearVodFavorites() = favoritesCoordinator.clearVodFavorites()
 
@@ -789,24 +793,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         clearUpdateFlag: Boolean = false,
     ) = favoritesCoordinator.syncFavoriteFromActiveVod(item, detail, episodeIndex, clearUpdateFlag)
 
-    private fun syncFavoriteWatchedIndex(title: String, episodeIndex: Int, episodeName: String? = null) =
-        favoritesCoordinator.syncFavoriteWatchedIndex(title, episodeIndex, episodeName)
+    private fun syncFavoriteWatchedIndex(
+        sourceKey: String,
+        vodId: String,
+        variantKeys: Set<String>,
+        episodeIndex: Int,
+        episodeName: String? = null,
+    ) = favoritesCoordinator.syncFavoriteWatchedIndex(sourceKey, vodId, variantKeys, episodeIndex, episodeName)
 
     fun maybeAutoCheckVodFavorites() = favoritesCoordinator.maybeAutoCheckVodFavorites()
 
-    fun checkVodFavoritesUpdates(force: Boolean = true, singleTitle: String? = null) =
-        favoritesCoordinator.checkVodFavoritesUpdates(force, singleTitle)
+    fun checkVodFavoritesUpdates(force: Boolean = true, singleFavoriteKey: String? = null) =
+        favoritesCoordinator.checkVodFavoritesUpdates(force, singleFavoriteKey)
 
-    fun skipIntroSecForTitle(title: String?): Int {
-        if (title.isNullOrBlank()) return 0
-        val key = VodAggregator.normalizeTitle(title)
-        return vodSkipIntros.value[key] ?: 0
+    fun skipIntroSecForCurrentVod(title: String? = currentVodTitle()): Int {
+        val st = _uiState.value
+        val item = st.selectedVodItem
+        return VodPreferenceResolver.resolveSkipSec(
+            map = vodSkipIntros.value,
+            sourceKey = item?.sourceKey,
+            vodId = item?.vodId,
+            variants = st.vodSourceVariants,
+            title = title,
+        )
     }
 
-    fun skipOutroSecForTitle(title: String?): Int {
-        if (title.isNullOrBlank()) return 0
-        val key = VodAggregator.normalizeTitle(title)
-        return vodSkipOutros.value[key] ?: 0
+    fun skipOutroSecForCurrentVod(title: String? = currentVodTitle()): Int {
+        val st = _uiState.value
+        val item = st.selectedVodItem
+        return VodPreferenceResolver.resolveSkipSec(
+            map = vodSkipOutros.value,
+            sourceKey = item?.sourceKey,
+            vodId = item?.vodId,
+            variants = st.vodSourceVariants,
+            title = title,
+        )
     }
 
     fun currentVodTitle(): String {
@@ -816,29 +837,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setCurrentVodSkipIntroSec(sec: Int) {
-        val title = currentVodTitle()
-        if (title.isBlank()) return
-        val key = VodAggregator.normalizeTitle(title)
+        val st = _uiState.value
+        val item = st.selectedVodItem ?: return
+        val title = currentVodTitle().ifBlank { item.name }
         val safe = sec.coerceIn(0, 300)
         viewModelScope.launch {
-            val next = LinkedHashMap(vodSkipIntros.value)
-            next.remove(key)
-            if (safe > 0) next[key] = safe
+            val next = VodPreferenceResolver.updateSkipMap(
+                current = vodSkipIntros.value,
+                sourceKey = item.sourceKey,
+                vodId = item.vodId,
+                variants = st.vodSourceVariants,
+                title = title,
+                sec = safe,
+            )
             store.saveVodSkipIntros(next)
             showToast(if (safe > 0) "《$title》跳过片头：${safe}秒" else "《$title》已关闭跳过片头")
         }
     }
 
     fun setCurrentVodSkipOutroSec(sec: Int) {
-        val title = currentVodTitle()
-        if (title.isBlank()) return
-        val key = VodAggregator.normalizeTitle(title)
+        val st = _uiState.value
+        val item = st.selectedVodItem ?: return
+        val title = currentVodTitle().ifBlank { item.name }
         val safe = sec.coerceIn(0, 300)
         playbackEngine.setSkipOutroMs(safe * 1000L)
         viewModelScope.launch {
-            val next = LinkedHashMap(vodSkipOutros.value)
-            next.remove(key)
-            if (safe > 0) next[key] = safe
+            val next = VodPreferenceResolver.updateSkipMap(
+                current = vodSkipOutros.value,
+                sourceKey = item.sourceKey,
+                vodId = item.vodId,
+                variants = st.vodSourceVariants,
+                title = title,
+                sec = safe,
+            )
             store.saveVodSkipOutros(next)
             showToast(if (safe > 0) "《$title》跳过片尾：剩余${safe}秒切下集" else "《$title》已关闭跳过片尾")
         }
@@ -1535,6 +1566,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         triedPlayRouteIndices.clear()
         activePlayingRouteIndex = -1
+        val orderPref = VodPreferenceResolver.resolveOrderPref(vodOrderPrefs.value, item.sourceKey, item.vodId)
         _uiState.update {
             it.copy(
                 selectedVodItem = item,
@@ -1546,6 +1578,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 vodDetailError = null,
                 currentVodDetail = cachedDetail,
                 currentEpisodeIndex = -1,
+                episodeDescending = orderPref.episodeDescending,
+                playOrderReverse = orderPref.playOrderReverse,
             )
         }
 
@@ -2528,8 +2562,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val item = st.selectedVodItem
         val source = item?.let { itItem -> allVodSources.value.find { it.key == itItem.sourceKey } }
-        val skipIntroSecForFilm = skipIntroSecForTitle(title)
-        val skipOutroSecForFilm = skipOutroSecForTitle(title)
+        val skipIntroSecForFilm = skipIntroSecForCurrentVod(title)
+        val skipOutroSecForFilm = skipOutroSecForCurrentVod(title)
         playbackEngine.setSkipOutroMs(skipOutroSecForFilm * 1000L)
         val skipIntroMs = skipIntroSecForFilm.coerceAtLeast(0) * 1000L
         val resolvedStart = if (startPositionMs >= 0L) {
@@ -2748,21 +2782,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 "${it.sourceKey}::${it.vodId}" in sameWorkVariantKeys
             }
             store.saveWatchHistory(updated)
-            syncFavoriteWatchedIndex(entry.title, episodeIndex, entry.episodeName)
+            syncFavoriteWatchedIndex(item.sourceKey, item.vodId, sameWorkVariantKeys, episodeIndex, entry.episodeName)
         }
     }
 
     fun toggleEpisodeDescending() {
-        val next = !_uiState.value.episodeDescending
+        val st = _uiState.value
+        val next = !st.episodeDescending
+        val curReverse = st.playOrderReverse
         _uiState.update { it.copy(episodeDescending = next) }
-        updateServerPreferences { it.copy(episodeDescending = next) }
+        val item = st.selectedVodItem ?: return
+        viewModelScope.launch {
+            val updated = VodPreferenceResolver.updateOrderMap(
+                current = vodOrderPrefs.value,
+                sourceKey = item.sourceKey,
+                vodId = item.vodId,
+                pref = VodOrderPreference(episodeDescending = next, playOrderReverse = curReverse),
+            )
+            store.saveVodOrderPrefs(updated)
+        }
     }
 
     fun togglePlayOrderReverse() {
-        val next = !_uiState.value.playOrderReverse
+        val st = _uiState.value
+        val next = !st.playOrderReverse
+        val curDesc = st.episodeDescending
         _uiState.update { it.copy(playOrderReverse = next) }
-        updateServerPreferences { it.copy(playOrderReverse = next) }
-        showToast(if (next) "连播方向：向左播放 (←)" else "连播方向：向右播放 (→)")
+        val item = st.selectedVodItem
+        if (item != null) {
+            viewModelScope.launch {
+                val updated = VodPreferenceResolver.updateOrderMap(
+                    current = vodOrderPrefs.value,
+                    sourceKey = item.sourceKey,
+                    vodId = item.vodId,
+                    pref = VodOrderPreference(episodeDescending = curDesc, playOrderReverse = next),
+                )
+                store.saveVodOrderPrefs(updated)
+            }
+        }
+        showToast(if (next) "本片连播方向：向左播放 (←)" else "本片连播方向：向右播放 (→)")
     }
 
     /** 根据当前展示排序（正序/倒序）与视觉连播方向（向左/向右）计算真实分集索引步长 */
@@ -3626,6 +3684,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             watchHistory = watchHistory.value,
             vodFavorites = vodFavorites.value,
             savedSubscriptions = savedSubscriptions.value,
+            vodSourceOrder = vodSourceOrder.value,
+            vodSkipIntros = vodSkipIntros.value,
+            vodSkipOutros = vodSkipOutros.value,
+            vodOrderPrefs = vodOrderPrefs.value,
+            searchHistory = searchHistory.value,
+            lastLivePlayback = lastLivePlayback.value,
         )
     }
 

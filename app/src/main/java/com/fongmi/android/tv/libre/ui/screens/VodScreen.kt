@@ -90,6 +90,7 @@ import com.fongmi.android.tv.libre.data.model.SourceConfig
 import com.fongmi.android.tv.libre.data.model.VodSourceSpeedOutcome
 import com.fongmi.android.tv.libre.domain.EpisodeLabelFormatter
 import com.fongmi.android.tv.libre.domain.VodAggregator
+import com.fongmi.android.tv.libre.domain.VodPreferenceResolver
 import com.fongmi.android.tv.libre.ui.AdaptiveMetrics
 import com.fongmi.android.tv.libre.ui.player.GlassVideoPlayer
 import com.fongmi.android.tv.libre.ui.screens.settings.BatchDownloadDialog
@@ -635,15 +636,16 @@ private fun VodDetailScreen(
         }
     }
 
-    val isFavorited = remember(vodFavorites, filmTitle) {
-        val norm = VodAggregator.normalizeTitle(filmTitle)
-        vodFavorites.any { VodAggregator.normalizeTitle(it.title) == norm }
+    val isFavorited = remember(vodFavorites, item.sourceKey, item.vodId, state.vodSourceVariants) {
+        vodFavorites.any {
+            VodPreferenceResolver.matchesSameWorkFavorite(it, item.sourceKey, item.vodId, state.vodSourceVariants)
+        }
     }
-    val currentSkipIntroSec = remember(vodSkipIntros, filmTitle) {
-        vm.skipIntroSecForTitle(filmTitle)
+    val currentSkipIntroSec = remember(vodSkipIntros, item.sourceKey, item.vodId, state.vodSourceVariants, filmTitle) {
+        vm.skipIntroSecForCurrentVod(filmTitle)
     }
-    val currentSkipOutroSec = remember(vodSkipOutros, filmTitle) {
-        vm.skipOutroSecForTitle(filmTitle)
+    val currentSkipOutroSec = remember(vodSkipOutros, item.sourceKey, item.vodId, state.vodSourceVariants, filmTitle) {
+        vm.skipOutroSecForCurrentVod(filmTitle)
     }
     val vodPlayback = state.playback?.takeIf { !it.isLive }
     var showBatchDownload by remember { mutableStateOf(false) }

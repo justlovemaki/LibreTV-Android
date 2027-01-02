@@ -11,10 +11,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -60,16 +62,14 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -80,12 +80,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -413,7 +418,12 @@ internal fun PlayerMoreActionRow(
     }
 }
 
-/** 独立叶子进度条组件（三层影院轨道：底轨 + 浅白缓冲进度 + 主色已播进度），仅在控制栏展开时订阅 1Hz 进度流 */
+/**
+ * 独立叶子进度条组件（单画布同坐标系绘制：底轨 + 浅白缓冲进度 + 主色已播进度 + 精准圆点）：
+ * - 彻底摒弃 Material3 Slider 与自绘轨道双层叠加带来的左右 inset 偏移，确保进度圆点与已播/缓冲条像素级对齐；
+ * - 播放时缓冲条严格 >= 进度点，绝不会出现缓冲条落在进度点之前的视觉错位；
+ * - 拖拽时独立锁定预览位置，不被 1Hz 播放心跳打断跳回。
+ */
 @Composable
 internal fun VodProgressSliderRow(
     engine: PlaybackEngine,
@@ -422,76 +432,131 @@ internal fun VodProgressSliderRow(
 ) {
     val progress by engine.progress.collectAsState()
     val effectiveDur = (progress.durationMs.takeIf { it > 0L } ?: durationMs).coerceAtLeast(1L)
+    val latestDur by rememberUpdatedState(effectiveDur)
     var isSeeking by remember { mutableStateOf(false) }
-    var sliderPos by remember(progress.currentPosMs) {
-        mutableFloatStateOf(progress.currentPosMs.toFloat())
-    }
-    val displayPos = (if (isSeeking) sliderPos.toLong() else progress.currentPosMs).coerceIn(0L, effectiveDur)
+    var seekingPosMs by remember { mutableLongStateOf(0L) }
+    var trackWidthPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val thumbEdgeInsetPx = with(density) { 8.dp.toPx() }
+
+    val displayPos = (if (isSeeking) seekingPosMs else progress.currentPosMs).coerceIn(0L, effectiveDur)
     val playedFraction = (displayPos.toFloat() / effectiveDur.toFloat()).coerceIn(0f, 1f)
-    val bufferedMs = progress.bufferedPosMs.coerceIn(displayPos, effectiveDur)
-    val bufferedFraction = (bufferedMs.toFloat() / effectiveDur.toFloat()).coerceIn(playedFraction, 1f)
+    val bufferedMs = if (isSeeking) {
+        progress.bufferedPosMs.coerceIn(0L, effectiveDur)
+    } else {
+        progress.bufferedPosMs.coerceIn(displayPos, effectiveDur)
+    }
+    val bufferedFraction = (bufferedMs.toFloat() / effectiveDur.toFloat()).coerceIn(
+        if (isSeeking) 0f else playedFraction,
+        1f,
+    )
     val bufferedAheadSec = ((bufferedMs - displayPos) / 1000L).coerceAtLeast(0L)
+
+    fun xToPositionMs(x: Float): Long {
+        val w = trackWidthPx.toFloat()
+        val usable = (w - thumbEdgeInsetPx * 2f).coerceAtLeast(1f)
+        val frac = ((x - thumbEdgeInsetPx) / usable).coerceIn(0f, 1f)
+        return (frac * latestDur.toFloat()).toLong().coerceIn(0L, latestDur)
+    }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(formatPlayerTime(displayPos), color = Color.White, fontSize = 11.sp)
-        Box(
+        Canvas(
             modifier = Modifier
                 .weight(1f)
-                .height(26.dp),
-            contentAlignment = Alignment.Center,
+                .height(28.dp)
+                .focusProperties { canFocus = false }
+                .onSizeChanged { trackWidthPx = it.width }
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        val target = xToPositionMs(offset.x)
+                        isSeeking = false
+                        seekingPosMs = target
+                        engine.seekTo(target)
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            isSeeking = true
+                            seekingPosMs = xToPositionMs(offset.x)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            seekingPosMs = xToPositionMs(change.position.x)
+                        },
+                        onDragEnd = {
+                            val target = seekingPosMs.coerceIn(0L, latestDur)
+                            isSeeking = false
+                            engine.seekTo(target)
+                        },
+                        onDragCancel = {
+                            isSeeking = false
+                        },
+                    )
+                },
         ) {
-            // 底层三段式玻璃轨道：未加载(浅灰) -> 已缓冲(亮半透白) -> 已播放(强调蓝)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0x33FFFFFF)),
-            ) {
-                if (bufferedFraction > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(bufferedFraction)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0x8AFFFFFF)),
-                    )
-                }
-                if (playedFraction > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(playedFraction)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(accentColor),
-                    )
-                }
+            val inset = thumbEdgeInsetPx.coerceAtMost(size.width * 0.25f)
+            val xStart = inset
+            val xEnd = (size.width - inset).coerceAtLeast(xStart + 1f)
+            val trackW = xEnd - xStart
+            val cy = size.height * 0.5f
+            val strokePx = 4.dp.toPx()
+
+            val playedX = xStart + trackW * playedFraction
+            val bufferedX = xStart + trackW * bufferedFraction
+
+            // 1. 未加载底轨
+            drawLine(
+                color = Color(0x33FFFFFF),
+                start = Offset(xStart, cy),
+                end = Offset(xEnd, cy),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round,
+            )
+            // 2. 已缓冲进度条（与主进度点完全同坐标系，正常播放时 bufferedX 严格 >= playedX）
+            if (bufferedX > xStart) {
+                drawLine(
+                    color = Color(0x8AFFFFFF),
+                    start = Offset(xStart, cy),
+                    end = Offset(bufferedX, cy),
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Round,
+                )
             }
-            // 上层透明轨道 Slider：保留流畅触控拖拽与圆点指示
-            Slider(
-                value = displayPos.toFloat().coerceIn(0f, effectiveDur.toFloat()),
-                onValueChange = {
-                    isSeeking = true
-                    sliderPos = it
-                },
-                onValueChangeFinished = {
-                    isSeeking = false
-                    engine.seekTo(sliderPos.toLong())
-                },
-                valueRange = 0f..effectiveDur.toFloat(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(26.dp)
-                    .focusProperties { canFocus = false },
-                colors = SliderDefaults.colors(
-                    thumbColor = accentColor,
-                    activeTrackColor = Color.Transparent,
-                    inactiveTrackColor = Color.Transparent,
-                ),
+            // 3. 已播放进度条
+            if (playedX > xStart) {
+                drawLine(
+                    color = accentColor,
+                    start = Offset(xStart, cy),
+                    end = Offset(playedX, cy),
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Round,
+                )
+            }
+            // 4. 精准进度圆点（圆心严格落在 playedX，拖拽时轻微放大并带柔光环）
+            val thumbCenter = Offset(playedX, cy)
+            val thumbRadius = if (isSeeking) 7.5.dp.toPx() else 5.5.dp.toPx()
+            if (isSeeking) {
+                drawCircle(
+                    color = accentColor.copy(alpha = 0.28f),
+                    radius = thumbRadius + 4.dp.toPx(),
+                    center = thumbCenter,
+                )
+            }
+            drawCircle(
+                color = accentColor,
+                radius = thumbRadius,
+                center = thumbCenter,
+            )
+            drawCircle(
+                color = Color(0xE6FFFFFF),
+                radius = thumbRadius,
+                center = thumbCenter,
+                style = Stroke(width = 1.4.dp.toPx()),
             )
         }
         Row(

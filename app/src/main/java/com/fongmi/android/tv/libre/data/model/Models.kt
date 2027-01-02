@@ -400,8 +400,17 @@ data class SourceListPayload(
     val liveSources: List<LiveSourceConfig> = emptyList(),
 )
 
+@Serializable
+data class LocalLiveBackupItem(
+    val name: String = "",
+    val epg: String? = null,
+    val userEdited: Boolean = false,
+    val content: String = "",
+)
+
 /**
- * 对称配置导入模型：完整还原 LibreTV-Settings v2.0.0（含启用状态、直播收藏、过滤偏好与观看历史）
+ * 对称配置导入模型：完整还原 LibreTV-Settings v2.0.0（含 TVBox 爬虫源、排序、启用状态、本地 M3U、
+ * 直播收藏、全部偏好设置、观看历史、追剧收藏、影片级跳过片头尾与选集顺序偏好、搜索历史及订阅列表）
  * 以及 LibreTV-SourceList / TVBOX 订阅。
  */
 data class ImportedConfigBundle(
@@ -409,12 +418,21 @@ data class ImportedConfigBundle(
     val sources: List<SourceConfig> = emptyList(),
     val liveSources: List<LiveSourceConfig> = emptyList(),
     val selectedVodKeys: Set<String>? = null,
+    val disabledVodKeys: Set<String>? = null,
+    val vodSourceOrder: List<String>? = null,
+    val localLiveFiles: List<LocalLiveBackupItem> = emptyList(),
     val liveFavorites: Set<String>? = null,
     val filterAdult: Boolean? = null,
     val recommendSource: String? = null,
+    val fullServerConfig: ServerConnectionConfig? = null,
     val watchHistory: List<WatchHistoryItem> = emptyList(),
     val vodFavorites: List<VodFavoriteItem> = emptyList(),
     val subscriptions: List<SavedSubscription> = emptyList(),
+    val vodSkipIntros: Map<String, Int> = emptyMap(),
+    val vodSkipOutros: Map<String, Int> = emptyMap(),
+    val vodOrderPrefs: Map<String, VodOrderPreference> = emptyMap(),
+    val searchHistory: List<String> = emptyList(),
+    val lastLivePlayback: LastLivePlayback? = null,
     val skippedSpiderCount: Int = 0,
 )
 
@@ -491,6 +509,13 @@ data class WatchHistoryItem(
 
 @Immutable
 @Serializable
+data class VodOrderPreference(
+    val episodeDescending: Boolean = false,
+    val playOrderReverse: Boolean = false,
+)
+
+@Immutable
+@Serializable
 data class VodFavoriteItem(
     val sourceKey: String,
     val sourceName: String,
@@ -498,6 +523,7 @@ data class VodFavoriteItem(
     val vodId: String,
     val title: String,
     val cover: String? = null,
+    val year: String? = null,
     val remarks: String? = null,
     val addedAt: Long = System.currentTimeMillis(),
     val knownEpisodeCount: Int = 0,
@@ -511,7 +537,9 @@ data class VodFavoriteItem(
     val pinned: Boolean = false,
     val lastCheckedAt: Long = 0L,
     val updatedAt: Long = 0L,
-)
+) {
+    fun identityKey(): String = "${sourceKey}::${vodId}"
+}
 
 @Serializable
 data class LastLivePlayback(

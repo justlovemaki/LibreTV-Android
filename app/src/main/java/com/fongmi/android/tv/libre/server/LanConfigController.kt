@@ -284,7 +284,7 @@ class LanConfigController(
         val allLive = hooks.getAllLiveSources()
         val favs = store.favoriteChannelsFlow.first()
         val vodFavs = store.vodFavoritesFlow.first()
-            .distinctBy { VodAggregator.normalizeTitle(it.title) }
+            .distinctBy { it.identityKey() }
             .sortedWith(
                 compareByDescending<VodFavoriteItem> { it.hasUpdate }
                     .thenByDescending { it.pinned }
@@ -467,8 +467,14 @@ class LanConfigController(
             watchHistory = store.watchHistoryFlow.first(),
             vodFavorites = store.vodFavoritesFlow.first(),
             savedSubscriptions = store.savedSubscriptionsFlow.first(),
+            vodSourceOrder = store.vodSourceOrderFlow.first(),
+            vodSkipIntros = store.vodSkipIntrosFlow.first(),
+            vodSkipOutros = store.vodSkipOutrosFlow.first(),
+            vodOrderPrefs = store.vodOrderPrefsFlow.first(),
+            searchHistory = store.searchHistoryFlow.first(),
+            lastLivePlayback = store.lastLivePlaybackFlow.first(),
         )
-        recordActivity("已导出配置 JSON 到浏览器", toast = false)
+        recordActivity("已导出全量配置备份 JSON 到浏览器", toast = false)
         return LanHttpResponse.downloadJson(exported, "libretv-settings.json")
     }
 
@@ -882,12 +888,16 @@ class LanConfigController(
     private suspend fun handleTogglePinVodFavorite(body: String): LanHttpResponse {
         val obj = parseObject(body) ?: return badRequest("无效 JSON 请求")
         val title = obj.str("title").orEmpty().trim()
-        if (title.isBlank()) return badRequest("缺少剧名")
+        val sourceKey = obj.str("sourceKey").orEmpty().trim()
+        val vodId = obj.str("vodId").orEmpty().trim()
+        if (title.isBlank() && (sourceKey.isBlank() || vodId.isBlank())) return badRequest("缺少剧名或影片标识")
         val norm = VodAggregator.normalizeTitle(title)
+        val exactKey = if (sourceKey.isNotBlank() && vodId.isNotBlank()) "${sourceKey}::${vodId}" else null
         val cur = store.vodFavoritesFlow.first()
         var pinnedAfter = false
         val next = cur.map { item ->
-            if (VodAggregator.normalizeTitle(item.title) == norm) {
+            val matched = if (exactKey != null) item.identityKey() == exactKey else VodAggregator.normalizeTitle(item.title) == norm
+            if (matched) {
                 pinnedAfter = !item.pinned
                 item.copy(pinned = pinnedAfter)
             } else item
@@ -901,10 +911,13 @@ class LanConfigController(
     private suspend fun handleRemoveVodFavorite(body: String): LanHttpResponse {
         val obj = parseObject(body) ?: return badRequest("无效 JSON 请求")
         val title = obj.str("title").orEmpty().trim()
-        if (title.isBlank()) return badRequest("缺少剧名")
+        val sourceKey = obj.str("sourceKey").orEmpty().trim()
+        val vodId = obj.str("vodId").orEmpty().trim()
+        if (title.isBlank() && (sourceKey.isBlank() || vodId.isBlank())) return badRequest("缺少剧名或影片标识")
         val norm = VodAggregator.normalizeTitle(title)
-        val remaining = store.vodFavoritesFlow.first().filterNot {
-            VodAggregator.normalizeTitle(it.title) == norm
+        val exactKey = if (sourceKey.isNotBlank() && vodId.isNotBlank()) "${sourceKey}::${vodId}" else null
+        val remaining = store.vodFavoritesFlow.first().filterNot { item ->
+            if (exactKey != null) item.identityKey() == exactKey else VodAggregator.normalizeTitle(item.title) == norm
         }
         store.saveVodFavorites(remaining)
         recordActivity("已移除追剧收藏：$title", toast = false)
@@ -920,10 +933,13 @@ class LanConfigController(
     private suspend fun handlePlayVodFavorite(body: String): LanHttpResponse {
         val obj = parseObject(body) ?: return badRequest("无效 JSON 请求")
         val title = obj.str("title").orEmpty().trim()
-        if (title.isBlank()) return badRequest("缺少剧名")
+        val sourceKey = obj.str("sourceKey").orEmpty().trim()
+        val vodId = obj.str("vodId").orEmpty().trim()
+        if (title.isBlank() && (sourceKey.isBlank() || vodId.isBlank())) return badRequest("缺少剧名或影片标识")
         val norm = VodAggregator.normalizeTitle(title)
-        val target = store.vodFavoritesFlow.first().find {
-            VodAggregator.normalizeTitle(it.title) == norm
+        val exactKey = if (sourceKey.isNotBlank() && vodId.isNotBlank()) "${sourceKey}::${vodId}" else null
+        val target = store.vodFavoritesFlow.first().find { item ->
+            if (exactKey != null) item.identityKey() == exactKey else VodAggregator.normalizeTitle(item.title) == norm
         } ?: return badRequest("未找到该追剧收藏")
         hooks.onPushFavoritePlay(target)
         recordActivity("推送播放追剧：${target.title}")

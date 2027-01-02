@@ -253,8 +253,12 @@ private fun MainRootScaffold(
         val curVarKey = state.selectedVodItem?.let { "${it.sourceKey}_${it.vodId}" }
         val curFilmTitle = state.currentVodDetail?.videoInfo?.title?.takeIf { it.isNotBlank() }
             ?: state.selectedVodItem?.name.orEmpty()
-        val curSkipIntroSec = remember(vodSkipIntros, curFilmTitle) { vm.skipIntroSecForTitle(curFilmTitle) }
-        val curSkipOutroSec = remember(vodSkipOutros, curFilmTitle) { vm.skipOutroSecForTitle(curFilmTitle) }
+        val curSkipIntroSec = remember(vodSkipIntros, state.selectedVodItem, state.vodSourceVariants, curFilmTitle) {
+            vm.skipIntroSecForCurrentVod(curFilmTitle)
+        }
+        val curSkipOutroSec = remember(vodSkipOutros, state.selectedVodItem, state.vodSourceVariants, curFilmTitle) {
+            vm.skipOutroSecForCurrentVod(curFilmTitle)
+        }
         BackHandler {
             if (showFullscreenSkipDialog) showFullscreenSkipDialog = false
             else vm.setPlayerFullscreen(false)

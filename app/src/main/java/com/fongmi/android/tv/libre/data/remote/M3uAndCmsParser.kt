@@ -3,17 +3,21 @@ package com.fongmi.android.tv.libre.data.remote
 import android.util.Base64
 import com.fongmi.android.tv.libre.data.model.EpisodeItem
 import com.fongmi.android.tv.libre.data.model.ImportedConfigBundle
+import com.fongmi.android.tv.libre.data.model.LastLivePlayback
 import com.fongmi.android.tv.libre.data.model.LiveChannel
 import com.fongmi.android.tv.libre.data.model.LivePlaylistResponse
 import com.fongmi.android.tv.libre.data.model.LiveSourceConfig
+import com.fongmi.android.tv.libre.data.model.LocalLiveBackupItem
 import com.fongmi.android.tv.libre.data.model.PlayRouteGroup
 import com.fongmi.android.tv.libre.data.model.PlayRouteTarget
 import com.fongmi.android.tv.libre.data.model.SavedSubscription
 import com.fongmi.android.tv.libre.data.model.SearchResultItem
+import com.fongmi.android.tv.libre.data.model.ServerConnectionConfig
 import com.fongmi.android.tv.libre.data.model.SourceConfig
 import com.fongmi.android.tv.libre.data.model.VideoDetail
 import com.fongmi.android.tv.libre.data.model.VideoInfo
 import com.fongmi.android.tv.libre.data.model.VodFavoriteItem
+import com.fongmi.android.tv.libre.data.model.VodOrderPreference
 import com.fongmi.android.tv.libre.data.model.WatchHistoryItem
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
@@ -500,7 +504,14 @@ object M3uAndCmsParser {
                         (stateObj["customAPIs"] as? JsonArray)?.forEachIndexed { idx, el ->
                             val o = el as? JsonObject ?: return@forEachIndexed
                             val url = o.str("url") ?: o.str("api") ?: return@forEachIndexed
-                            if (!url.startsWith("http", true)) return@forEachIndexed
+                            val isTvBoxScheme = url.startsWith("tvbox://", true) ||
+                                url.startsWith("tvbox-py://", true) ||
+                                url.startsWith("tvbox-js://", true)
+                            if (!url.startsWith("http", true) && !isTvBoxScheme) return@forEachIndexed
+                            val srcType = (o["type"] as? JsonPrimitive)?.intOrNull
+                                ?: if (isTvBoxScheme) 3 else 1
+                            val rawOrigin = o.str("origin")?.takeIf { it.isNotBlank() }
+                                ?: if (srcType == 3) "tvbox" else "custom"
                             vodList.add(
                                 SourceConfig(
                                     key = o.str("key") ?: "ltv_vod_${System.currentTimeMillis()}_$idx",
@@ -509,7 +520,12 @@ object M3uAndCmsParser {
                                     detail = o.str("detail"),
                                     isAdult = o["isAdult"]?.jsonPrimitive?.booleanOrNull
                                         ?: (o["isAdult"]?.jsonPrimitive?.contentOrNull == "true"),
-                                    origin = "custom",
+                                    origin = rawOrigin,
+                                    type = srcType,
+                                    spider = o.str("spider"),
+                                    spiderApi = o.str("spiderApi"),
+                                    ext = o.str("ext"),
+                                    groupName = o.str("groupName"),
                                     userEdited = (o["userEdited"] as? JsonPrimitive)?.booleanOrNull == true,
                                 )
                             )
@@ -552,8 +568,13 @@ object M3uAndCmsParser {
                         val vId = o.str("vodId") ?: o.str("vod_id") ?: return@forEach
                         val title = o.str("title") ?: return@forEach
                         val epIdx = (o["episodeIndex"] as? JsonPrimitive)?.intOrNull ?: 0
-                        val posSec = (o["playbackPosition"] as? JsonPrimitive)?.longOrNull ?: 0L
-                        val ts = (o["timestamp"] as? JsonPrimitive)?.longOrNull ?: System.currentTimeMillis()
+                        val posMs = (o["positionMs"] as? JsonPrimitive)?.longOrNull
+                            ?: ((o["playbackPosition"] as? JsonPrimitive)?.longOrNull?.times(1000L))
+                            ?: 0L
+                        val durMs = (o["durationMs"] as? JsonPrimitive)?.longOrNull ?: 0L
+                        val ts = (o["timestamp"] as? JsonPrimitive)?.longOrNull
+                            ?: (o["updatedAt"] as? JsonPrimitive)?.longOrNull
+                            ?: System.currentTimeMillis()
                         historyList.add(
                             WatchHistoryItem(
                                 sourceKey = sKey,
@@ -561,10 +582,15 @@ object M3uAndCmsParser {
                                 sourceUrl = o.str("sourceUrl"),
                                 vodId = vId,
                                 title = title,
-                                cover = o.str("pic"),
+                                cover = o.str("pic") ?: o.str("cover"),
+                                year = o.str("year"),
+                                typeName = o.str("typeName"),
+                                episodeCount = (o["episodeCount"] as? JsonPrimitive)?.intOrNull ?: 0,
                                 episodeIndex = epIdx,
-                                episodeName = "第${epIdx + 1}集",
-                                positionMs = (posSec * 1000L).coerceAtLeast(0L),
+                                episodeName = o.str("episodeName")?.takeIf { it.isNotBlank() } ?: "第${epIdx + 1}集",
+                                routeFlag = o.str("routeFlag"),
+                                positionMs = posMs.coerceAtLeast(0L),
+                                durationMs = durMs.coerceAtLeast(0L),
                                 updatedAt = ts,
                             )
                         )
@@ -589,11 +615,15 @@ object M3uAndCmsParser {
                                 vodId = vId,
                                 title = title,
                                 cover = o.str("cover") ?: o.str("pic"),
+                                year = o.str("year"),
                                 remarks = o.str("remarks"),
                                 addedAt = (o["addedAt"] as? JsonPrimitive)?.longOrNull ?: System.currentTimeMillis(),
                                 knownEpisodeCount = (o["knownEpisodeCount"] as? JsonPrimitive)?.intOrNull ?: 0,
+                                latestEpisodeNumber = (o["latestEpisodeNumber"] as? JsonPrimitive)?.intOrNull ?: 0,
                                 latestEpisodeName = o.str("latestEpisodeName"),
                                 lastWatchedEpisodeIndex = (o["lastWatchedEpisodeIndex"] as? JsonPrimitive)?.intOrNull ?: -1,
+                                lastWatchedEpisodeNumber = (o["lastWatchedEpisodeNumber"] as? JsonPrimitive)?.intOrNull ?: 0,
+                                lastWatchedEpisodeName = o.str("lastWatchedEpisodeName"),
                                 hasUpdate = (o["hasUpdate"] as? JsonPrimitive)?.booleanOrNull ?: false,
                                 newEpisodeCount = (o["newEpisodeCount"] as? JsonPrimitive)?.intOrNull ?: 0,
                                 pinned = (o["pinned"] as? JsonPrimitive)?.booleanOrNull ?: false,
@@ -645,17 +675,108 @@ object M3uAndCmsParser {
                     }
                 }
 
+                // 还原 LibreTV-Android 完整应用状态（排序、禁用表、本地 M3U、全部偏好、影片级跳过/顺序、搜索历史、上次直播）
+                var disabledVodKeys: Set<String>? = null
+                var vodSourceOrder: List<String>? = null
+                val localLiveFiles = mutableListOf<LocalLiveBackupItem>()
+                var fullServerConfig: ServerConnectionConfig? = null
+                val vodSkipIntros = LinkedHashMap<String, Int>()
+                val vodSkipOutros = LinkedHashMap<String, Int>()
+                val vodOrderPrefs = LinkedHashMap<String, VodOrderPreference>()
+                val searchHistory = mutableListOf<String>()
+                var lastLivePlayback: LastLivePlayback? = null
+
+                val rawAndroidStateStr = dataObj.str("androidFullState")
+                if (!rawAndroidStateStr.isNullOrBlank()) {
+                    val androidObj = runCatching { lenientJson.parseToJsonElement(rawAndroidStateStr).jsonObject }.getOrNull()
+                    if (androidObj != null) {
+                        (androidObj["disabledVodKeys"] as? JsonArray)?.let { arr ->
+                            disabledVodKeys = arr.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }.toSet()
+                        }
+                        (androidObj["vodSourceOrder"] as? JsonArray)?.let { arr ->
+                            vodSourceOrder = arr.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                        }
+                        (androidObj["localLiveFiles"] as? JsonArray)?.forEach { el ->
+                            val o = el as? JsonObject ?: return@forEach
+                            val content = o.str("content").orEmpty()
+                            if (content.isNotBlank()) {
+                                localLiveFiles.add(
+                                    LocalLiveBackupItem(
+                                        name = o.str("name").orEmpty().ifBlank { "本地直播列表" },
+                                        epg = o.str("epg"),
+                                        userEdited = (o["userEdited"] as? JsonPrimitive)?.booleanOrNull == true,
+                                        content = content,
+                                    )
+                                )
+                            }
+                        }
+                        (androidObj["serverConfig"] as? JsonObject)?.let { scEl ->
+                            fullServerConfig = runCatching {
+                                lenientJson.decodeFromJsonElement(ServerConnectionConfig.serializer(), scEl)
+                            }.getOrNull()
+                        }
+                        (androidObj["vodSkipIntros"] as? JsonObject)?.forEach { (k, v) ->
+                            val sec = (v as? JsonPrimitive)?.intOrNull
+                            if (k.isNotBlank() && sec != null && sec >= 0) vodSkipIntros[k] = sec
+                        }
+                        (androidObj["vodSkipOutros"] as? JsonObject)?.forEach { (k, v) ->
+                            val sec = (v as? JsonPrimitive)?.intOrNull
+                            if (k.isNotBlank() && sec != null && sec >= 0) vodSkipOutros[k] = sec
+                        }
+                        (androidObj["vodOrderPrefs"] as? JsonObject)?.forEach { (k, v) ->
+                            val o = v as? JsonObject ?: return@forEach
+                            if (k.isNotBlank()) {
+                                vodOrderPrefs[k] = VodOrderPreference(
+                                    episodeDescending = (o["episodeDescending"] as? JsonPrimitive)?.booleanOrNull == true,
+                                    playOrderReverse = (o["playOrderReverse"] as? JsonPrimitive)?.booleanOrNull == true,
+                                )
+                            }
+                        }
+                        (androidObj["searchHistory"] as? JsonArray)?.forEach { el ->
+                            (el as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let { searchHistory.add(it) }
+                        }
+                        (androidObj["lastLivePlayback"] as? JsonObject)?.let { lp ->
+                            val srcUrl = lp.str("sourceUrl").orEmpty()
+                            val chUrl = lp.str("channelUrl").orEmpty()
+                            if (srcUrl.isNotBlank() || chUrl.isNotBlank()) {
+                                lastLivePlayback = LastLivePlayback(sourceUrl = srcUrl, channelUrl = chUrl)
+                            }
+                        }
+                        // 若导出时把完整 TVBox 爬虫列表放在 androidFullState.allVodSources（兜底补充，避免与 customAPIs 重复）
+                        val existingUrls = vodList.map { it.url.trim().trimEnd('/').lowercase() }.toMutableSet()
+                        (androidObj["vodSources"] as? JsonArray)?.forEachIndexed { idx, el ->
+                            val o = el as? JsonObject ?: return@forEachIndexed
+                            val src = runCatching {
+                                lenientJson.decodeFromJsonElement(SourceConfig.serializer(), o)
+                            }.getOrNull() ?: return@forEachIndexed
+                            val norm = src.url.trim().trimEnd('/').lowercase()
+                            if (norm.isNotEmpty() && existingUrls.add(norm)) {
+                                vodList.add(src.copy(key = src.key.ifBlank { "ltv_and_vod_${System.currentTimeMillis()}_$idx" }))
+                            }
+                        }
+                    }
+                }
+
                 return ImportedConfigBundle(
-                    name = "LibreTV 网页配置导入",
+                    name = "LibreTV 全量配置备份",
                     sources = vodList,
                     liveSources = liveList,
                     selectedVodKeys = selectedVodKeys,
+                    disabledVodKeys = disabledVodKeys,
+                    vodSourceOrder = vodSourceOrder,
+                    localLiveFiles = localLiveFiles,
                     liveFavorites = liveFavorites,
                     filterAdult = filterAdult,
                     recommendSource = recommendSource,
+                    fullServerConfig = fullServerConfig,
                     watchHistory = historyList,
                     vodFavorites = vodFavoritesList,
                     subscriptions = subscriptionsList,
+                    vodSkipIntros = vodSkipIntros,
+                    vodSkipOutros = vodSkipOutros,
+                    vodOrderPrefs = vodOrderPrefs,
+                    searchHistory = searchHistory,
+                    lastLivePlayback = lastLivePlayback,
                 )
             }
             // 1. LibreTV-SourceList 格式

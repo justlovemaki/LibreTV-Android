@@ -82,6 +82,7 @@ import com.fongmi.android.tv.libre.data.model.DoubanCategories
 import com.fongmi.android.tv.libre.data.model.VodFavoriteItem
 import com.fongmi.android.tv.libre.data.model.WatchHistoryItem
 import com.fongmi.android.tv.libre.domain.VodAggregator
+import com.fongmi.android.tv.libre.domain.VodPreferenceResolver
 import com.fongmi.android.tv.libre.ui.theme.GlassConfirmDialog
 import com.fongmi.android.tv.libre.ui.theme.GlassIconButton
 import com.fongmi.android.tv.libre.ui.theme.GlassModalDialog
@@ -335,10 +336,16 @@ internal fun VodFavoritesRow(
     val p = LocalGlassPalette.current
     val listState = rememberLazyListState()
     val displayFavorites = remember(favorites) {
-        favorites.distinctBy { VodAggregator.normalizeTitle(it.title) }
+        favorites.distinctBy { it.identityKey() }
     }
     val displayKeys = remember(displayFavorites) {
-        displayFavorites.map { VodAggregator.normalizeTitle(it.title) }
+        displayFavorites.map { it.identityKey() }
+    }
+    val duplicateTitles = remember(displayFavorites) {
+        displayFavorites.groupingBy { VodAggregator.normalizeTitle(it.title) }
+            .eachCount()
+            .filterValues { it > 1 }
+            .keys
     }
     val itemFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     var pendingFocusKey by remember { mutableStateOf<String?>(null) }
@@ -348,25 +355,10 @@ internal fun VodFavoritesRow(
         itemFocusRequesters.keys.retainAll(valid)
     }
 
-    val historyByExactKey = remember(history) {
-        buildMap<String, WatchHistoryItem> {
-            history.forEach { item ->
-                putIfAbsent("${item.sourceKey}::${item.vodId}", item)
-            }
-        }
-    }
-    val historyByTitle = remember(history) {
-        buildMap<String, WatchHistoryItem> {
-            history.forEach { item ->
-                putIfAbsent(VodAggregator.normalizeTitle(item.title), item)
-            }
-        }
-    }
-    fun matchHistory(fav: VodFavoriteItem): WatchHistoryItem? {
-        return historyByExactKey["${fav.sourceKey}::${fav.vodId}"]
-            ?: historyByTitle[VodAggregator.normalizeTitle(fav.title)]
-    }
-    val updateCount = remember(displayFavorites, historyByExactKey, historyByTitle) {
+    fun matchHistory(fav: VodFavoriteItem): WatchHistoryItem? =
+        VodPreferenceResolver.matchHistoryForFavorite(fav, history)
+
+    val updateCount = remember(displayFavorites, history) {
         displayFavorites.count { fav ->
             val hist = matchHistory(fav)
             VodFavoritesCoordinator.computeDisplayProgress(fav, hist).hasUnwatched
@@ -397,7 +389,7 @@ internal fun VodFavoritesRow(
     }
 
     actionTarget?.let { target ->
-        val targetKey = VodAggregator.normalizeTitle(target.title)
+        val targetKey = target.identityKey()
         val matchedHist = matchHistory(target)
         VodFavoriteActionDialog(
             fav = target,
@@ -409,12 +401,12 @@ internal fun VodFavoritesRow(
             onTogglePin = {
                 pendingFocusKey = targetKey
                 actionTarget = null
-                vm.togglePinVodFavorite(target.title)
+                vm.togglePinVodFavorite(target)
             },
             onCheckUpdate = {
                 pendingFocusKey = targetKey
                 actionTarget = null
-                vm.checkVodFavoritesUpdates(force = true, singleTitle = target.title)
+                vm.checkVodFavoritesUpdates(force = true, singleFavoriteKey = targetKey)
             },
             onSearchAllSources = {
                 actionTarget = null
@@ -432,7 +424,7 @@ internal fun VodFavoritesRow(
     }
 
     confirmRemoveTarget?.let { target ->
-        val targetKey = VodAggregator.normalizeTitle(target.title)
+        val targetKey = target.identityKey()
         GlassConfirmDialog(
             title = "取消追剧收藏",
             message = "确定要将《${target.title}》从追剧收藏中移除吗？本地观看历史仍会保留。",
@@ -451,7 +443,7 @@ internal fun VodFavoritesRow(
                 } else {
                     onRowEmptied()
                 }
-                vm.removeVodFavorite(target.title)
+                vm.removeVodFavorite(target)
             },
             onDismiss = {
                 pendingFocusKey = targetKey
@@ -535,16 +527,20 @@ internal fun VodFavoritesRow(
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
         ) {
-            itemsIndexed(displayFavorites, key = { _, fav -> "fav_${VodAggregator.normalizeTitle(fav.title)}" }) { idx, fav ->
-                val normKey = VodAggregator.normalizeTitle(fav.title)
-                val cardRequester = remember(normKey) {
-                    itemFocusRequesters.getOrPut(normKey) { FocusRequester() }
+            itemsIndexed(displayFavorites, key = { _, fav -> "fav_${fav.identityKey()}" }) { idx, fav ->
+                val itemKey = fav.identityKey()
+                val cardRequester = remember(itemKey) {
+                    itemFocusRequesters.getOrPut(itemKey) { FocusRequester() }
                 }
                 val matchedHist = matchHistory(fav)
+                val disambigTag = if (VodAggregator.normalizeTitle(fav.title) in duplicateTitles) {
+                    fav.year?.takeIf { it.isNotBlank() } ?: fav.sourceName.takeIf { it.isNotBlank() }
+                } else null
                 VodFavoriteCard(
                     fav = fav,
                     matchedHistory = matchedHist,
                     coverUrl = vm.resolveImageUrl(fav.cover ?: matchedHist?.cover),
+                    titleDisambiguator = disambigTag,
                     playFocusRequester = cardRequester,
                     extraFocusRequester = if (idx == 0) firstItemFocusRequester else null,
                     onPlay = { vm.openVodFromFavorite(fav) },
@@ -561,6 +557,7 @@ private fun VodFavoriteCard(
     fav: VodFavoriteItem,
     matchedHistory: WatchHistoryItem?,
     coverUrl: String,
+    titleDisambiguator: String? = null,
     playFocusRequester: FocusRequester,
     extraFocusRequester: FocusRequester? = null,
     onPlay: () -> Unit,
@@ -726,7 +723,7 @@ private fun VodFavoriteCard(
                     verticalArrangement = Arrangement.spacedBy(1.5.dp),
                 ) {
                     Text(
-                        text = fav.title,
+                        text = if (!titleDisambiguator.isNullOrBlank()) "${fav.title} · $titleDisambiguator" else fav.title,
                         color = p.textPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,

@@ -9,6 +9,7 @@ import com.fongmi.android.tv.libre.data.model.VodFavoriteItem
 import com.fongmi.android.tv.libre.data.model.WatchHistoryItem
 import com.fongmi.android.tv.libre.data.remote.LibreTvApiClient
 import com.fongmi.android.tv.libre.domain.VodAggregator
+import com.fongmi.android.tv.libre.domain.VodPreferenceResolver
 import com.fongmi.android.tv.libre.player.NativeDanmakuRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -252,6 +253,7 @@ internal class VodFavoritesCoordinator(
             sourceKey = fav.sourceKey,
             vodId = fav.vodId,
             title = fav.title,
+            year = fav.year,
             episodeCount = fav.knownEpisodeCount,
             allowCrossSourceTitleFallback = true,
         )
@@ -263,10 +265,10 @@ internal class VodFavoritesCoordinator(
         val prog = computeDisplayProgress(fav, matchedHistory)
         val caughtUpAlready = prog.latestNum > 0 && prog.watchedNum > 0 && prog.diffCount == 0
         if (caughtUpAlready && (fav.hasUpdate || fav.newEpisodeCount > 0)) {
-            val norm = VodAggregator.normalizeTitle(fav.title)
+            val targetIdKey = fav.identityKey()
             scope.launch {
                 val updated = vodFavorites.value.map { item ->
-                    if (VodAggregator.normalizeTitle(item.title) == norm) {
+                    if (item.identityKey() == targetIdKey) {
                         item.copy(hasUpdate = false, newEpisodeCount = 0)
                     } else item
                 }
@@ -371,12 +373,14 @@ internal class VodFavoritesCoordinator(
     }
 
     fun toggleCurrentVodFavorite() {
-        val item = uiState.value.selectedVodItem ?: return
-        val detail = uiState.value.currentVodDetail
+        val st = uiState.value
+        val item = st.selectedVodItem ?: return
+        val detail = st.currentVodDetail
+        val variants = st.vodSourceVariants
         val title = detail?.videoInfo?.title?.takeIf { it.isNotBlank() } ?: item.name
-        val norm = VodAggregator.normalizeTitle(title)
+        val year = detail?.videoInfo?.year?.takeIf { it.isNotBlank() } ?: item.year
         val activeEps = detail?.normalizedEpisodes().orEmpty()
-        val curEp = uiState.value.currentEpisodeIndex
+        val curEp = st.currentEpisodeIndex
         val curEpName = activeEps.getOrNull(curEp)?.name
         val remarks = detail?.videoInfo?.remarks ?: item.remarks
         val (bestEps, latestNum, latestName) = resolveBestRouteLatestInfo(detail, remarks, title)
@@ -385,9 +389,15 @@ internal class VodFavoritesCoordinator(
         val now = System.currentTimeMillis()
         scope.launch {
             val cur = vodFavorites.value
-            val exists = cur.any { VodAggregator.normalizeTitle(it.title) == norm }
+            val exists = cur.any {
+                VodPreferenceResolver.matchesSameWorkFavorite(it, item.sourceKey, item.vodId, variants)
+            }
             if (exists) {
-                store.saveVodFavorites(cur.filterNot { VodAggregator.normalizeTitle(it.title) == norm })
+                store.saveVodFavorites(
+                    cur.filterNot {
+                        VodPreferenceResolver.matchesSameWorkFavorite(it, item.sourceKey, item.vodId, variants)
+                    }
+                )
                 showToast("已取消追剧收藏")
             } else {
                 val added = VodFavoriteItem(
@@ -397,6 +407,7 @@ internal class VodFavoritesCoordinator(
                     vodId = item.vodId,
                     title = title,
                     cover = detail?.videoInfo?.cover ?: item.pic,
+                    year = year,
                     remarks = remarks,
                     addedAt = now,
                     knownEpisodeCount = bestEps.size,
@@ -417,26 +428,36 @@ internal class VodFavoritesCoordinator(
         }
     }
 
-    fun removeVodFavorite(title: String) {
-        val norm = VodAggregator.normalizeTitle(title)
+    fun removeVodFavorite(favoriteKey: String, displayTitle: String = "") {
         scope.launch {
-            store.saveVodFavorites(vodFavorites.value.filterNot { VodAggregator.normalizeTitle(it.title) == norm })
+            val cur = vodFavorites.value
+            val next = cur.filterNot { it.identityKey() == favoriteKey }
+            val finalList = if (next.size != cur.size || displayTitle.isBlank()) {
+                next
+            } else {
+                val norm = VodAggregator.normalizeTitle(displayTitle)
+                cur.filterNot { VodAggregator.normalizeTitle(it.title) == norm }
+            }
+            store.saveVodFavorites(finalList)
             showToast("已移除追剧收藏")
         }
     }
 
-    fun togglePinVodFavorite(title: String) {
-        val norm = VodAggregator.normalizeTitle(title)
+    fun togglePinVodFavorite(favoriteKey: String, displayTitle: String = "") {
         scope.launch {
             var pinnedNow = false
+            var matched = false
             val updated = vodFavorites.value.map { item ->
-                if (VodAggregator.normalizeTitle(item.title) == norm) {
+                if (item.identityKey() == favoriteKey) {
+                    matched = true
                     pinnedNow = !item.pinned
                     item.copy(pinned = pinnedNow)
                 } else item
             }
+            if (!matched) return@launch
             store.saveVodFavorites(updated)
-            showToast(if (pinnedNow) "已置顶《$title》" else "已取消置顶《$title》")
+            val label = displayTitle.ifBlank { favoriteKey }
+            showToast(if (pinnedNow) "已置顶《$label》" else "已取消置顶《$label》")
         }
     }
 
@@ -454,15 +475,18 @@ internal class VodFavoritesCoordinator(
         clearUpdateFlag: Boolean = false,
     ) {
         val title = detail.videoInfo.title?.takeIf { it.isNotBlank() } ?: item.name
-        val norm = VodAggregator.normalizeTitle(title)
-        if (norm.isBlank()) return
+        val variants = uiState.value.vodSourceVariants
         val cur = vodFavorites.value
-        val target = cur.find { VodAggregator.normalizeTitle(it.title) == norm } ?: return
+        val target = cur.find {
+            VodPreferenceResolver.matchesSameWorkFavorite(it, item.sourceKey, item.vodId, variants)
+        } ?: return
+        val targetKey = target.identityKey()
 
         val activeEps = detail.normalizedEpisodes()
         val now = System.currentTimeMillis()
         val resolvedUrl = item.sourceUrl ?: allVodSources.value.find { it.key == item.sourceKey }?.url ?: target.sourceUrl
         val newCover = detail.videoInfo.cover?.takeIf { it.isNotBlank() } ?: item.pic?.takeIf { it.isNotBlank() } ?: target.cover
+        val newYear = detail.videoInfo.year?.takeIf { it.isNotBlank() } ?: item.year?.takeIf { it.isNotBlank() } ?: target.year
         val newRemarks = detail.videoInfo.remarks?.takeIf { it.isNotBlank() } ?: item.remarks?.takeIf { it.isNotBlank() } ?: target.remarks
         val (bestEps, resolvedLatestNum, resolvedLatestName) = resolveBestRouteLatestInfo(detail, newRemarks, title)
         val newCount = if (bestEps.isNotEmpty()) bestEps.size else target.knownEpisodeCount
@@ -498,6 +522,7 @@ internal class VodFavoritesCoordinator(
             sourceUrl = resolvedUrl,
             vodId = item.vodId,
             cover = newCover,
+            year = newYear,
             remarks = newRemarks,
             knownEpisodeCount = newCount,
             latestEpisodeNumber = finalLatestNum,
@@ -514,16 +539,23 @@ internal class VodFavoritesCoordinator(
         scope.launch {
             val latest = vodFavorites.value
             store.saveVodFavorites(
-                latest.map { if (VodAggregator.normalizeTitle(it.title) == norm) updatedItem else it }
+                latest.map { if (it.identityKey() == targetKey) updatedItem else it }
             )
         }
     }
 
-    fun syncFavoriteWatchedIndex(title: String, episodeIndex: Int, episodeName: String? = null) {
-        if (episodeIndex < 0 || title.isBlank()) return
-        val norm = VodAggregator.normalizeTitle(title)
+    fun syncFavoriteWatchedIndex(
+        sourceKey: String,
+        vodId: String,
+        variantKeys: Set<String>,
+        episodeIndex: Int,
+        episodeName: String? = null,
+    ) {
+        if (episodeIndex < 0 || sourceKey.isBlank() || vodId.isBlank()) return
+        val exactKey = VodPreferenceResolver.vodKey(sourceKey, vodId)
         val cur = vodFavorites.value
-        val target = cur.find { VodAggregator.normalizeTitle(it.title) == norm } ?: return
+        val target = cur.find { it.identityKey() == exactKey || it.identityKey() in variantKeys } ?: return
+        val targetKey = target.identityKey()
         val watchedNum = resolveWatchedEpisodeNumber(episodeName, episodeIndex, target.title)
         val latestNum = target.latestEpisodeNumber.takeIf { it > 0 }
             ?: NativeDanmakuRepository.extractEpisodeNumberOrNull(target.latestEpisodeName, target.title)
@@ -549,7 +581,7 @@ internal class VodFavoritesCoordinator(
         scope.launch {
             val latest = vodFavorites.value
             store.saveVodFavorites(
-                latest.map { if (VodAggregator.normalizeTitle(it.title) == norm) updatedItem else it }
+                latest.map { if (it.identityKey() == targetKey) updatedItem else it }
             )
         }
     }
@@ -566,14 +598,14 @@ internal class VodFavoritesCoordinator(
         }
     }
 
-    fun checkVodFavoritesUpdates(force: Boolean = true, singleTitle: String? = null) {
+    fun checkVodFavoritesUpdates(force: Boolean = true, singleFavoriteKey: String? = null) {
         val currentFavs = vodFavorites.value
         if (currentFavs.isEmpty()) {
             if (force) showToast("暂无追剧收藏")
             return
         }
         if (uiState.value.vodFavoritesChecking) {
-            if (force && singleTitle == null) {
+            if (force && singleFavoriteKey == null) {
                 vodFavoritesCheckJob?.cancel()
                 uiState.update { it.copy(vodFavoritesChecking = false, vodFavoritesCheckProgress = "") }
                 showToast("已停止检查追更")
@@ -583,23 +615,25 @@ internal class VodFavoritesCoordinator(
 
         val now = System.currentTimeMillis()
         val cooldownMs = 30L * 60L * 1000L
-        val targetNorm = singleTitle?.let { VodAggregator.normalizeTitle(it) }
+        val targetFavTitle = singleFavoriteKey?.let { key ->
+            currentFavs.find { it.identityKey() == key }?.title
+        }
         val spiderMgr = apiClient.tvBoxSpiderManager
 
         val candidates = currentFavs.filter { fav ->
-            val matchTitle = targetNorm == null || VodAggregator.normalizeTitle(fav.title) == targetNorm
-            if (!matchTitle) return@filter false
+            val matchTarget = singleFavoriteKey == null || fav.identityKey() == singleFavoriteKey
+            if (!matchTarget) return@filter false
             // 尚未记录真实最新集号的旧收藏记录跳过冷却期，启动即补齐最新集数
             val needsLatestMigration = fav.latestEpisodeNumber <= 0
-            if (!force && targetNorm == null && !needsLatestMigration && (now - fav.lastCheckedAt) < cooldownMs) return@filter false
+            if (!force && singleFavoriteKey == null && !needsLatestMigration && (now - fav.lastCheckedAt) < cooldownMs) return@filter false
             val src = resolveSourceForFavorite(fav) ?: return@filter false
             // detailContent 查集数无需播放扫码，仅跳过已明确触发扫码阻塞的源（支持玩偶哥哥等网盘站正常追更！）
             !src.isSpider || spiderMgr?.isSourceAuthRequired(src.key) != true
         }
 
         if (candidates.isEmpty()) {
-            if (force || targetNorm != null) {
-                showToast(if (targetNorm != null) "当前片源暂不支持自动追更检查" else "暂无可检查的追剧源")
+            if (force || singleFavoriteKey != null) {
+                showToast(if (singleFavoriteKey != null) "当前片源暂不支持自动追更检查" else "暂无可检查的追剧源")
             }
             return
         }
@@ -612,7 +646,7 @@ internal class VodFavoritesCoordinator(
         uiState.update {
             it.copy(
                 vodFavoritesChecking = true,
-                vodFavoritesCheckProgress = if (targetNorm != null) "正在检查更新..." else "检查追更 0/$total",
+                vodFavoritesCheckProgress = if (singleFavoriteKey != null) "正在检查更新..." else "检查追更 0/$total",
             )
         }
 
@@ -634,14 +668,15 @@ internal class VodFavoritesCoordinator(
                                 val done = completed.incrementAndGet()
                                 uiState.update {
                                     it.copy(
-                                        vodFavoritesCheckProgress = if (targetNorm != null) "正在检查更新..." else "检查追更 $done/$total"
+                                        vodFavoritesCheckProgress = if (singleFavoriteKey != null) "正在检查更新..." else "检查追更 $done/$total"
                                     )
                                 }
                                 if (detail == null) return@withPermit null
 
-                                val norm = VodAggregator.normalizeTitle(fav.title)
+                                val favIdKey = fav.identityKey()
                                 val newRemarks = detail.videoInfo.remarks?.takeIf { it.isNotBlank() } ?: fav.remarks
                                 val newCover = detail.videoInfo.cover?.takeIf { it.isNotBlank() } ?: fav.cover
+                                val newYear = detail.videoInfo.year?.takeIf { it.isNotBlank() } ?: fav.year
                                 val (bestEps, latestNum, latestName) = resolveBestRouteLatestInfo(detail, newRemarks, fav.title)
                                 val newCount = bestEps.size
                                 val finalLatestNum = if (latestNum > 0) latestNum else fav.latestEpisodeNumber
@@ -650,6 +685,7 @@ internal class VodFavoritesCoordinator(
                                     sourceKey = fav.sourceKey,
                                     vodId = fav.vodId,
                                     title = fav.title,
+                                    year = newYear,
                                     episodeCount = newCount,
                                     allowCrossSourceTitleFallback = true,
                                 )
@@ -691,8 +727,9 @@ internal class VodFavoritesCoordinator(
                                     newEpCnt = fav.newEpisodeCount
                                 }
 
-                                norm to fav.copy(
+                                favIdKey to fav.copy(
                                     cover = newCover,
+                                    year = newYear,
                                     remarks = newRemarks,
                                     knownEpisodeCount = if (newCount > 0) newCount else fav.knownEpisodeCount,
                                     latestEpisodeNumber = finalLatestNum,
@@ -709,22 +746,22 @@ internal class VodFavoritesCoordinator(
                         }
                     }.awaitAll()
                 }
-                results.filterNotNull().forEach { (norm, patched) ->
-                    patchMap[norm] = patched
+                results.filterNotNull().forEach { (idKey, patched) ->
+                    patchMap[idKey] = patched
                 }
                 if (patchMap.isNotEmpty()) {
                     val latest = vodFavorites.value
                     val merged = latest.map { item ->
-                        patchMap[VodAggregator.normalizeTitle(item.title)] ?: item
+                        patchMap[item.identityKey()] ?: item
                     }
                     store.saveVodFavorites(merged)
                 }
                 val foundUpdates = updatedCount.get()
-                if (force || targetNorm != null) {
+                if (force || singleFavoriteKey != null) {
                     showToast(
                         when {
-                            targetNorm != null && foundUpdates > 0 -> "《$singleTitle》发现新集更新！"
-                            targetNorm != null -> "《$singleTitle》已是最新剧集"
+                            singleFavoriteKey != null && foundUpdates > 0 -> "《${targetFavTitle.orEmpty()}》发现新集更新！"
+                            singleFavoriteKey != null -> "《${targetFavTitle.orEmpty()}》已是最新剧集"
                             foundUpdates > 0 -> "追更检查完成：发现 $foundUpdates 部剧集更新！"
                             else -> "追更检查完成：全部追剧均已是最新"
                         }

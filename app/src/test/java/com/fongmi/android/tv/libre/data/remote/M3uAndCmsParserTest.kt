@@ -311,4 +311,179 @@ class M3uAndCmsParserTest {
         }.toSet()
         assertEquals(4, siteIds.size)
     }
+
+    @Test
+    fun fullBackupExportAndParse_roundTripsTvBoxSpidersAndAllLocalData() {
+        val cms = SourceConfig(
+            key = "cms_1",
+            name = "官采源",
+            url = "https://cms.example.com/api.php/provide/vod",
+            origin = "custom",
+            userEdited = true,
+        )
+        val jarSpider = SourceConfig(
+            key = "tvbox_wogg",
+            name = "玩偶哥哥",
+            url = "tvbox://csp_WoGGGuard/1234",
+            origin = "tvbox",
+            type = 3,
+            spider = "https://example.com/fty.jar;md5;abcdef",
+            spiderApi = "csp_WoGGGuard",
+            ext = "https://example.com/token.txt",
+            groupName = "饭太硬",
+        )
+        val pySpider = SourceConfig(
+            key = "tvbox_py",
+            name = "Py站",
+            url = "tvbox-py://py_demo/5678",
+            origin = "tvbox",
+            type = 3,
+            spiderApi = "https://example.com/demo.py",
+            isAdult = true,
+        )
+        val jsSpider = SourceConfig(
+            key = "tvbox_js",
+            name = "JS站",
+            url = "tvbox-js://drpy_demo/9999",
+            origin = "tvbox",
+            type = 3,
+            spiderApi = "https://example.com/drpy2.min.js",
+            ext = "https://example.com/rule.js",
+        )
+        val liveRemote = com.fongmi.android.tv.libre.data.model.LiveSourceConfig(
+            key = "live_1",
+            name = "我的直播",
+            url = "https://example.com/live.m3u",
+            epg = "https://example.com/epg.xml.gz",
+            userEdited = true,
+        )
+        val liveLocal = com.fongmi.android.tv.libre.data.model.LiveSourceConfig(
+            key = "local_1",
+            name = "本地电台",
+            url = "localfile://local_1.m3u",
+        )
+        val exported = com.fongmi.android.tv.libre.domain.ConfigSyncManager.buildSettingsJson(
+            serverConfig = com.fongmi.android.tv.libre.data.model.ServerConnectionConfig(
+                filterAdult = false,
+                darkTheme = false,
+                forceTvMode = true,
+                customEpgUrl = "https://epg.example.com/all.xml.gz",
+                fallbackProxyUrl = "https://proxy.example.com/?url=",
+                autoResumeLastLive = false,
+                enableMultiThreadBuffer = false,
+            ),
+            recommendSource = "douban",
+            allVodSources = listOf(cms, jarSpider, pySpider, jsSpider),
+            disabledVodKeys = setOf("cms_1"),
+            allLiveSources = listOf(liveRemote, liveLocal),
+            favoriteChannels = setOf("http://live.example.com/cctv1.m3u8"),
+            watchHistory = listOf(
+                com.fongmi.android.tv.libre.data.model.WatchHistoryItem(
+                    sourceKey = "tvbox_wogg",
+                    sourceName = "玩偶哥哥",
+                    vodId = "vod_1",
+                    title = "凡人修仙传",
+                    year = "2020",
+                    episodeCount = 219,
+                    episodeIndex = 216,
+                    episodeName = "[3.13GB] 177-4K慕兰之战 207 4K.mp4",
+                    routeFlag = "夸克4K",
+                    positionMs = 612_345L,
+                    durationMs = 1_240_000L,
+                    updatedAt = 9999L,
+                )
+            ),
+            vodFavorites = listOf(
+                com.fongmi.android.tv.libre.data.model.VodFavoriteItem(
+                    sourceKey = "tvbox_wogg",
+                    sourceName = "玩偶哥哥",
+                    vodId = "vod_1",
+                    title = "凡人修仙传",
+                    year = "2020",
+                    knownEpisodeCount = 219,
+                    latestEpisodeNumber = 209,
+                    latestEpisodeName = "209 4K.mp4",
+                    lastWatchedEpisodeIndex = 216,
+                    lastWatchedEpisodeNumber = 207,
+                    lastWatchedEpisodeName = "207 4K.mp4",
+                    hasUpdate = true,
+                    newEpisodeCount = 2,
+                    pinned = true,
+                )
+            ),
+            savedSubscriptions = listOf(
+                com.fongmi.android.tv.libre.data.model.SavedSubscription(
+                    id = "sub_fty",
+                    name = "饭太硬",
+                    url = "http://www.饭太硬.net/tv",
+                    vodUrls = listOf(jarSpider.url),
+                    vodCount = 1,
+                    syncLiveSources = false,
+                )
+            ),
+            vodSourceOrder = listOf("tvbox://csp_woggguard/1234", "https://cms.example.com/api.php/provide/vod"),
+            vodSkipIntros = mapOf("tvbox_wogg::vod_1" to 95),
+            vodSkipOutros = mapOf("tvbox_wogg::vod_1" to 110),
+            vodOrderPrefs = mapOf(
+                "tvbox_wogg::vod_1" to com.fongmi.android.tv.libre.data.model.VodOrderPreference(
+                    episodeDescending = true,
+                    playOrderReverse = true,
+                )
+            ),
+            searchHistory = listOf("凡人修仙传", "庆余年"),
+            lastLivePlayback = com.fongmi.android.tv.libre.data.model.LastLivePlayback(
+                sourceUrl = "https://example.com/live.m3u",
+                channelUrl = "http://live.example.com/cctv1.m3u8",
+            ),
+            localM3uReader = { uri -> if (uri == "localfile://local_1.m3u") "#EXTM3U\n#EXTINF:-1,CCTV1\nhttp://a/1.m3u8" else null },
+        )
+
+        val bundle = M3uAndCmsParser.parseSubscriptionJson(exported)
+        assertEquals(4, bundle.sources.size)
+        val restoredJar = bundle.sources.find { it.key == "tvbox_wogg" }!!
+        assertTrue(restoredJar.isSpider)
+        assertEquals("https://example.com/fty.jar;md5;abcdef", restoredJar.spider)
+        assertEquals("csp_WoGGGuard", restoredJar.spiderApi)
+        assertEquals("https://example.com/token.txt", restoredJar.ext)
+        assertEquals("饭太硬", restoredJar.groupName)
+
+        val restoredPy = bundle.sources.find { it.key == "tvbox_py" }!!
+        assertTrue(restoredPy.isPySpider)
+        assertTrue(restoredPy.isAdult)
+
+        val restoredJs = bundle.sources.find { it.key == "tvbox_js" }!!
+        assertTrue(restoredJs.isJsSpider)
+        assertEquals("https://example.com/rule.js", restoredJs.ext)
+
+        assertEquals(setOf("cms_1"), bundle.disabledVodKeys)
+        assertEquals(2, bundle.vodSourceOrder?.size)
+        assertEquals(1, bundle.liveSources.size)
+        assertEquals(1, bundle.localLiveFiles.size)
+        assertTrue(bundle.localLiveFiles[0].content.contains("CCTV1"))
+        assertEquals(1, bundle.subscriptions.size)
+        assertFalse(bundle.subscriptions[0].syncLiveSources)
+
+        val hist = bundle.watchHistory[0]
+        assertEquals("2020", hist.year)
+        assertEquals("夸克4K", hist.routeFlag)
+        assertEquals(612_345L, hist.positionMs)
+        assertEquals(1_240_000L, hist.durationMs)
+        assertTrue(hist.episodeName.contains("207"))
+
+        val fav = bundle.vodFavorites[0]
+        assertEquals("2020", fav.year)
+        assertEquals(209, fav.latestEpisodeNumber)
+        assertEquals(207, fav.lastWatchedEpisodeNumber)
+        assertTrue(fav.pinned)
+
+        assertEquals(95, bundle.vodSkipIntros["tvbox_wogg::vod_1"])
+        assertEquals(110, bundle.vodSkipOutros["tvbox_wogg::vod_1"])
+        assertTrue(bundle.vodOrderPrefs["tvbox_wogg::vod_1"]?.episodeDescending == true)
+        assertTrue(bundle.vodOrderPrefs["tvbox_wogg::vod_1"]?.playOrderReverse == true)
+        assertEquals(listOf("凡人修仙传", "庆余年"), bundle.searchHistory)
+        assertEquals("http://live.example.com/cctv1.m3u8", bundle.lastLivePlayback?.channelUrl)
+        assertEquals(true, bundle.fullServerConfig?.forceTvMode)
+        assertEquals(false, bundle.fullServerConfig?.darkTheme)
+        assertEquals("https://proxy.example.com/?url=", bundle.fullServerConfig?.fallbackProxyUrl)
+    }
 }

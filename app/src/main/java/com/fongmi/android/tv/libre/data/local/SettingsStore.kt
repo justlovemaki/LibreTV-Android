@@ -12,6 +12,7 @@ import com.fongmi.android.tv.libre.data.model.SavedSubscription
 import com.fongmi.android.tv.libre.data.model.ServerConnectionConfig
 import com.fongmi.android.tv.libre.data.model.SourceConfig
 import com.fongmi.android.tv.libre.data.model.VodFavoriteItem
+import com.fongmi.android.tv.libre.data.model.VodOrderPreference
 import com.fongmi.android.tv.libre.data.model.WatchHistoryItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -41,6 +42,7 @@ class SettingsStore(private val context: Context) {
         private val KEY_VOD_FAVORITES = stringPreferencesKey("vod_favorites")
         private val KEY_VOD_SKIP_INTROS = stringPreferencesKey("vod_skip_intros")
         private val KEY_VOD_SKIP_OUTROS = stringPreferencesKey("vod_skip_outros")
+        private val KEY_VOD_ORDER_PREFS = stringPreferencesKey("vod_order_prefs")
         private val KEY_LAST_LIVE_PLAYBACK = stringPreferencesKey("last_live_playback")
         private val KEY_WATCH_HISTORY = stringPreferencesKey("watch_history")
         private val KEY_SEARCH_HISTORY = stringPreferencesKey("search_history")
@@ -116,10 +118,17 @@ class SettingsStore(private val context: Context) {
         } ?: emptyMap()
     }
 
-    /** 按标准化片名独立存储的「跳过片尾剩余秒数」映射 */
+    /** 按精确影片 `(sourceKey::vodId)` 独立存储的「跳过片尾剩余秒数」映射（向后兼容旧标准化片名键） */
     val vodSkipOutrosFlow: Flow<Map<String, Int>> = context.dataStore.data.map { prefs ->
         prefs[KEY_VOD_SKIP_OUTROS]?.let { raw ->
             runCatching { json.decodeFromString<Map<String, Int>>(raw) }.getOrNull()
+        } ?: emptyMap()
+    }
+
+    /** 按精确影片 `(sourceKey::vodId)` 独立存储的「选集正倒序 + 连播方向」偏好映射 */
+    val vodOrderPrefsFlow: Flow<Map<String, VodOrderPreference>> = context.dataStore.data.map { prefs ->
+        prefs[KEY_VOD_ORDER_PREFS]?.let { raw ->
+            runCatching { json.decodeFromString<Map<String, VodOrderPreference>>(raw) }.getOrNull()
         } ?: emptyMap()
     }
 
@@ -225,6 +234,14 @@ class SettingsStore(private val context: Context) {
             map.entries.toList().takeLast(200).associate { it.key to it.value }
         } else map
         context.dataStore.edit { it[KEY_VOD_SKIP_OUTROS] = json.encodeToString(trimmed) }
+    }
+
+    suspend fun saveVodOrderPrefs(map: Map<String, VodOrderPreference>) {
+        val cleaned = map.entries
+            .filter { (k, v) -> k.isNotBlank() && (v.episodeDescending || v.playOrderReverse) }
+            .takeLast(200)
+            .associate { it.key to it.value }
+        context.dataStore.edit { it[KEY_VOD_ORDER_PREFS] = json.encodeToString(cleaned) }
     }
 
     suspend fun saveLastLivePlayback(last: LastLivePlayback) {

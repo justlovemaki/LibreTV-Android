@@ -2,12 +2,14 @@ package com.fongmi.android.tv.libre.domain
 
 import com.fongmi.android.tv.libre.data.local.SettingsStore
 import com.fongmi.android.tv.libre.data.model.ImportedConfigBundle
+import com.fongmi.android.tv.libre.data.model.LastLivePlayback
 import com.fongmi.android.tv.libre.data.model.LivePlaylistResponse
 import com.fongmi.android.tv.libre.data.model.LiveSourceConfig
 import com.fongmi.android.tv.libre.data.model.SavedSubscription
 import com.fongmi.android.tv.libre.data.model.ServerConnectionConfig
 import com.fongmi.android.tv.libre.data.model.SourceConfig
 import com.fongmi.android.tv.libre.data.model.VodFavoriteItem
+import com.fongmi.android.tv.libre.data.model.VodOrderPreference
 import com.fongmi.android.tv.libre.data.model.WatchHistoryItem
 import com.fongmi.android.tv.libre.data.remote.M3uAndCmsParser
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +20,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
 
 /**
  * 配置导入/导出统一管理器（Facade + Single Source of Truth）：
@@ -39,20 +42,22 @@ class ConfigSyncManager(
         val addedFavs: Int,
         val addedVodFavs: Int = 0,
         val addedHistory: Int,
+        val addedSubs: Int = 0,
         val restoredPrefs: Boolean,
         val skippedSpiders: Int = 0,
     ) {
         fun toUserMessage(): String = buildString {
-            if (addedVod == 0 && addedLive == 0 && addedFavs == 0 && addedVodFavs == 0 && addedHistory == 0 && !restoredPrefs && skippedSpiders > 0) {
-                append("未导入可用源：该 TVBox 配置含 $skippedSpiders 个 JAR 爬虫源（type=3），暂不支持执行 spider.jar")
+            if (addedVod == 0 && addedLive == 0 && addedFavs == 0 && addedVodFavs == 0 && addedHistory == 0 && addedSubs == 0 && !restoredPrefs && skippedSpiders > 0) {
+                append("未导入可用源：该 TVBox 配置含 $skippedSpiders 个不兼容爬虫源")
                 return@buildString
             }
             append("导入成功：新增 $addedVod 个点播源，$addedLive 个直播源")
+            if (addedSubs > 0) append("，$addedSubs 条订阅")
             if (addedVodFavs > 0) append("，$addedVodFavs 部追剧收藏")
             if (addedFavs > 0) append("，$addedFavs 个频道收藏")
             if (addedHistory > 0) append("，$addedHistory 条历史")
-            if (restoredPrefs) append("，已同步偏好设置")
-            if (skippedSpiders > 0) append("（已跳过 $skippedSpiders 个 TVBox JAR 爬虫源）")
+            if (restoredPrefs) append("，已还原全部设置与影片记忆")
+            if (skippedSpiders > 0) append("（已跳过 $skippedSpiders 个不兼容爬虫源）")
         }
     }
 
@@ -102,6 +107,235 @@ class ConfigSyncManager(
     }
 
     companion object {
+        private val backupPrettyJson = Json {
+            prettyPrint = true
+            encodeDefaults = true
+        }
+
+        fun buildSettingsJson(
+            serverConfig: ServerConnectionConfig,
+            recommendSource: String,
+            allVodSources: List<SourceConfig>,
+            disabledVodKeys: Set<String>,
+            allLiveSources: List<LiveSourceConfig>,
+            favoriteChannels: Set<String>,
+            watchHistory: List<WatchHistoryItem>,
+            vodFavorites: List<VodFavoriteItem> = emptyList(),
+            savedSubscriptions: List<SavedSubscription> = emptyList(),
+            vodSourceOrder: List<String> = emptyList(),
+            vodSkipIntros: Map<String, Int> = emptyMap(),
+            vodSkipOutros: Map<String, Int> = emptyMap(),
+            vodOrderPrefs: Map<String, VodOrderPreference> = emptyMap(),
+            searchHistory: List<String> = emptyList(),
+            lastLivePlayback: LastLivePlayback? = null,
+            localM3uReader: (String) -> String? = { null },
+        ): String {
+            val exportableLive = allLiveSources.filter {
+                it.origin != "default" && !it.url.startsWith(SettingsStore.LOCAL_M3U_SCHEME)
+            }
+            val localLiveSources = allLiveSources.filter {
+                it.url.startsWith(SettingsStore.LOCAL_M3U_SCHEME)
+            }
+
+            val customApisArr = buildJsonArray {
+                allVodSources.forEach { s ->
+                    add(buildJsonObject {
+                        put("key", JsonPrimitive(s.key))
+                        put("name", JsonPrimitive(s.name))
+                        put("url", JsonPrimitive(s.url))
+                        if (!s.detail.isNullOrBlank()) put("detail", JsonPrimitive(s.detail))
+                        if (s.isAdult) put("isAdult", JsonPrimitive(true))
+                        put("origin", JsonPrimitive(s.origin))
+                        if (s.type != 1) put("type", JsonPrimitive(s.type))
+                        if (!s.spider.isNullOrBlank()) put("spider", JsonPrimitive(s.spider))
+                        if (!s.spiderApi.isNullOrBlank()) put("spiderApi", JsonPrimitive(s.spiderApi))
+                        if (!s.ext.isNullOrBlank()) put("ext", JsonPrimitive(s.ext))
+                        if (!s.groupName.isNullOrBlank()) put("groupName", JsonPrimitive(s.groupName))
+                        if (s.userEdited) put("userEdited", JsonPrimitive(true))
+                    })
+                }
+            }
+            val selectedKeysArr = buildJsonArray {
+                allVodSources.filterNot { disabledVodKeys.contains(it.key) }.forEach { s ->
+                    add(JsonPrimitive(s.key))
+                }
+            }
+            val liveSubsArr = buildJsonArray {
+                exportableLive.forEach { s ->
+                    add(buildJsonObject {
+                        put("url", JsonPrimitive(s.url))
+                        put("name", JsonPrimitive(s.name))
+                        if (!s.epg.isNullOrBlank()) put("epg", JsonPrimitive(s.epg))
+                        if (s.userEdited) put("userEdited", JsonPrimitive(true))
+                        put("fromSubscriptions", buildJsonArray {})
+                    })
+                }
+            }
+            val liveSelectedArr = buildJsonArray {
+                exportableLive.forEach { s -> add(JsonPrimitive(s.url)) }
+            }
+            val liveFavsArr = buildJsonArray {
+                favoriteChannels.forEach { u -> add(JsonPrimitive(u)) }
+            }
+
+            val zustandSnapshot = buildJsonObject {
+                put("state", buildJsonObject {
+                    put("customAPIs", customApisArr)
+                    put("selectedKeys", selectedKeysArr)
+                    put("liveSubscriptions", liveSubsArr)
+                    put("liveSelectedUrls", liveSelectedArr)
+                    put("liveFavorites", liveFavsArr)
+                    put("yellowFilter", JsonPrimitive(serverConfig.filterAdult))
+                    put("recommendSource", JsonPrimitive(recommendSource))
+                })
+                put("version", JsonPrimitive(9))
+            }
+
+            val historyArr = buildJsonArray {
+                watchHistory.forEach { h ->
+                    add(buildJsonObject {
+                        put("id", JsonPrimitive("${h.sourceKey}_${h.vodId}"))
+                        put("sourceKey", JsonPrimitive(h.sourceKey))
+                        put("sourceCode", JsonPrimitive(h.sourceKey))
+                        put("sourceName", JsonPrimitive(h.sourceName))
+                        if (!h.sourceUrl.isNullOrBlank()) put("sourceUrl", JsonPrimitive(h.sourceUrl))
+                        put("vodId", JsonPrimitive(h.vodId))
+                        put("vod_id", JsonPrimitive(h.vodId))
+                        put("title", JsonPrimitive(h.title))
+                        if (!h.cover.isNullOrBlank()) put("pic", JsonPrimitive(h.cover))
+                        if (!h.year.isNullOrBlank()) put("year", JsonPrimitive(h.year))
+                        if (!h.typeName.isNullOrBlank()) put("typeName", JsonPrimitive(h.typeName))
+                        if (h.episodeCount > 0) put("episodeCount", JsonPrimitive(h.episodeCount))
+                        put("episodeIndex", JsonPrimitive(h.episodeIndex))
+                        if (h.episodeName.isNotBlank()) put("episodeName", JsonPrimitive(h.episodeName))
+                        if (!h.routeFlag.isNullOrBlank()) put("routeFlag", JsonPrimitive(h.routeFlag))
+                        put("playbackPosition", JsonPrimitive(h.positionMs / 1000))
+                        put("positionMs", JsonPrimitive(h.positionMs))
+                        if (h.durationMs > 0L) put("durationMs", JsonPrimitive(h.durationMs))
+                        put("timestamp", JsonPrimitive(h.updatedAt))
+                    })
+                }
+            }
+
+            val vodFavoritesArr = buildJsonArray {
+                vodFavorites.forEach { f ->
+                    add(buildJsonObject {
+                        put("sourceKey", JsonPrimitive(f.sourceKey))
+                        put("sourceName", JsonPrimitive(f.sourceName))
+                        if (!f.sourceUrl.isNullOrBlank()) put("sourceUrl", JsonPrimitive(f.sourceUrl))
+                        put("vodId", JsonPrimitive(f.vodId))
+                        put("title", JsonPrimitive(f.title))
+                        if (!f.cover.isNullOrBlank()) put("cover", JsonPrimitive(f.cover))
+                        if (!f.year.isNullOrBlank()) put("year", JsonPrimitive(f.year))
+                        if (!f.remarks.isNullOrBlank()) put("remarks", JsonPrimitive(f.remarks))
+                        put("addedAt", JsonPrimitive(f.addedAt))
+                        put("knownEpisodeCount", JsonPrimitive(f.knownEpisodeCount))
+                        if (f.latestEpisodeNumber > 0) put("latestEpisodeNumber", JsonPrimitive(f.latestEpisodeNumber))
+                        if (!f.latestEpisodeName.isNullOrBlank()) put("latestEpisodeName", JsonPrimitive(f.latestEpisodeName))
+                        put("lastWatchedEpisodeIndex", JsonPrimitive(f.lastWatchedEpisodeIndex))
+                        if (f.lastWatchedEpisodeNumber > 0) put("lastWatchedEpisodeNumber", JsonPrimitive(f.lastWatchedEpisodeNumber))
+                        if (!f.lastWatchedEpisodeName.isNullOrBlank()) put("lastWatchedEpisodeName", JsonPrimitive(f.lastWatchedEpisodeName))
+                        put("hasUpdate", JsonPrimitive(f.hasUpdate))
+                        put("newEpisodeCount", JsonPrimitive(f.newEpisodeCount))
+                        put("pinned", JsonPrimitive(f.pinned))
+                        put("lastCheckedAt", JsonPrimitive(f.lastCheckedAt))
+                        put("updatedAt", JsonPrimitive(f.updatedAt))
+                    })
+                }
+            }
+
+            val subscriptionsArr = buildJsonArray {
+                savedSubscriptions.forEach { sub ->
+                    add(buildJsonObject {
+                        put("id", JsonPrimitive(sub.id))
+                        put("name", JsonPrimitive(sub.name))
+                        put("url", JsonPrimitive(sub.url))
+                        put("vodUrls", buildJsonArray { sub.vodUrls.forEach { add(JsonPrimitive(it)) } })
+                        put("liveUrls", buildJsonArray { sub.liveUrls.forEach { add(JsonPrimitive(it)) } })
+                        put("vodCount", JsonPrimitive(sub.vodCount))
+                        put("liveCount", JsonPrimitive(sub.liveCount))
+                        put("syncLiveSources", JsonPrimitive(sub.syncLiveSources))
+                        if (sub.ignoredVodUrls.isNotEmpty()) {
+                            put("ignoredVodUrls", buildJsonArray { sub.ignoredVodUrls.forEach { add(JsonPrimitive(it)) } })
+                        }
+                        if (sub.ignoredLiveUrls.isNotEmpty()) {
+                            put("ignoredLiveUrls", buildJsonArray { sub.ignoredLiveUrls.forEach { add(JsonPrimitive(it)) } })
+                        }
+                        put("createdAt", JsonPrimitive(sub.createdAt))
+                        put("lastSyncedAt", JsonPrimitive(sub.lastSyncedAt))
+                    })
+                }
+            }
+
+            val localLiveFilesArr = buildJsonArray {
+                localLiveSources.forEach { src ->
+                    val rawM3u = localM3uReader(src.url)
+                    if (!rawM3u.isNullOrBlank()) {
+                        add(buildJsonObject {
+                            put("name", JsonPrimitive(src.name))
+                            if (!src.epg.isNullOrBlank()) put("epg", JsonPrimitive(src.epg))
+                            if (src.userEdited) put("userEdited", JsonPrimitive(true))
+                            put("content", JsonPrimitive(rawM3u))
+                        })
+                    }
+                }
+            }
+
+            val androidFullState = buildJsonObject {
+                put("disabledVodKeys", buildJsonArray { disabledVodKeys.forEach { add(JsonPrimitive(it)) } })
+                if (vodSourceOrder.isNotEmpty()) {
+                    put("vodSourceOrder", buildJsonArray { vodSourceOrder.forEach { add(JsonPrimitive(it)) } })
+                }
+                if (localLiveFilesArr.isNotEmpty()) {
+                    put("localLiveFiles", localLiveFilesArr)
+                }
+                put("serverConfig", backupPrettyJson.encodeToJsonElement(serverConfig.copy(recommendSource = recommendSource)))
+                if (vodSkipIntros.isNotEmpty()) {
+                    put("vodSkipIntros", buildJsonObject { vodSkipIntros.forEach { (k, v) -> put(k, JsonPrimitive(v)) } })
+                }
+                if (vodSkipOutros.isNotEmpty()) {
+                    put("vodSkipOutros", buildJsonObject { vodSkipOutros.forEach { (k, v) -> put(k, JsonPrimitive(v)) } })
+                }
+                if (vodOrderPrefs.isNotEmpty()) {
+                    put("vodOrderPrefs", buildJsonObject {
+                        vodOrderPrefs.forEach { (k, pref) ->
+                            put(k, buildJsonObject {
+                                put("episodeDescending", JsonPrimitive(pref.episodeDescending))
+                                put("playOrderReverse", JsonPrimitive(pref.playOrderReverse))
+                            })
+                        }
+                    })
+                }
+                if (searchHistory.isNotEmpty()) {
+                    put("searchHistory", buildJsonArray { searchHistory.forEach { add(JsonPrimitive(it)) } })
+                }
+                if (lastLivePlayback != null && (lastLivePlayback.sourceUrl.isNotBlank() || lastLivePlayback.channelUrl.isNotBlank())) {
+                    put("lastLivePlayback", buildJsonObject {
+                        put("sourceUrl", JsonPrimitive(lastLivePlayback.sourceUrl))
+                        put("channelUrl", JsonPrimitive(lastLivePlayback.channelUrl))
+                    })
+                }
+            }
+
+            val root = buildJsonObject {
+                put("name", JsonPrimitive("LibreTV-Settings"))
+                put("time", JsonPrimitive(System.currentTimeMillis().toString()))
+                put("cfgVer", JsonPrimitive("2.0.0"))
+                put("data", buildJsonObject {
+                    put("libretv-settings", JsonPrimitive(zustandSnapshot.toString()))
+                    put("viewingHistory", JsonPrimitive(historyArr.toString()))
+                    if (vodFavorites.isNotEmpty()) {
+                        put("vodFavorites", JsonPrimitive(vodFavoritesArr.toString()))
+                    }
+                    if (savedSubscriptions.isNotEmpty()) {
+                        put("subscriptions", JsonPrimitive(subscriptionsArr.toString()))
+                    }
+                    put("androidFullState", JsonPrimitive(androidFullState.toString()))
+                })
+            }
+            return backupPrettyJson.encodeToString(JsonObject.serializer(), root)
+        }
+
         fun normalizeSubscriptionUrl(url: String): String = url.trim().trimEnd('/').lowercase()
 
         /** 提取 TVBox 爬虫源的稳定站点标识（如 tvbox-py://py_porn），避免 spider/ext 哈希变动导致误判为新源 */
@@ -658,17 +892,22 @@ class ConfigSyncManager(
         currentServerConfig: ServerConnectionConfig,
         defaultOrigin: String = "subscription",
     ): MergeSummary {
-        // 1. 合并点播源
+        // 1. 合并点播源（完整保留 CMS 与 TVBox JAR/Py/JS 爬虫源；跳过内置源避免重复写入自定义列表）
         val existingVod = store.customVodSourcesFlow.first().toMutableList()
-        val vodUrls = existingVod.map { it.url.trimEnd('/') }.toMutableSet()
+        val vodUrls = existingVod.map { SettingsStore.normalizeVodUrl(it.url) }.toMutableSet()
         var addedVod = 0
         bundle.sources.forEachIndexed { idx, s ->
-            val norm = s.url.trimEnd('/')
+            if (s.origin == "default" || SettingsStore.isBuiltinVodUrl(s.url)) return@forEachIndexed
+            val norm = SettingsStore.normalizeVodUrl(s.url)
             if (norm.isNotEmpty() && vodUrls.add(norm)) {
+                val resolvedOrigin = when (s.origin) {
+                    "custom", "tvbox", "subscription" -> s.origin
+                    else -> if (s.isSpider) "tvbox" else defaultOrigin
+                }
                 existingVod.add(
                     s.copy(
                         key = s.key.ifBlank { "imp_vod_${System.currentTimeMillis()}_$idx" },
-                        origin = if (s.origin == "custom" || s.origin == "tvbox") s.origin else defaultOrigin,
+                        origin = resolvedOrigin,
                     )
                 )
                 addedVod++
@@ -676,8 +915,10 @@ class ConfigSyncManager(
         }
         store.saveCustomVodSources(existingVod)
 
-        // 2. 若配置显式携带 selectedKeys，则对称同步禁用列表
-        if (bundle.selectedVodKeys != null && bundle.sources.isNotEmpty()) {
+        // 2. 还原点播源禁用状态与自定义排序
+        if (bundle.disabledVodKeys != null) {
+            store.saveDisabledVodKeys(bundle.disabledVodKeys)
+        } else if (bundle.selectedVodKeys != null && bundle.sources.isNotEmpty()) {
             val disabled = store.disabledVodKeysFlow.first().toMutableSet()
             bundle.sources.forEach { s ->
                 if (s.key.isNotBlank()) {
@@ -687,10 +928,17 @@ class ConfigSyncManager(
             }
             store.saveDisabledVodKeys(disabled)
         }
+        if (!bundle.vodSourceOrder.isNullOrEmpty()) {
+            store.saveVodSourceOrder(bundle.vodSourceOrder)
+        }
 
-        // 3. 合并直播源
+        // 3. 合并直播源（含远程 M3U 与备份中携带的本地 M3U 文件内容）
         val existingLive = store.customLiveSourcesFlow.first().toMutableList()
         val liveUrls = existingLive.map { it.url.trim() }.toMutableSet()
+        val existingLocalNames = existingLive
+            .filter { it.url.startsWith(SettingsStore.LOCAL_M3U_SCHEME) }
+            .map { it.name.trim() }
+            .toMutableSet()
         var addedLive = 0
         bundle.liveSources.forEachIndexed { idx, s ->
             val norm = s.url.trim()
@@ -699,6 +947,23 @@ class ConfigSyncManager(
                     s.copy(
                         key = s.key.ifBlank { "imp_live_${System.currentTimeMillis()}_$idx" },
                         origin = if (s.origin == "custom") "custom" else defaultOrigin,
+                    )
+                )
+                addedLive++
+            }
+        }
+        bundle.localLiveFiles.forEachIndexed { idx, localItem ->
+            val label = localItem.name.trim().ifBlank { "本地直播列表" }
+            if (localItem.content.isNotBlank() && existingLocalNames.add(label)) {
+                val localUri = store.saveLocalM3uFile(label, localItem.content)
+                existingLive.add(
+                    LiveSourceConfig(
+                        key = "local_m3u_${System.currentTimeMillis()}_$idx",
+                        name = label,
+                        url = localUri,
+                        epg = localItem.epg,
+                        origin = "custom",
+                        userEdited = localItem.userEdited,
                     )
                 )
                 addedLive++
@@ -733,14 +998,17 @@ class ConfigSyncManager(
             store.saveWatchHistory(byId.values.sortedByDescending { it.updatedAt })
         }
 
-        // 5b. 合并追剧收藏（按标准化片名去重，保留较新记录并合并置顶与已知集数）
+        // 5b. 合并追剧收藏（按精确 `(sourceKey::vodId)` 去重，支持同时保留同名不同片；保留较新记录并合并置顶与已知集数）
         var addedVodFavs = 0
         if (bundle.vodFavorites.isNotEmpty()) {
             val existingVodFavs = store.vodFavoritesFlow.first()
             val byFilm = LinkedHashMap<String, VodFavoriteItem>()
-            existingVodFavs.forEach { byFilm[VodAggregator.normalizeTitle(it.title)] = it }
+            fun favMergeKey(item: VodFavoriteItem): String =
+                if (item.sourceKey.isNotBlank() && item.vodId.isNotBlank()) item.identityKey()
+                else VodAggregator.normalizeTitle(item.title)
+            existingVodFavs.forEach { byFilm[favMergeKey(it)] = it }
             bundle.vodFavorites.forEach { item ->
-                val filmKey = VodAggregator.normalizeTitle(item.title)
+                val filmKey = favMergeKey(item)
                 val prev = byFilm[filmKey]
                 if (prev == null) {
                     byFilm[filmKey] = item
@@ -752,7 +1020,9 @@ class ConfigSyncManager(
                     byFilm[filmKey] = base.copy(
                         pinned = prev.pinned || item.pinned,
                         knownEpisodeCount = maxOf(prev.knownEpisodeCount, item.knownEpisodeCount),
+                        latestEpisodeNumber = maxOf(prev.latestEpisodeNumber, item.latestEpisodeNumber),
                         lastWatchedEpisodeIndex = maxOf(prev.lastWatchedEpisodeIndex, item.lastWatchedEpisodeIndex),
+                        lastWatchedEpisodeNumber = maxOf(prev.lastWatchedEpisodeNumber, item.lastWatchedEpisodeNumber),
                     )
                 }
             }
@@ -766,6 +1036,7 @@ class ConfigSyncManager(
         }
 
         // 6b. 合并已保存的远程订阅列表（按标准化 URL 去重）
+        var addedSubs = 0
         if (bundle.subscriptions.isNotEmpty()) {
             val existingSubs = store.savedSubscriptionsFlow.first().toMutableList()
             val seenSubUrls = existingSubs.map { normalizeSubscriptionUrl(it.url) }.toMutableSet()
@@ -773,14 +1044,64 @@ class ConfigSyncManager(
                 val norm = normalizeSubscriptionUrl(sub.url)
                 if (norm.isNotEmpty() && seenSubUrls.add(norm)) {
                     existingSubs.add(sub)
+                    addedSubs++
                 }
             }
             store.saveSubscriptions(existingSubs)
         }
 
-        // 6. 还原偏好（filterAdult / recommendSource）
-        var restoredPrefs = false
-        if (bundle.filterAdult != null || bundle.recommendSource != null) {
+        // 6c. 合并影片级独立记忆（跳过片头、跳过片尾、选集正倒序/连播方向）、搜索历史与上次直播频道
+        var restoredFilmPrefs = false
+        if (bundle.vodSkipIntros.isNotEmpty()) {
+            val merged = LinkedHashMap(store.vodSkipIntrosFlow.first())
+            merged.putAll(bundle.vodSkipIntros)
+            store.saveVodSkipIntros(merged)
+            restoredFilmPrefs = true
+        }
+        if (bundle.vodSkipOutros.isNotEmpty()) {
+            val merged = LinkedHashMap(store.vodSkipOutrosFlow.first())
+            merged.putAll(bundle.vodSkipOutros)
+            store.saveVodSkipOutros(merged)
+            restoredFilmPrefs = true
+        }
+        if (bundle.vodOrderPrefs.isNotEmpty()) {
+            val merged = LinkedHashMap(store.vodOrderPrefsFlow.first())
+            merged.putAll(bundle.vodOrderPrefs)
+            store.saveVodOrderPrefs(merged)
+            restoredFilmPrefs = true
+        }
+        if (bundle.searchHistory.isNotEmpty()) {
+            val merged = (bundle.searchHistory + store.searchHistoryFlow.first())
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .take(SettingsStore.MAX_SEARCH_HISTORY)
+            store.saveSearchHistory(merged)
+            restoredFilmPrefs = true
+        }
+        if (bundle.lastLivePlayback != null) {
+            store.saveLastLivePlayback(bundle.lastLivePlayback)
+            restoredFilmPrefs = true
+        }
+
+        // 6. 还原应用偏好（全量 Android 配置优先，兼容 Web 版 filterAdult / recommendSource）
+        var restoredPrefs = restoredFilmPrefs || bundle.disabledVodKeys != null || !bundle.vodSourceOrder.isNullOrEmpty()
+        if (bundle.fullServerConfig != null) {
+            val sc = bundle.fullServerConfig
+            val updatedCfg = currentServerConfig.copy(
+                fallbackProxyUrl = sc.fallbackProxyUrl,
+                filterAdult = sc.filterAdult,
+                customEpgUrl = sc.customEpgUrl,
+                darkTheme = sc.darkTheme,
+                recommendSource = bundle.recommendSource ?: sc.recommendSource,
+                enableMultiThreadBuffer = sc.enableMultiThreadBuffer,
+                forceTvMode = sc.forceTvMode,
+                autoResumeLastLive = sc.autoResumeLastLive,
+                skipIntroSec = sc.skipIntroSec,
+            )
+            store.saveServerConfig(updatedCfg)
+            restoredPrefs = true
+        } else if (bundle.filterAdult != null || bundle.recommendSource != null) {
             val updatedCfg = currentServerConfig.copy(
                 filterAdult = bundle.filterAdult ?: currentServerConfig.filterAdult,
                 recommendSource = bundle.recommendSource ?: currentServerConfig.recommendSource,
@@ -795,12 +1116,13 @@ class ConfigSyncManager(
             addedFavs = addedFavs,
             addedVodFavs = addedVodFavs,
             addedHistory = addedHistory,
+            addedSubs = addedSubs,
             restoredPrefs = restoredPrefs,
             skippedSpiders = bundle.skippedSpiderCount,
         )
     }
 
-    /** 导出与 LibreTV Web 完全一致的 LibreTV-Settings v2.0.0 JSON（附带向后兼容的 vodFavorites 追剧清单） */
+    /** 导出全量配置备份 JSON（100% 兼容 LibreTV Web v2.0.0，并完整保存 TVBox 爬虫源、排序、本地 M3U、全部设置及影片级记忆） */
     fun exportSettingsJson(
         serverConfig: ServerConnectionConfig,
         recommendSource: String,
@@ -811,139 +1133,28 @@ class ConfigSyncManager(
         watchHistory: List<WatchHistoryItem>,
         vodFavorites: List<VodFavoriteItem> = emptyList(),
         savedSubscriptions: List<SavedSubscription> = emptyList(),
-    ): String {
-        val exportableLive = allLiveSources.filter {
-            it.origin != "default" && !it.url.startsWith(SettingsStore.LOCAL_M3U_SCHEME)
-        }
-
-        val customApisArr = buildJsonArray {
-            allVodSources.forEach { s ->
-                add(buildJsonObject {
-                    put("key", JsonPrimitive(s.key))
-                    put("name", JsonPrimitive(s.name))
-                    put("url", JsonPrimitive(s.url))
-                    if (!s.detail.isNullOrBlank()) put("detail", JsonPrimitive(s.detail))
-                    if (s.isAdult) put("isAdult", JsonPrimitive(true))
-                    if (s.userEdited) put("userEdited", JsonPrimitive(true))
-                })
-            }
-        }
-        val selectedKeysArr = buildJsonArray {
-            allVodSources.filterNot { disabledVodKeys.contains(it.key) }.forEach { s ->
-                add(JsonPrimitive(s.key))
-            }
-        }
-        val liveSubsArr = buildJsonArray {
-            exportableLive.forEach { s ->
-                add(buildJsonObject {
-                    put("url", JsonPrimitive(s.url))
-                    put("name", JsonPrimitive(s.name))
-                    if (!s.epg.isNullOrBlank()) put("epg", JsonPrimitive(s.epg))
-                    if (s.userEdited) put("userEdited", JsonPrimitive(true))
-                    put("fromSubscriptions", buildJsonArray {})
-                })
-            }
-        }
-        val liveSelectedArr = buildJsonArray {
-            exportableLive.forEach { s -> add(JsonPrimitive(s.url)) }
-        }
-        val liveFavsArr = buildJsonArray {
-            favoriteChannels.forEach { u -> add(JsonPrimitive(u)) }
-        }
-
-        val zustandSnapshot = buildJsonObject {
-            put("state", buildJsonObject {
-                put("customAPIs", customApisArr)
-                put("selectedKeys", selectedKeysArr)
-                put("liveSubscriptions", liveSubsArr)
-                put("liveSelectedUrls", liveSelectedArr)
-                put("liveFavorites", liveFavsArr)
-                put("yellowFilter", JsonPrimitive(serverConfig.filterAdult))
-                put("recommendSource", JsonPrimitive(recommendSource))
-            })
-            put("version", JsonPrimitive(9))
-        }
-
-        val historyArr = buildJsonArray {
-            watchHistory.forEach { h ->
-                add(buildJsonObject {
-                    put("id", JsonPrimitive("${h.sourceKey}_${h.vodId}"))
-                    put("sourceKey", JsonPrimitive(h.sourceKey))
-                    put("sourceCode", JsonPrimitive(h.sourceKey))
-                    put("sourceName", JsonPrimitive(h.sourceName))
-                    if (!h.sourceUrl.isNullOrBlank()) put("sourceUrl", JsonPrimitive(h.sourceUrl))
-                    put("vodId", JsonPrimitive(h.vodId))
-                    put("vod_id", JsonPrimitive(h.vodId))
-                    put("title", JsonPrimitive(h.title))
-                    if (!h.cover.isNullOrBlank()) put("pic", JsonPrimitive(h.cover))
-                    put("episodeIndex", JsonPrimitive(h.episodeIndex))
-                    put("playbackPosition", JsonPrimitive(h.positionMs / 1000))
-                    put("timestamp", JsonPrimitive(h.updatedAt))
-                })
-            }
-        }
-
-        val vodFavoritesArr = buildJsonArray {
-            vodFavorites.forEach { f ->
-                add(buildJsonObject {
-                    put("sourceKey", JsonPrimitive(f.sourceKey))
-                    put("sourceName", JsonPrimitive(f.sourceName))
-                    if (!f.sourceUrl.isNullOrBlank()) put("sourceUrl", JsonPrimitive(f.sourceUrl))
-                    put("vodId", JsonPrimitive(f.vodId))
-                    put("title", JsonPrimitive(f.title))
-                    if (!f.cover.isNullOrBlank()) put("cover", JsonPrimitive(f.cover))
-                    if (!f.remarks.isNullOrBlank()) put("remarks", JsonPrimitive(f.remarks))
-                    put("addedAt", JsonPrimitive(f.addedAt))
-                    put("knownEpisodeCount", JsonPrimitive(f.knownEpisodeCount))
-                    if (!f.latestEpisodeName.isNullOrBlank()) put("latestEpisodeName", JsonPrimitive(f.latestEpisodeName))
-                    put("lastWatchedEpisodeIndex", JsonPrimitive(f.lastWatchedEpisodeIndex))
-                    put("hasUpdate", JsonPrimitive(f.hasUpdate))
-                    put("newEpisodeCount", JsonPrimitive(f.newEpisodeCount))
-                    put("pinned", JsonPrimitive(f.pinned))
-                    put("lastCheckedAt", JsonPrimitive(f.lastCheckedAt))
-                    put("updatedAt", JsonPrimitive(f.updatedAt))
-                })
-            }
-        }
-
-        val subscriptionsArr = buildJsonArray {
-            savedSubscriptions.forEach { sub ->
-                add(buildJsonObject {
-                    put("id", JsonPrimitive(sub.id))
-                    put("name", JsonPrimitive(sub.name))
-                    put("url", JsonPrimitive(sub.url))
-                    put("vodUrls", buildJsonArray { sub.vodUrls.forEach { add(JsonPrimitive(it)) } })
-                    put("liveUrls", buildJsonArray { sub.liveUrls.forEach { add(JsonPrimitive(it)) } })
-                    put("vodCount", JsonPrimitive(sub.vodCount))
-                    put("liveCount", JsonPrimitive(sub.liveCount))
-                    put("syncLiveSources", JsonPrimitive(sub.syncLiveSources))
-                    if (sub.ignoredVodUrls.isNotEmpty()) {
-                        put("ignoredVodUrls", buildJsonArray { sub.ignoredVodUrls.forEach { add(JsonPrimitive(it)) } })
-                    }
-                    if (sub.ignoredLiveUrls.isNotEmpty()) {
-                        put("ignoredLiveUrls", buildJsonArray { sub.ignoredLiveUrls.forEach { add(JsonPrimitive(it)) } })
-                    }
-                    put("createdAt", JsonPrimitive(sub.createdAt))
-                    put("lastSyncedAt", JsonPrimitive(sub.lastSyncedAt))
-                })
-            }
-        }
-
-        val root = buildJsonObject {
-            put("name", JsonPrimitive("LibreTV-Settings"))
-            put("time", JsonPrimitive(System.currentTimeMillis().toString()))
-            put("cfgVer", JsonPrimitive("2.0.0"))
-            put("data", buildJsonObject {
-                put("libretv-settings", JsonPrimitive(zustandSnapshot.toString()))
-                put("viewingHistory", JsonPrimitive(historyArr.toString()))
-                if (vodFavorites.isNotEmpty()) {
-                    put("vodFavorites", JsonPrimitive(vodFavoritesArr.toString()))
-                }
-                if (savedSubscriptions.isNotEmpty()) {
-                    put("subscriptions", JsonPrimitive(subscriptionsArr.toString()))
-                }
-            })
-        }
-        return prettyJson.encodeToString(JsonObject.serializer(), root)
-    }
+        vodSourceOrder: List<String> = emptyList(),
+        vodSkipIntros: Map<String, Int> = emptyMap(),
+        vodSkipOutros: Map<String, Int> = emptyMap(),
+        vodOrderPrefs: Map<String, VodOrderPreference> = emptyMap(),
+        searchHistory: List<String> = emptyList(),
+        lastLivePlayback: LastLivePlayback? = null,
+    ): String = buildSettingsJson(
+        serverConfig = serverConfig,
+        recommendSource = recommendSource,
+        allVodSources = allVodSources,
+        disabledVodKeys = disabledVodKeys,
+        allLiveSources = allLiveSources,
+        favoriteChannels = favoriteChannels,
+        watchHistory = watchHistory,
+        vodFavorites = vodFavorites,
+        savedSubscriptions = savedSubscriptions,
+        vodSourceOrder = vodSourceOrder,
+        vodSkipIntros = vodSkipIntros,
+        vodSkipOutros = vodSkipOutros,
+        vodOrderPrefs = vodOrderPrefs,
+        searchHistory = searchHistory,
+        lastLivePlayback = lastLivePlayback,
+        localM3uReader = { uri -> runCatching { store.readLocalM3uFile(uri) }.getOrNull() },
+    )
 }
