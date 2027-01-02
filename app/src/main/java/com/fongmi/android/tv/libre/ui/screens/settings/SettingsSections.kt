@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.libre.ui.screens.settings
 
+import android.os.Build
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -73,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fongmi.android.tv.libre.BuildConfig
 import com.fongmi.android.tv.libre.data.local.CrashLogStore
 import com.fongmi.android.tv.libre.data.local.SettingsStore
 import com.fongmi.android.tv.libre.data.model.DownloadStatus
@@ -1235,6 +1237,25 @@ internal fun SettingsSectionContent(
                                 Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Text("清空本地观看历史", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                             }
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = p.hairline)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("关于 LibreTV", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "版本：v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                color = p.textSecondary,
+                                fontSize = 12.sp,
+                            )
+                            Text(
+                                text = "包名：${BuildConfig.APPLICATION_ID}",
+                                color = p.textMuted,
+                                fontSize = 11.5.sp,
+                            )
+                            Text(
+                                text = "设备：${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+                                color = p.textMuted,
+                                fontSize = 11.5.sp,
+                            )
                         }
                     }
                 }

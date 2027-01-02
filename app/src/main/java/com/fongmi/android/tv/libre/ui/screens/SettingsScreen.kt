@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fongmi.android.tv.libre.BuildConfig
 import com.fongmi.android.tv.libre.data.model.LiveSourceConfig
 import com.fongmi.android.tv.libre.data.model.SourceConfig
 import com.fongmi.android.tv.libre.ui.AdaptiveMetrics
@@ -86,13 +87,26 @@ fun SettingsScreen(
                         .padding(horizontal = 5.dp, vertical = 5.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = "设置",
-                        color = p.textPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "设置",
+                            color = p.textPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME}",
+                            color = p.textMuted,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                     SettingsSection.entries.forEach { sec ->
                         val selected = activeSection == sec
                         LiquidGlassBox(
@@ -156,7 +170,20 @@ fun SettingsScreen(
                 ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("设置", color = p.textPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("设置", color = p.textPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    color = p.textMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(bottom = 3.dp),
+                )
+            }
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
